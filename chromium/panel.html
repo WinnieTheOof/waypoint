@@ -5,17 +5,48 @@
 <title>Waypoint</title>
 <link rel="stylesheet" href="panel.css">
 <main>
-  <h1>Waypoint</h1>
-  <p id="reply" aria-live="polite">Ask a question about this page or where to go next.</p>
+  <header>
+    <h1>Waypoint</h1>
+    <div><button id="export" type="button" disabled>Export</button> <button id="new" type="button" disabled>New chat</button></div>
+  </header>
+  <ol id="transcript" aria-label="Conversation"></ol>
   <section id="proposal" hidden>
     <p id="destination"></p>
     <button id="open" type="button">Open in new tab</button>
   </section>
   <form>
+    <details>
+      <summary>Sources and instructions</summary>
+      <div class="sources">
+        <button id="capture" type="button">Keep a snapshot of this tab</button>
+        <button id="list-tabs" type="button">Choose from open tabs</button>
+        <select id="tab-picker" aria-label="Open tabs" hidden></select>
+        <button id="add-tab" type="button" hidden>Attach selected tab</button>
+        <label for="file">Add a text file</label>
+        <input id="file" type="file" accept=".txt,.md,.csv,.tsv,.json,text/plain">
+        <ul id="sources"></ul>
+        <label for="instructions">Saved instructions</label>
+        <textarea id="instructions" rows="2" maxlength="4000"></textarea>
+      </div>
+    </details>
+    <label for="starter">Start from a template</label>
+    <select id="starter">
+      <option value="">Choose a template</option>
+      <option value="compare">Compare sources</option>
+      <option value="meeting">Summarize a meeting transcript</option>
+      <option value="draft">Draft a follow-up</option>
+    </select>
     <label for="question">Ask the companion</label>
     <textarea id="question" rows="3" maxlength="4000" required></textarea>
-    <label class="option"><input id="include" type="checkbox"> Send current page text to Codex</label>
-    <div><button id="ask">Ask Codex</button> <button id="stop" type="button" hidden>Stop</button></div>
+    <label class="option"><input id="include-current" type="checkbox" checked> Include current tab</label>
+    <small id="current-tab"></small>
+    <div>
+      <button id="ask">Ask Codex</button>
+      <button id="stop" type="button" hidden>Stop</button>
+      <button id="allow-site" type="button" hidden>Allow this site</button>
+      <button id="skip-tab" type="button" hidden>Send without this tab</button>
+    </div>
+    <p id="reply" role="status"></p>
   </form>
 </main>
 <script src="panel.js"></script>

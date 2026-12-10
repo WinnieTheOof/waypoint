@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QObject>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -15,11 +16,13 @@ class Backend : public QObject {
 public:
     explicit Backend(QObject *parent = nullptr);
     bool busy() const { return process.state() != QProcess::NotRunning; }
+    bool succeeded() const { return validReply; }
     QString answer() const { return response; }
     QUrl proposal() const { return nextPage; }
 
     Q_INVOKABLE static QUrl address(const QString &input);
     Q_INVOKABLE void ask(const QString &question, const QUrl &page, const QString &content);
+    void askWithContext(const QJsonObject &request);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void clearProposal();
 
@@ -33,5 +36,6 @@ private:
     QString response;
     QUrl nextPage;
     QByteArray pendingPrompt;
+    bool validReply = false;
     bool cancelled = false;
 };

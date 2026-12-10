@@ -8,8 +8,8 @@
 #include <cstdio>
 
 namespace {
-void sendReply(const QString &answer, const QUrl &proposal = {}) {
-    const QJsonObject reply{{"answer", answer}, {"open_url", proposal.toString()}};
+void sendReply(const QString &answer, const QUrl &proposal = {}, bool error = true) {
+    const QJsonObject reply{{"answer", answer}, {"open_url", proposal.toString()}, {"error", error}};
     const auto bytes = QJsonDocument(reply).toJson(QJsonDocument::Compact);
     const quint32 size = bytes.size();
     if (std::fwrite(&size, sizeof(size), 1, stdout) == 1) {
@@ -22,7 +22,7 @@ void sendReply(const QString &answer, const QUrl &proposal = {}) {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     quint32 size = 0;
-    if (std::fread(&size, sizeof(size), 1, stdin) != 1 || size == 0 || size > 200000)
+    if (std::fread(&size, sizeof(size), 1, stdin) != 1 || size == 0 || size > 400000)
         return 1;
     QByteArray bytes(size, Qt::Uninitialized);
     if (std::fread(bytes.data(), 1, size, stdin) != size)
@@ -44,12 +44,14 @@ int main(int argc, char **argv) {
         backend.stop();
         app.quit();
     });
+    bool replied = false;
     QObject::connect(&backend, &Backend::changed, &app, [&] {
-        if (backend.busy() || backend.answer().isEmpty())
+        if (replied || backend.busy() || backend.answer().isEmpty())
             return;
-        sendReply(backend.answer(), backend.proposal());
+        replied = true;
+        sendReply(backend.answer(), backend.proposal(), !backend.succeeded());
         app.quit();
     }, Qt::QueuedConnection);
-    backend.ask(question, QUrl(request.value("page").toString()), request.value("content").toString());
+    backend.askWithContext(request);
     return app.exec();
 }
