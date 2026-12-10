@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waypoint</title>
+<link rel="stylesheet" href="panel.css">
+<main>
+  <h1>Waypoint</h1>
+  <p id="reply" aria-live="polite">Ask a question about this page or where to go next.</p>
+  <section id="proposal" hidden>
+    <p id="destination"></p>
+    <button id="open" type="button">Open in new tab</button>
+  </section>
+  <form>
+    <label for="question">Ask the companion</label>
+    <textarea id="question" rows="3" maxlength="4000" required></textarea>
+    <label class="option"><input id="include" type="checkbox"> Send current page text to Codex</label>
+    <div><button id="ask">Ask Codex</button> <button id="stop" type="button" hidden>Stop</button></div>
+  </form>
+</main>
+<script src="panel.js"></script>
+</html>

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Waypoint",
+  "version": "0.2.0",
+  "description": "A Codex companion for the page you are browsing.",
+  "permissions": ["sidePanel", "activeTab", "scripting", "nativeMessaging"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Open Waypoint" },
+  "side_panel": { "default_path": "panel.html" }
+}

@@ -1,0 +1,14 @@
+:root {
+    color-scheme: light dark;
+    font: 15px/1.5 system-ui, sans-serif;
+}
+body { margin: 0; }
+main { box-sizing: border-box; display: flex; flex-direction: column; min-height: 100vh; padding: 18px; }
+h1 { margin: 0; font-size: 24px; }
+#reply { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+#destination { overflow-wrap: anywhere; }
+form { display: grid; gap: 8px; margin-top: 16px; }
+.option { display: flex; align-items: center; gap: 6px; }
+textarea, button { font: inherit; }
+textarea { resize: vertical; padding: 8px; }
+button { padding: 5px 12px; }

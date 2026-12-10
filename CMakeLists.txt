@@ -14,7 +14,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 D
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB waypoint_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM waypoint_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM waypoint_sources ${CMAKE_SOURCE_DIR}/src/main.cpp ${CMAKE_SOURCE_DIR}/src/native_host.cpp)
 add_library(waypoint_core STATIC ${waypoint_sources})
 target_include_directories(waypoint_core PUBLIC src)
 target_link_libraries(waypoint_core PUBLIC
@@ -23,6 +23,8 @@ target_compile_options(waypoint_core PUBLIC -Wall -Wextra)
 
 add_executable(waypoint src/main.cpp src/resources.qrc)
 target_link_libraries(waypoint PRIVATE waypoint_core)
+add_executable(waypoint-native src/native_host.cpp)
+target_link_libraries(waypoint-native PRIVATE waypoint_core)
 
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
@@ -34,7 +36,7 @@ set_tests_properties(waypoint_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offsc
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
-install(TARGETS waypoint RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS waypoint waypoint-native RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/waypoint.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/waypoint.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/waypoint)
