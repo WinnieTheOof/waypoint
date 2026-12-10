@@ -1,0 +1,20 @@
+{
+  "Ask Codex": "Ask Codex",
+  "Ask a question, summarize the page, or ask where to go next.": "Ask a question, summarize the page, or ask where to go next.",
+  "Ask the companion": "Ask the companion",
+  "Back": "Back",
+  "Codex could not finish. Check your connection and codex login status.": "Codex could not finish. Check your connection and codex login status.",
+  "Codex returned an unreadable reply.": "Codex returned an unreadable reply.",
+  "Companion": "Companion",
+  "Could not create a temporary workspace.": "Could not create a temporary workspace.",
+  "Could not start Codex. Check that codex is on PATH.": "Could not start Codex. Check that codex is on PATH.",
+  "Enter a web address": "Enter a web address",
+  "Forward": "Forward",
+  "Open a page to read it with your companion.": "Open a page to read it with your companion.",
+  "Open suggested page": "Open suggested page",
+  "Reload": "Reload",
+  "Send page text to Codex": "Send page text to Codex",
+  "Stop": "Stop",
+  "Stopped.": "Stopped.",
+  "Waiting for Codex…": "Waiting for Codex…"
+}

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Waypoint
+Comment=Browse with a Codex companion
+Exec=waypoint
+Icon=waypoint
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=waypoint

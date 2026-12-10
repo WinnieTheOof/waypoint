@@ -1,0 +1,37 @@
+#pragma once
+
+#include <QObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QUrl>
+
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QString answer READ answer NOTIFY changed)
+    Q_PROPERTY(QUrl proposal READ proposal NOTIFY changed)
+
+public:
+    explicit Backend(QObject *parent = nullptr);
+    bool busy() const { return process.state() != QProcess::NotRunning; }
+    QString answer() const { return response; }
+    QUrl proposal() const { return nextPage; }
+
+    Q_INVOKABLE static QUrl address(const QString &input);
+    Q_INVOKABLE void ask(const QString &question, const QUrl &page, const QString &content);
+    Q_INVOKABLE void stop();
+    Q_INVOKABLE void clearProposal();
+
+signals:
+    void changed();
+
+private:
+    QTemporaryDir directory;
+    QProcess process;
+    QTimer timeout;
+    QString response;
+    QUrl nextPage;
+    QByteArray pendingPrompt;
+    bool cancelled = false;
+};
