@@ -209,20 +209,76 @@ ApplicationWindow {
         selectIndex(index)
         return true
     }
-    function openTab(address, select, windowRequest, workerOrigin, useSiteSignIns) {
+    function pinnedCount() {
+        let count = 0
+        for (let i = 0; i < tabs.count; i++)
+            if (tabs.get(i).pinned)
+                count++
+        return count
+    }
+
+    function relocateTab(index, destination) {
+        if (index === destination)
+            return
+        const selected = activeTabId
+        tabs.move(index, destination, 1)
+        activeIndex = tabIndex(selected)
+    }
+
+    function canMoveTab(index, offset) {
+        const adjacent = index + offset
+        return index >= 0 && index < tabs.count && adjacent >= 0 && adjacent < tabs.count
+            && tabs.get(adjacent).pinned === tabs.get(index).pinned
+    }
+
+    function moveTab(id, offset) {
+        const index = tabIndex(id)
+        if (!canMoveTab(index, offset))
+            return
+        relocateTab(index, index + offset)
+        saveSession()
+    }
+
+    function toggleTabPin(id) {
+        const index = tabIndex(id)
+        if (index < 0)
+            return
+        const tab = tabs.get(index)
+        if (tab.workerOrigin)
+            return
+        const pinned = !tab.pinned
+        tabs.setProperty(index, "pinned", pinned)
+        relocateTab(index, pinnedCount() - (pinned ? 1 : 0))
+        saveSession()
+    }
+
+    function openTabOptions(id, anchor) {
+        tabOptionsMenu.targetTab = id
+        const point = anchor.mapToItem(tabOptionsMenu.parent, 0, anchor.height)
+        tabOptionsMenu.x = point.x
+        tabOptionsMenu.y = point.y
+        tabOptionsMenu.open()
+    }
+
+    function openTab(address, select, windowRequest, workerOrigin, useSiteSignIns, pinned = false) {
         const value = address ? String(address) : ""
         if (value && !workspace.isWebUrl(value))
             return -1
         if (tabs.count >= 30)
             return -1
         const id = nextTabId++
-        tabs.append({
+        const selected = activeTabId
+        const index = pinned ? pinnedCount() : tabs.count
+        tabs.insert(index, {
             tabId: id, heading: "", initialUrl: value, initialized: Boolean(value || windowRequest),
             workerOrigin: workerOrigin ? String(workerOrigin) : "",
-            workerUsesSignIns: Boolean(workerOrigin && useSiteSignIns && !privateWindow)
+            workerUsesSignIns: Boolean(workerOrigin && useSiteSignIns && !privateWindow),
+            pinned
         })
         if (select)
-            activeIndex = tabs.count - 1
+            activeIndex = index
+        else if (selected >= 0)
+            activeIndex = tabIndex(selected)
         const item = tabPage(id)
         if (windowRequest && item)
             item.acceptAsNewWindow(windowRequest)
@@ -242,7 +298,7 @@ ApplicationWindow {
         const view = tabPage(row.tabId)
         if (view && workspace.isWebUrl(view.url))
             if (!row.workerOrigin)
-                closedTabs = [...closedTabs.slice(-19), String(view.url)]
+                closedTabs = [...closedTabs.slice(-19), { url: String(view.url), pinned: row.pinned }]
         if (tabs.count === 1)
             openTab("", false, null)
         const previousIndex = activeIndex
@@ -253,13 +309,15 @@ ApplicationWindow {
     function saveSession() {
         if (privateWindow)
             return
-        const urls = []
+        const entries = []
         for (let i = 0; i < tabs.count; i++) {
+            const tab = tabs.get(i)
             const view = viewAt(i)
-            if (view && !tabs.get(i).workerOrigin && workspace.isWebUrl(view.url))
-                urls.push(String(view.url))
+            const address = view && workspace.isWebUrl(view.url) ? view.url : tab.initialUrl
+            if (!tab.workerOrigin && workspace.isWebUrl(address))
+                entries.push({ url: String(address), pinned: tab.pinned })
         }
-        workspace.session = urls
+        workspace.sessionTabs = entries
     }
     function navigate(value) {
         const url = workspace.destination(value)
@@ -279,9 +337,9 @@ ApplicationWindow {
         }
     }
     Component.onCompleted: {
-        const restored = privateWindow ? [] : workspace.session
-        for (const address of restored)
-            openTab(address, false, null)
+        const restored = privateWindow ? [] : workspace.sessionTabs
+        for (const tab of restored)
+            openTab(tab.url, false, null, "", false, tab.pinned)
         for (const address of startupPages)
             openTab(workspace.destination(address), true, null)
         if (!tabs.count)
@@ -309,9 +367,11 @@ ApplicationWindow {
         sequence: "Ctrl+Shift+T"
         enabled: win.closedTabs.length > 0
         onActivated: {
-            const address = win.closedTabs[win.closedTabs.length - 1]
-            if (win.openTab(address, true, null) >= 0)
+            const tab = win.closedTabs[win.closedTabs.length - 1]
+            if (win.openTab(tab.url, true, null, "", false, tab.pinned) >= 0) {
                 win.closedTabs = win.closedTabs.slice(0, -1)
+                win.saveSession()
+            }
         }
     }
     Shortcut { sequence: "Ctrl+R"; enabled: win.page !== null; onActivated: win.page.reload() }
@@ -359,6 +419,36 @@ ApplicationWindow {
         onRejected: { win.pendingDownload?.cancel(); win.pendingDownload = null }
     }
 
+    Menu {
+        id: tabOptionsMenu
+        parent: Overlay.overlay
+        popupType: Popup.Item
+        property int targetTab: -1
+        readonly property int targetIndex: win.tabIndex(targetTab)
+        readonly property var tab: targetIndex < 0 ? null : tabs.get(targetIndex)
+        MenuItem {
+            objectName: "pinTabMenuAction"
+            text: tabOptionsMenu.tab?.pinned ? qsTr("Unpin tab") : qsTr("Pin tab")
+            enabled: Boolean(tabOptionsMenu.tab) && !tabOptionsMenu.tab.workerOrigin
+            onTriggered: win.toggleTabPin(tabOptionsMenu.targetTab)
+        }
+        MenuItem {
+            text: qsTr("Move tab left")
+            enabled: win.canMoveTab(tabOptionsMenu.targetIndex, -1)
+            onTriggered: win.moveTab(tabOptionsMenu.targetTab, -1)
+        }
+        MenuItem {
+            text: qsTr("Move tab right")
+            enabled: win.canMoveTab(tabOptionsMenu.targetIndex, 1)
+            onTriggered: win.moveTab(tabOptionsMenu.targetTab, 1)
+        }
+        MenuItem {
+            text: qsTr("Close tab")
+            enabled: tabOptionsMenu.targetIndex >= 0
+            onTriggered: win.closeTab(tabOptionsMenu.targetIndex)
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -386,7 +476,6 @@ ApplicationWindow {
                         Layout.rightMargin: 10
                     }
                     ListView {
-                        id: tabStrip
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         orientation: ListView.Horizontal
@@ -394,12 +483,17 @@ ApplicationWindow {
                         spacing: 4
                         model: tabs
                         currentIndex: win.activeIndex
-                        onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+                        onCurrentIndexChanged: Qt.callLater(() => {
+                            if (currentIndex >= 0)
+                                positionViewAtIndex(currentIndex, ListView.Contain)
+                        })
                         delegate: Rectangle {
                             id: tabChip
                             required property int index
+                            required property int tabId
                             required property string heading
-                            width: 158
+                            required property bool pinned
+                            width: pinned ? 116 : 158
                             height: 36
                             y: 7
                             radius: theme.radius
@@ -412,8 +506,11 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     text: tabChip.heading || qsTr("New tab")
+                                    Accessible.description: tabChip.pinned ? qsTr("Pinned tab") : ""
+                                    ToolTip.visible: hovered && Boolean(tabChip.heading)
+                                    ToolTip.text: text
                                     contentItem: Label {
-                                        text: tabChip.heading || qsTr("New tab")
+                                        text: (tabChip.pinned ? "📌 " : "") + (tabChip.heading || qsTr("New tab"))
                                         elide: Text.ElideRight
                                         textFormat: Text.PlainText
                                         verticalAlignment: Text.AlignVCenter
@@ -421,12 +518,26 @@ ApplicationWindow {
                                     onClicked: win.selectIndex(tabChip.index)
                                 }
                                 ToolButton {
+                                    visible: !tabChip.pinned
                                     text: "×"
                                     Accessible.name: qsTr("Close tab")
                                     onClicked: win.closeTab(tabChip.index)
                                 }
                             }
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.RightButton
+                                onClicked: win.openTabOptions(tabChip.tabId, tabChip)
+                            }
                         }
+                    }
+                    ToolButton {
+                        id: tabOptions
+                        objectName: "tabOptions"
+                        text: "⋯"
+                        Accessible.name: qsTr("Tab options")
+                        enabled: win.activeTabId >= 0
+                        onClicked: win.openTabOptions(win.activeTabId, tabOptions)
                     }
                     ToolButton {
                         text: qsTr("Split")

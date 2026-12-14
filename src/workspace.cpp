@@ -36,6 +36,16 @@ QVariantList Workspace::workflows() const { return settings.value("workflows").t
 QVariantList Workspace::runs() const { return settings.value("runs").toList(); }
 QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
 QStringList Workspace::session() const { return settings.value("session").toStringList(); }
+QVariantList Workspace::sessionTabs() const {
+    if (settings.contains("sessionTabs"))
+        return settings.value("sessionTabs").toList();
+    QVariantList tabs;
+    for (const auto &url : session())
+        if (isWebUrl(QUrl(url)))
+            tabs.append(QVariantMap{{"url", url}, {"pinned", false}});
+    return tabs;
+}
+
 QVariantList Workspace::companions() const { return settings.value("companions").toList(); }
 QString Workspace::selectedCompanion() const { return settings.value("selectedCompanion").toString(); }
 QString Workspace::instructions() const {
@@ -52,14 +62,33 @@ QString Workspace::downloadDirectory() const {
 }
 
 void Workspace::saveSession(const QStringList &urls) {
-    QStringList valid;
+    QVariantList tabs;
     for (const auto &url : urls)
-        if (valid.size() < 30 && isWebUrl(QUrl(url)))
-            valid.append(url);
-    if (valid != session()) {
-        settings.setValue("session", valid);
-        emit changed();
+        tabs.append(QVariantMap{{"url", url}, {"pinned", false}});
+    saveSessionTabs(tabs);
+}
+
+void Workspace::saveSessionTabs(const QVariantList &tabs) {
+    QVariantList valid;
+    for (const auto &tab : tabs) {
+        if (valid.size() == 30)
+            break;
+        const auto entry = tab.toMap();
+        const auto url = entry.value("url").toString();
+        if (isWebUrl(QUrl(url)))
+            valid.append(QVariantMap{{"url", url}, {"pinned", entry.value("pinned").toBool()}});
     }
+    std::stable_partition(valid.begin(), valid.end(), [](const QVariant &entry) {
+        return entry.toMap().value("pinned").toBool();
+    });
+    if (valid == sessionTabs())
+        return;
+    QStringList urls;
+    for (const auto &tab : valid)
+        urls.append(tab.toMap().value("url").toString());
+    settings.setValue("sessionTabs", valid);
+    settings.setValue("session", urls);
+    emit changed();
 }
 
 void Workspace::saveInstructions(const QString &text) {

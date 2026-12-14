@@ -4,11 +4,65 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
+#include <algorithm>
 
 namespace {
 bool webAddress(const QUrl &url) {
     return url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
         && (url.scheme() == "https" || url.scheme() == "http");
+}
+
+QJsonArray boundSources(const QJsonArray &sources) {
+    constexpr qsizetype limit = 65536;
+    const auto jsonSize = [](const QJsonArray &array) {
+        return QJsonDocument(array).toJson(QJsonDocument::Compact).size();
+    };
+    if (jsonSize(sources) <= limit)
+        return sources;
+
+    QJsonArray bounded = sources;
+    QList<QPair<qsizetype, QString>> excerpts;
+    for (qsizetype index = 0; index < sources.size(); ++index) {
+        auto source = sources.at(index).toObject();
+        if (!source.value("text").isString())
+            continue;
+        excerpts.append({index, source.take("text").toString()});
+        source["text"] = QString();
+        bounded.replace(index, source);
+    }
+
+    qsizetype remainingBytes = limit - jsonSize(bounded);
+    if (remainingBytes < 0)
+        return {};
+    const auto encodedBytes = [&jsonSize](const QString &text) { return jsonSize(QJsonArray{text}) - 4; };
+    std::stable_sort(excerpts.begin(), excerpts.end(), [](const auto &left, const auto &right) {
+        return left.second.size() < right.second.size();
+    });
+
+    qsizetype remainingSources = excerpts.size();
+    for (const auto &[index, text] : excerpts) {
+        const auto budget = remainingBytes / remainingSources;
+        --remainingSources;
+        qsizetype length = text.size();
+        if (encodedBytes(text) > budget) {
+            qsizetype lower = 0;
+            while (lower < length) {
+                const auto midpoint = lower + (length - lower + 1) / 2;
+                if (encodedBytes(text.left(midpoint)) <= budget)
+                    lower = midpoint;
+                else
+                    length = midpoint - 1;
+            }
+            if (length > 0 && text.at(length - 1).isHighSurrogate())
+                --length;
+        }
+        const auto excerpt = text.left(length);
+        auto source = bounded.at(index).toObject();
+        source["text"] = excerpt;
+        bounded.replace(index, source);
+        remainingBytes -= encodedBytes(excerpt);
+    }
+    return bounded;
 }
 }
 
@@ -104,9 +158,8 @@ void Backend::askWithContext(const QJsonObject &request) {
         ? QJsonValue(QJsonDocument(snapshot).toJson(QJsonDocument::Compact).size() <= 65536 ? snapshot : QJsonObject{})
         : QJsonValue(browserState.toString().left(20000));
     const auto sources = request.value("sources");
-    const auto sourceArray = sources.toArray();
     const QJsonValue boundedSources = sources.isArray()
-        ? QJsonValue(QJsonDocument(sourceArray).toJson(QJsonDocument::Compact).size() <= 65536 ? sourceArray : QJsonArray{})
+        ? QJsonValue(boundSources(sources.toArray()))
         : QJsonValue(sources.toString().left(22000));
     const QJsonObject input{
         {"question", question.left(4000)},

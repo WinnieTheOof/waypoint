@@ -13,6 +13,7 @@ class Workspace : public QObject {
     Q_PROPERTY(QVariantList runs READ runs NOTIFY changed)
     Q_PROPERTY(QVariantList reports READ reports NOTIFY changed)
     Q_PROPERTY(QStringList session READ session WRITE saveSession NOTIFY changed)
+    Q_PROPERTY(QVariantList sessionTabs READ sessionTabs WRITE saveSessionTabs NOTIFY changed)
     Q_PROPERTY(QVariantList companions READ companions NOTIFY changed)
     Q_PROPERTY(QString selectedCompanion READ selectedCompanion NOTIFY changed)
     Q_PROPERTY(QString instructions READ instructions WRITE saveInstructions NOTIFY changed)
@@ -26,11 +27,13 @@ public:
     QVariantList runs() const;
     QVariantList workflows() const;
     QStringList session() const;
+    QVariantList sessionTabs() const;
     QString instructions() const;
     QVariantList companions() const;
     QString selectedCompanion() const;
     QString downloadDirectory() const;
     void saveSession(const QStringList &urls);
+    void saveSessionTabs(const QVariantList &tabs);
     void saveInstructions(const QString &text);
 
     Q_INVOKABLE QUrl destination(const QString &text) const;

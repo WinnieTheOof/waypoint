@@ -241,6 +241,40 @@ private slots:
         QVERIFY(backend.proposal().isEmpty());
     }
 
+    void largeEvidenceKeepsEverySourceWithinThePayloadLimit() {
+        QTemporaryDir directory;
+        const auto codex = directory.filePath("codex");
+        QVERIFY(write(codex,
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "context = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
+            "sources = context['sources']\n"
+            "assert len(sources) == 5\n"
+            "assert len(json.dumps(sources, ensure_ascii=False, separators=(',', ':')).encode()) <= 65536\n"
+            "for index, source in enumerate(sources[:4]):\n"
+            "    assert source['name'] == str(index) and source['text'].startswith('Alku ')\n"
+            "    assert source['page'].endswith('/' + str(index)) and len(source['text']) > 2000\n"
+            "    source['text'].encode('utf-8', errors='strict')\n"
+            "assert sources[4] == {'name':'short', 'text':'Complete short report.', 'completed':True}\n"
+            "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "output.write_text(json.dumps({'answer':'Used all five sources.'}))\n"));
+        QVERIFY(QFile::setPermissions(codex, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto originalPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", originalPath); });
+        qputenv("PATH", directory.path().toUtf8() + ":" + originalPath);
+
+        const auto text = QString("Alku ") + QString("Åä🧊\n").repeated(5000);
+        QJsonArray sources;
+        for (int i = 0; i < 4; ++i)
+            sources.append(QJsonObject{{"name", QString::number(i)}, {"text", text},
+                                       {"page", QString("https://example.com/%1").arg(i)}});
+        sources.append(QJsonObject{{"name", "short"}, {"text", "Complete short report."}, {"completed", true}});
+        Backend backend;
+        backend.askWithContext({{"question", "Compare all five sources"}, {"sources", sources}});
+        QTRY_COMPARE(backend.answer(), QString("Used all five sources."));
+    }
+
     void workspaceRestoresLibraryAndSession() {
         QTemporaryDir directory;
         const auto path = directory.filePath("workspace.ini");
@@ -346,6 +380,30 @@ private slots:
         QVERIFY(workspace.documentExcerpt(QUrl("https://example.com/note.md")).contains("error"));
         QVERIFY(workspace.documentExcerpt(QUrl("file://remote.example/note.md")).contains("error"));
         QVERIFY(workspace.documentExcerpt(QUrl::fromLocalFile(directory.path())).contains("error"));
+    }
+
+    void pinnedTabsRestoreWithLegacySessionCompatibility() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("workspace.ini");
+        {
+            QSettings legacy(path, QSettings::IniFormat);
+            legacy.setValue("session", QStringList{"https://example.com/a", "https://example.com/b"});
+        }
+        {
+            Workspace workspace(path);
+            QCOMPARE(workspace.sessionTabs().size(), 2);
+            QVERIFY(!workspace.sessionTabs().first().toMap().value("pinned").toBool());
+            workspace.saveSessionTabs({
+                QVariantMap{{"url", "https://example.com/a"}, {"pinned", false}},
+                QVariantMap{{"url", "https://example.com/b"}, {"pinned", true}},
+                QVariantMap{{"url", "file:///tmp/fixture"}, {"pinned", true}}
+            });
+        }
+        Workspace reopened(path);
+        QCOMPARE(reopened.sessionTabs().size(), 2);
+        QCOMPARE(reopened.sessionTabs().first().toMap().value("url").toString(), QString("https://example.com/b"));
+        QVERIFY(reopened.sessionTabs().first().toMap().value("pinned").toBool());
+        QCOMPARE(reopened.session(), (QStringList{"https://example.com/b", "https://example.com/a"}));
     }
 
     void readsAndCancelsPdfAttachments() {
@@ -1503,6 +1561,35 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
             QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("The fit sheet specifies 42 mm."), 12000);
         }
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        const auto pinAddress = QString("http://127.0.0.1:%1/beta?pin=fixture").arg(server.serverPort());
+        address->setProperty("text", pinAddress);
+        address->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool()
+                    && activePage()->property("url").toUrl() == QUrl(pinAddress));
+        const auto pinnedId = window->property("activeTabId");
+        const auto pinnedView = activePage();
+        auto *tabOptions = item(window->contentItem(), "tabOptions");
+        QVERIFY(tabOptions && tabOptions->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(tabOptions, "click"));
+        QQuickItem *pinAction = nullptr;
+        QTRY_VERIFY((pinAction = item(window->contentItem(), "pinTabMenuAction")) && pinAction->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(pinAction, "click"));
+        QCOMPARE(window->property("activeTabId"), pinnedId);
+        QCOMPARE(activePage(), pinnedView);
+        QCOMPARE(workspace.sessionTabs().first().toMap().value("url").toString(), pinAddress);
+        QVERIFY(workspace.sessionTabs().first().toMap().value("pinned").toBool());
+
+        QTRY_VERIFY(!pinAction->isVisible());
+        const auto countBeforeClose = window->property("tabCount").toInt();
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(window->property("tabCount").toInt(), countBeforeClose - 1);
+        QTRY_VERIFY(workspace.sessionTabs().first().toMap().value("url").toString() != pinAddress);
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(activePage() && activePage()->property("url").toUrl() == QUrl(pinAddress));
+        QCOMPARE(workspace.sessionTabs().first().toMap().value("url").toString(), pinAddress);
+        QVERIFY(workspace.sessionTabs().first().toMap().value("pinned").toBool());
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);
