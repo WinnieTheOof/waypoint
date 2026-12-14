@@ -74,6 +74,17 @@ Rectangle {
         })
     }
 
+    function insertDictation(words) {
+        if (running) {
+            status = qsTr("Dictation is saved in Meetings.")
+            return
+        }
+        const text = prompt.text.trimEnd() + (prompt.text.trim() ? " " : "") + words
+        prompt.text = text.slice(0, 4000)
+        status = text.length > 4000 ? qsTr("The full dictation is saved in Meetings.") : ""
+        prompt.forceActiveFocus()
+    }
+
     function attachMeeting(id, title, text) {
         if (running) {
             status = qsTr("Finish the current task before attaching a transcript.")
@@ -422,6 +433,11 @@ Rectangle {
                 Menu {
                     id: companionMenu
                     MenuItem { text: qsTr("Instructions"); onTriggered: instructionsDialog.open() }
+                    MenuItem {
+                        text: qsTr("Dictate")
+                        enabled: !pane.running && !shell.privateWindow && meetings.state === "idle"
+                        onTriggered: shell.dictateToCompanion()
+                    }
                     MenuItem {
                         text: qsTr("Attached tabs")
                         enabled: !pane.running

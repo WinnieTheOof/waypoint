@@ -45,6 +45,8 @@ public:
     Q_INVOKABLE void selectCompanion(const QString &name);
     Q_INVOKABLE void saveCompanion(const QString &name, const QString &instructions);
     Q_INVOKABLE void recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result);
+    void saveMeetingReport(const QString &meetingId, const QString &title, const QString &body);
+    void removeMeetingReport(const QString &meetingId);
     Q_INVOKABLE void saveReport(const QString &title, const QString &body);
     Q_INVOKABLE QString pageScript(const QVariantMap &action = {}, const QString &snapshot = {}) const;
     Q_INVOKABLE QString exportReport(const QString &title, const QString &body) const;

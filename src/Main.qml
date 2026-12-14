@@ -47,6 +47,22 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function dictateToCompanion() {
+        if (privateWindow)
+            return
+        openMeetings()
+        meetingsPane.openRecorder(true)
+    }
+
+    Connections {
+        target: meetings
+        function onDictated(words) {
+            win.companionVisible = true
+            win.libraryVisible = false
+            companion.insertDictation(words)
+        }
+    }
+
     function useMeetingTranscript(id, title, text) {
         companionVisible = true
         companion.attachMeeting(id, title, text)
@@ -241,6 +257,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+L"; onActivated: { addressField.forceActiveFocus(); addressField.selectAll() } }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: tabs.count > 1; onActivated: win.toggleSplit() }
     Shortcut { sequence: "Ctrl+J"; onActivated: win.companionVisible = !win.companionVisible }
+    Shortcut { sequence: "Ctrl+Shift+M"; onActivated: win.openMeetings() }
     Shortcut { sequence: "Ctrl+T"; onActivated: win.openTab("", true, null) }
     Shortcut { sequence: "Ctrl+W"; onActivated: win.closeTab(win.activeIndex) }
     Shortcut {
@@ -571,6 +588,7 @@ ApplicationWindow {
                     }
                     MeetingsPane {
                         id: meetingsPane
+                        objectName: "meetingsPane"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         shell: win

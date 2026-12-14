@@ -213,6 +213,29 @@ void Workspace::saveReport(const QString &title, const QString &body) {
                          {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}}, 30);
 }
 
+void Workspace::saveMeetingReport(const QString &meetingId, const QString &title, const QString &body) {
+    if (meetingId.isEmpty() || body.trimmed().isEmpty())
+        return;
+    removeMeetingReport(meetingId);
+    remember("reports", {{"title", title.left(200)}, {"body", body.left(64000)},
+                         {"date", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                         {"meetingId", meetingId}}, 30);
+}
+
+void Workspace::removeMeetingReport(const QString &meetingId) {
+    if (meetingId.isEmpty())
+        return;
+    auto entries = reports();
+    const auto oldSize = entries.size();
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [&meetingId](const QVariant &entry) {
+        return entry.toMap().value("meetingId").toString() == meetingId;
+    }), entries.end());
+    if (entries.size() != oldSize) {
+        settings.setValue("reports", entries);
+        emit changed();
+    }
+}
+
 QString Workspace::pageScript(const QVariantMap &action, const QString &snapshot) const {
     QFile script(":/page-agent.js");
     if (!script.open(QIODevice::ReadOnly))

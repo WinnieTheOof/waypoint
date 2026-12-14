@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: pane
     required property var shell
+    property bool dictation: false
     property string selectedId: ""
     readonly property var record: meetings.entries.find(entry => entry.id === selectedId)
     readonly property bool idle: meetings.state === "idle"
@@ -12,7 +13,8 @@ ColumnLayout {
 
     spacing: 9
 
-    function openRecorder() {
+    function openRecorder(voiceOnly) {
+        dictation = Boolean(voiceOnly)
         meetings.refreshDevices()
         recordDialog.open()
     }
@@ -36,6 +38,7 @@ ColumnLayout {
         }
         Button {
             text: qsTr("Record")
+            objectName: "recordMeeting"
             visible: !shell.privateWindow
             enabled: pane.idle
             onClicked: pane.openRecorder()
@@ -77,6 +80,11 @@ ColumnLayout {
             visible: ["starting", "recording", "paused"].includes(meetings.state)
             text: qsTr("Stop and save")
             onClicked: meetings.finishRecording()
+        }
+        ToolButton {
+            visible: ["starting", "recording", "paused"].includes(meetings.state)
+            text: qsTr("Discard")
+            onClicked: discardDialog.open()
         }
         Button {
             visible: !meetings.captureActive
@@ -145,6 +153,16 @@ ColumnLayout {
             text: qsTr("Attach transcript")
             onClicked: shell.useMeetingTranscript(pane.selectedId, pane.record.title, pane.transcriptText)
         }
+        ToolButton {
+            text: "⋯"
+            Accessible.name: qsTr("Meeting options")
+            enabled: pane.idle
+            onClicked: meetingOptions.open()
+            Menu {
+                id: meetingOptions
+                MenuItem { text: qsTr("Delete meeting"); onTriggered: deleteDialog.open() }
+            }
+        }
     }
     TabBar {
         id: detailMode
@@ -173,17 +191,55 @@ ColumnLayout {
         Layout.preferredHeight: 0
 
         Dialog {
+            id: discardDialog
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            width: Math.min(440, shell.width - 30)
+            modal: true
+            title: qsTr("Discard recording")
+            standardButtons: Dialog.Yes | Dialog.No
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Stop recording and discard the audio captured so far?")
+            }
+            onAccepted: meetings.discardRecording()
+        }
+
+        Dialog {
+            id: deleteDialog
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            width: Math.min(440, shell.width - 30)
+            modal: true
+            title: qsTr("Delete meeting")
+            standardButtons: Dialog.Yes | Dialog.No
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: qsTr("Delete “%1” and its local audio, transcript and notes?").arg(pane.record?.title || "")
+            }
+            onAccepted: {
+                meetings.remove(pane.selectedId)
+                if (!meetings.entries.some(entry => entry.id === pane.selectedId))
+                    pane.selectedId = ""
+            }
+        }
+
+        Dialog {
             id: recordDialog
             parent: Overlay.overlay
             anchors.centerIn: parent
             width: Math.min(440, shell.width - 30)
             modal: true
-            title: qsTr("Record meeting")
+            title: pane.dictation ? qsTr("Dictate to companion") : qsTr("Record meeting")
             standardButtons: Dialog.Cancel
             ColumnLayout {
                 width: parent.width
                 TextField {
                     id: titleField
+                    visible: !pane.dictation
                     Layout.fillWidth: true
                     placeholderText: qsTr("Meeting title")
                     maximumLength: 160
@@ -196,9 +252,10 @@ ColumnLayout {
                     textRole: "description"
                     valueRole: "name"
                 }
-                Label { text: qsTr("Desktop audio output") }
+                Label { visible: !pane.dictation; text: qsTr("Desktop audio output") }
                 ComboBox {
                     id: monitor
+                    visible: !pane.dictation
                     Layout.fillWidth: true
                     model: [{ name: "", description: qsTr("No desktop audio") }].concat(meetings.devices.filter(device => device.monitor))
                     textRole: "description"
@@ -207,13 +264,17 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: qsTr("The selected desktop output can include audio from other apps. Recording starts when you choose Start recording.")
+                    text: pane.dictation ? qsTr("After you stop, the local transcript goes into the companion draft.")
+                        : qsTr("The selected desktop output can include audio from other apps. Recording starts when you choose Start recording.")
                 }
                 Button {
                     text: qsTr("Start recording")
-                    enabled: Boolean(mic.currentValue || monitor.currentValue) && pane.idle
+                    enabled: Boolean(mic.currentValue || (!pane.dictation && monitor.currentValue)) && pane.idle
                     onClicked: {
-                        meetings.start(titleField.text, mic.currentValue, monitor.currentValue)
+                        if (pane.dictation)
+                            meetings.startDictation(mic.currentValue)
+                        else
+                            meetings.start(titleField.text, mic.currentValue, monitor.currentValue)
                         recordDialog.close()
                     }
                 }

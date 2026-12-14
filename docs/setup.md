@@ -27,6 +27,16 @@ Use `waypoint --profile work` for a separate local profile, or `waypoint --priva
 
 Open **Library → Routines → New routine**, or choose **Schedule as research** in the companion menu to use the current draft. Give the research a name and a question, choose the delay and recurrence, then select **Schedule**. When due, Waypoint uses its public-search workers and saves the result in **Reports** and **Task history**. You can pause, resume, remove, or run a routine immediately. **Run now** keeps the next scheduled time. Waypoint runs these routines while the regular profile is open. If a scheduled time passes while it is closed, Waypoint runs the most recent missed occurrence when it next opens that profile.
 
+## Meeting notes and dictation
+
+Open **Library → Meetings** to record or import audio. Choose the microphone, desktop output, or both, and start recording. Waypoint places a recording indicator in the tab strip while capture is active. You can pause, resume, stop and save, or discard the recording. Recognized Meet, Zoom and Teams pages offer a recording setup button.
+
+Use **Transcribe** to convert the recording locally with whisper.cpp. Choose automatic language detection or Finnish, English, or Swedish, and enter names or technical terms if helpful. For recordings with both microphone and desktop audio, the transcript can label utterances by source. **Make notes** sends transcript text to Codex for a summary, decisions, and action items. The raw audio remains local. The **Attach transcript** button makes an excerpt available in a companion request, and the companion menu’s **Dictate** action puts locally transcribed microphone speech into the draft.
+
+**Speech settings** accepts the path to a whisper.cpp GGML model. Waypoint checks for `whisper-cli` on PATH and also recognizes an app-local engine and model at `${XDG_DATA_HOME:-~/.local/share}/waypoint/speech/whisper-cli` and `${XDG_DATA_HOME:-~/.local/share}/waypoint/speech/model.bin`. Audio capture uses FFmpeg and the PipeWire PulseAudio interface, with `pactl` for source selection. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [FFmpeg input devices](https://ffmpeg.org/ffmpeg-devices.html)
+
+Meeting audio, transcripts, and notes are stored in the Waypoint profile. Use **Meeting options → Delete meeting** to remove those files and the meeting’s linked report. Separately copied or exported material is independent of the meeting entry.
+
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+L | Address bar |
@@ -37,13 +47,14 @@ Open **Library → Routines → New routine**, or choose **Schedule as research*
 | Ctrl+F | Find in page |
 | Ctrl+D | Toggle bookmark |
 | Ctrl+J | Show or hide companion |
+| Ctrl+Shift+M | Open meetings |
 | Ctrl+Shift+S | Split the current and another open tab |
 
 Delegated workers follow links on the approved origin. Use **Operate** for form controls or sites that require your normal profile sign-in. Embedded frames, some custom widgets, and protected inputs may require manual interaction. Browser actions are individually approved and each task has a 12-step limit.
 
 ## Verification
 
-Run `bin/test` for the native application tests, including a real Chromium-engine page and a deterministic Codex fixture. It exercises tab navigation, typing, selecting a dropdown option, clicking, observing the resulting change, switching tabs, split view, closed-tab reopening, parallel research synthesis, a persisted routine that pauses, resumes and saves once, and two concurrent browser workers following live product-page links in separate tabs. The real Codex account was checked separately with a page-context request. The live delegated test also passed with two localhost item pages and the signed-in Codex CLI. Run the opt-in check with `WAYPOINT_LIVE_DELEGATION=1 QT_QPA_PLATFORM=offscreen build/waypoint_tests windowLoadsAndAnswersTheKeyboard`.
+Run `bin/test` for the native application tests, including a real Chromium-engine page and a deterministic Codex fixture. It exercises tab navigation, typing, selecting a dropdown option, clicking, observing the resulting change, switching tabs, split view, closed-tab reopening, parallel research synthesis, synthetic audio capture and dictation, meeting import, transcript and report deletion, a persisted routine that pauses, resumes and saves once, and two concurrent browser workers following live product-page links in separate tabs. The real Codex account was checked separately with a page-context request. The live delegated test also passed with two localhost item pages and the signed-in Codex CLI. Run the opt-in check with `WAYPOINT_LIVE_DELEGATION=1 QT_QPA_PLATFORM=offscreen build/waypoint_tests windowLoadsAndAnswersTheKeyboard`.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

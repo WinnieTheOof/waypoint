@@ -94,19 +94,14 @@ Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObj
             setPhase("idle", summaryBackend.answer());
             return;
         }
-        if (!summaryParts.isEmpty() || summaryNotes.size() > 0) {
-            if (summaryNotes.size() > 0 && summaryParts.isEmpty() && pendingStop == "synthesis") {
-                summaryParts.clear();
-                summaryNotes = {};
-            } else {
-                summaryNotes.append(summaryBackend.answer().left(1600));
-                continueSummary();
-                return;
-            }
+        if (!mergingSummary && (!summaryParts.isEmpty() || !summaryNotes.isEmpty())) {
+            summaryNotes.append(summaryBackend.answer().left(1000));
+            continueSummary();
+            return;
         }
         const auto answer = summaryBackend.answer();
         updateRecord("summary", answer);
-        workspace.saveReport(records[indexOf(selected)].toMap().value("title").toString(), answer);
+        workspace.saveMeetingReport(selected, records[indexOf(selected)].toMap().value("title").toString(), answer);
         setPhase("idle", tr("Meeting notes saved to Reports."));
     });
 
@@ -234,11 +229,23 @@ void Meetings::start(const QString &title, const QString &microphone, const QStr
     }
 }
 
+void Meetings::startDictation(const QString &microphone) {
+    if (!enabled || phase != "idle")
+        return;
+    if (microphone.isEmpty()) {
+        setPhase("idle", tr("Choose a microphone for dictation."));
+        return;
+    }
+    start(tr("Dictation"), microphone, "");
+    if (phase == "starting")
+        dictationId = selected;
+}
+
 void Meetings::startPart() {
     partFile = QString("part-%1.wav").arg(parts.size(), 4, 10, QLatin1Char('0'));
     QStringList arguments{"-hide_banner", "-loglevel", "error", "-y", "-stdin"};
     for (const auto &source : captureSources)
-        arguments << "-thread_queue_size" << "512" << "-f" << "pulse" << "-i" << source;
+        arguments << "-f" << "pulse" << "-i" << source;
     if (captureSources.size() == 2)
         arguments << "-filter_complex"
                   << "[0:a]aresample=16000,aformat=channel_layouts=mono[mic];"
@@ -267,6 +274,16 @@ void Meetings::finishRecording() {
         stopPart("finish");
     else if (phase == "paused")
         combineParts();
+}
+
+void Meetings::discardRecording() {
+    if (phase == "recording" || phase == "starting") {
+        stopPart("discard");
+    } else if (phase == "paused") {
+        const auto id = selected;
+        setPhase("idle", "");
+        remove(id);
+    }
 }
 
 void Meetings::stopPart(const QString &next) {
@@ -353,7 +370,11 @@ void Meetings::mediaFinished(int code, QProcess::ExitStatus exit) {
             parts.append(partFile);
         if (pendingStop == "finish")
             combineParts();
-        else if (pendingStop == "pause" || !parts.isEmpty())
+        else if (pendingStop == "discard") {
+            const auto id = selected;
+            setPhase("idle", "");
+            remove(id);
+        } else if (pendingStop == "pause" || !parts.isEmpty())
             setPhase("paused", pendingStop == "pause" ? tr("Recording paused.")
                 : tr("Capture ended. The recorded sections can still be saved."));
         else {
@@ -379,12 +400,18 @@ void Meetings::mediaFinished(int code, QProcess::ExitStatus exit) {
         QFile::remove(directory.filePath("parts.txt"));
         parts.clear();
         setPhase("idle", tr("Audio saved locally."));
+        if (!dictationId.isEmpty() && dictationId == selected) {
+            transcribe(selected, "auto", "");
+            if (phase != "transcribing")
+                dictationId.clear();
+        }
         return;
     }
 
     if (phase == "transcribing") {
         QFile result(directory.filePath("draft-transcript.txt"));
         if (!success || !result.open(QIODevice::ReadOnly)) {
+            dictationId.clear();
             setPhase("idle", cancelled ? tr("Transcription stopped.")
                 : tr("Local transcription failed. %1").arg(details));
             return;
@@ -398,11 +425,16 @@ void Meetings::mediaFinished(int code, QProcess::ExitStatus exit) {
             text.replace("(speaker ?)", tr("Mixed audio: "));
         }
         if (text.isEmpty() || !writeFile(directory.filePath("transcript.txt"), text.toUtf8())) {
+            dictationId.clear();
             setPhase("idle", tr("The speech engine returned no usable transcript."));
             return;
         }
         updateRecord("state", "transcribed");
         setPhase("idle", tr("Transcript ready."));
+        if (!dictationId.isEmpty() && dictationId == selected) {
+            dictationId.clear();
+            emit dictated(text);
+        }
     }
 }
 
@@ -464,7 +496,7 @@ void Meetings::summarize(const QString &id) {
     selected = id;
     summaryParts.clear();
     summaryNotes = {};
-    pendingStop.clear();
+    mergingSummary = false;
     setPhase("summarizing", tr("Preparing meeting notes with Codex…"));
     if (text.size() <= 12000) {
         summaryBackend.askWithContext({
@@ -497,7 +529,7 @@ void Meetings::continueSummary() {
         });
         return;
     }
-    pendingStop = "synthesis";
+    mergingSummary = true;
     summaryBackend.askWithContext({
         {"question", "Combine these ordered notes from one meeting into a summary, decisions, "
                      "open questions and action items. Do not invent owners or deadlines."},
@@ -513,4 +545,25 @@ void Meetings::cancelWork() {
         cancelled = true;
         process.kill();
     }
+}
+
+
+void Meetings::remove(const QString &id) {
+    const auto index = indexOf(id);
+    if (!enabled || phase != "idle" || index < 0 ||
+        !QRegularExpression("^[0-9a-f]{32}$").match(id).hasMatch())
+        return;
+    const auto path = directoryFor(id);
+    if (QFileInfo(path).isSymLink() || (QFileInfo::exists(path) && !QDir(path).removeRecursively())) {
+        setPhase("idle", tr("Could not remove the meeting files."));
+        return;
+    }
+    records.removeAt(index);
+    if (selected == id)
+        selected.clear();
+    if (dictationId == id)
+        dictationId.clear();
+    workspace.removeMeetingReport(id);
+    saveRecords();
+    setPhase("idle", tr("Meeting removed."));
 }

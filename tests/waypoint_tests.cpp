@@ -376,6 +376,35 @@ private slots:
         QCOMPARE(header.mid(0, 4), QByteArray("RIFF"));
         QCOMPARE(static_cast<unsigned char>(header.at(22)), 2);
         QVERIFY(!QFileInfo::exists(first));
+        meetings.start("Discard this fixture", "fixture-mic", "");
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        const auto discarded = QDir(data).filePath(meetings.activeId());
+        meetings.discardRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
+        QVERIFY(!QFileInfo::exists(discarded));
+        QCOMPARE(meetings.entries().size(), 1);
+        const auto model = directory.filePath("model.bin");
+        const auto whisper = directory.filePath("whisper-cli");
+        QVERIFY(write(model, "synthetic model"));
+        QVERIFY(write(whisper, "#!/bin/sh\nprintf '%s' 'A dictated draft.' > draft-transcript.txt\n"));
+        QVERIFY(QFile::setPermissions(whisper, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto oldEngine = qgetenv("WAYPOINT_WHISPER_CLI");
+        const auto restoreEngine = qScopeGuard([&] {
+            if (oldEngine.isNull())
+                qunsetenv("WAYPOINT_WHISPER_CLI");
+            else
+                qputenv("WAYPOINT_WHISPER_CLI", oldEngine);
+        });
+        qputenv("WAYPOINT_WHISPER_CLI", whisper.toUtf8());
+        meetings.setModelPath(model);
+        QSignalSpy dictated(&meetings, &Meetings::dictated);
+        meetings.startDictation("fixture-mic");
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        QTest::qWait(350);
+        meetings.finishRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(dictated.size(), 1, 8500);
+        QCOMPARE(dictated.first().first().toString(), QString("A dictated draft."));
+
     }
 
     void meetingsImportTranscribeAndSaveNotes() {
@@ -384,6 +413,7 @@ private slots:
         const auto audio = directory.filePath("fixture.wav");
         const auto realAudio = qEnvironmentVariable("WAYPOINT_SPEECH_FIXTURE");
         const bool realSpeech = !realAudio.isEmpty();
+        const bool liveNotes = realSpeech && qEnvironmentVariableIsSet("WAYPOINT_LIVE_MEETING_NOTES");
         if (!realSpeech) {
             QProcess generator;
             generator.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
@@ -428,13 +458,15 @@ private slots:
             else
                 qunsetenv("WAYPOINT_WHISPER_CLI");
         });
-        qputenv("PATH", directory.path().toUtf8() + ":" + savedPath);
+        if (!liveNotes)
+            qputenv("PATH", directory.path().toUtf8() + ":" + savedPath);
         if (!realSpeech)
             qputenv("WAYPOINT_WHISPER_CLI", speech.toUtf8());
 
         Workspace workspace(directory.filePath("workspace.ini"));
         const auto data = directory.filePath("meetings");
         QString id;
+        QString verifiedNotes;
         {
             Meetings meetings(workspace, data, true);
             meetings.setModelPath(model);
@@ -451,12 +483,33 @@ private slots:
             else
                 QVERIFY2(words.contains("Sam owns"), qPrintable(meetings.notice()));
             meetings.summarize(id);
-            QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, 7000);
-            QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Fixture meeting notes."));
+            QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, liveNotes ? 40000 : 7000);
+            verifiedNotes = workspace.reports().first().toMap().value("body").toString();
+            if (liveNotes)
+                QVERIFY2(verifiedNotes.contains("country", Qt::CaseInsensitive) ||
+                         verifiedNotes.contains("civic", Qt::CaseInsensitive), qPrintable(verifiedNotes));
+            else
+                QCOMPARE(verifiedNotes, QString("Fixture meeting notes."));
         }
         Meetings reopened(workspace, data, true);
         QVERIFY(!reopened.transcript(id).isEmpty());
-        QCOMPARE(reopened.entries().first().toMap().value("summary").toString(), QString("Fixture meeting notes."));
+        QCOMPARE(reopened.entries().first().toMap().value("summary").toString(), verifiedNotes);
+        if (!realSpeech) {
+            const auto existing = reopened.transcript(id);
+            QVERIFY(write(speech, "#!/usr/bin/env python3\nimport time\ntime.sleep(10)\n"));
+            QVERIFY(QFile::setPermissions(speech, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+            reopened.transcribe(id, "en", "");
+            QCOMPARE(reopened.state(), QString("transcribing"));
+            reopened.cancelWork();
+            QTRY_COMPARE_WITH_TIMEOUT(reopened.state(), QString("idle"), 7000);
+            QCOMPARE(reopened.transcript(id), existing);
+        }
+        workspace.saveReport("A separate report", "Keep this.");
+        reopened.remove(id);
+        QVERIFY(reopened.entries().isEmpty());
+        QVERIFY(!QFileInfo::exists(QDir(data).filePath(id)));
+        QCOMPARE(workspace.reports().size(), 1);
+        QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Keep this."));
     }
 
     void themeFallsBack() {
@@ -657,7 +710,7 @@ private slots:
 
         Workspace workspace(dir.filePath("workspace.ini"));
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
-        Meetings meetings(workspace, dir.filePath("meetings"), false);
+        Meetings meetings(workspace, dir.filePath("meetings"), true);
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -671,8 +724,8 @@ private slots:
         engine.rootContext()->setContextProperty("workspace", &workspace);
         engine.rootContext()->setContextProperty("routineScheduler", &routines);
         engine.rootContext()->setContextProperty("meetings", &meetings);
-        engine.rootContext()->setContextProperty("privateSession", true);
-        engine.rootContext()->setContextProperty("profileName", "test");
+        engine.rootContext()->setContextProperty("privateSession", false);
+        engine.rootContext()->setContextProperty("profileName", QDir(dir.path()).dirName());
         engine.rootContext()->setContextProperty("startupPages", QStringList());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -889,6 +942,13 @@ private slots:
                      qPrintable(companion->property("status").toString() + " " + liveResult));
             qInfo("Signed-in Codex compared both fixture product pages.");
         }
+        QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
+        auto *meetingPane = item(window->contentItem(), "meetingsPane");
+        QVERIFY(meetingPane);
+        QTRY_VERIFY(meetingPane->isVisible());
+        auto *recordButton = item(meetingPane, "recordMeeting");
+        QVERIFY(recordButton);
+        QVERIFY(recordButton->isVisible() && recordButton->isEnabled());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
@@ -898,6 +958,7 @@ int main(int argc, char **argv) {
     QtWebEngineQuick::initialize();
     qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
+    QStandardPaths::setTestModeEnabled(true);
     WaypointTests tests;
     return QTest::qExec(&tests, argc, argv);
 }

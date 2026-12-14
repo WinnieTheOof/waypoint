@@ -34,9 +34,11 @@ public:
 
     Q_INVOKABLE void refreshDevices();
     Q_INVOKABLE void start(const QString &title, const QString &microphone, const QString &monitor);
+    Q_INVOKABLE void startDictation(const QString &microphone);
     Q_INVOKABLE void pause();
     Q_INVOKABLE void resume();
     Q_INVOKABLE void finishRecording();
+    Q_INVOKABLE void discardRecording();
     Q_INVOKABLE void importAudio(const QUrl &file, const QString &title);
     Q_INVOKABLE void importPath(const QString &path, const QString &title);
     Q_INVOKABLE void recover(const QString &id);
@@ -45,10 +47,12 @@ public:
     Q_INVOKABLE void play(const QString &id) const;
     Q_INVOKABLE void summarize(const QString &id);
     Q_INVOKABLE void cancelWork();
+    Q_INVOKABLE void remove(const QString &id);
 
 signals:
     void changed();
     void elapsedChanged();
+    void dictated(const QString &words);
 
 private:
     Workspace &workspace;
@@ -68,10 +72,12 @@ private:
     QStringList captureSources;
     QStringList parts;
     QString partFile;
+    QString dictationId;
     QString pendingStop;
     int elapsedSeconds = 0;
     bool enabled;
     bool cancelled = false;
+    bool mergingSummary = false;
     QStringList summaryParts;
     QJsonArray summaryNotes;
 

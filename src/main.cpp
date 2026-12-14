@@ -29,7 +29,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
     app.setApplicationName("waypoint");
-    app.setApplicationVersion("0.7.0");
+    app.setApplicationVersion("0.8.0");
 
     QCommandLineParser arguments;
     arguments.setApplicationDescription("Waypoint web browser and Codex companion");
