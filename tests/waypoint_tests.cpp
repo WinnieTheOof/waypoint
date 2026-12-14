@@ -406,6 +406,30 @@ private slots:
         QCOMPARE(reopened.session(), (QStringList{"https://example.com/b", "https://example.com/a"}));
     }
 
+    void tabGroupsRestoreMembershipAndAppearance() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("workspace.ini");
+        const QVariantMap group{{"id", 1}, {"name", "Comparison"}, {"color", "#638FDB"}, {"collapsed", true}};
+        {
+            Workspace workspace(path);
+            workspace.saveSessionTabs({
+                QVariantMap{{"url", "https://example.com/a"}, {"pinned", false}, {"group", group}},
+                QVariantMap{{"url", "https://example.com/b"}, {"pinned", false}, {"group", group}},
+                QVariantMap{{"url", "https://example.com/pin"}, {"pinned", true}, {"group", group}}
+            });
+        }
+        Workspace reopened(path);
+        const auto tabs = reopened.sessionTabs();
+        QCOMPARE(tabs.size(), 3);
+        QVERIFY(!tabs[0].toMap().contains("group"));
+        const auto first = tabs[1].toMap().value("group").toMap();
+        QCOMPARE(first, tabs[2].toMap().value("group").toMap());
+        QCOMPARE(first.value("id").toInt(), 1);
+        QCOMPARE(first.value("name").toString(), QString("Comparison"));
+        QCOMPARE(first.value("color").toString(), QString("#638fdb"));
+        QVERIFY(first.value("collapsed").toBool());
+    }
+
     void readsAndCancelsPdfAttachments() {
         if (QStandardPaths::findExecutable("pdftotext").isEmpty())
             QSKIP("PDF extraction requires Poppler.");
@@ -933,19 +957,23 @@ private slots:
             for (const auto &error : errors)
                 warnings << error.toString();
         });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &backend);
-        engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
-        engine.rootContext()->setContextProperty("workspace", &workspace);
-        engine.rootContext()->setContextProperty("documentAttachments", &documentAttachments);
-        engine.rootContext()->setContextProperty("filePicker", &filePicker);
-        engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
-        engine.rootContext()->setContextProperty("routineScheduler", &routines);
-        engine.rootContext()->setContextProperty("meetings", &meetings);
-        engine.rootContext()->setContextProperty("privateSession", false);
-        engine.rootContext()->setContextProperty("profileName", QDir(dir.path()).dirName());
-        engine.rootContext()->setContextProperty("startupPages", QStringList());
+        const auto configureWindow = [&](QQmlApplicationEngine &target, Workspace &store, const QString &profile) {
+            auto *context = target.rootContext();
+            context->setContextProperty("translator", &translator);
+            context->setContextProperty("theme", &theme);
+            context->setContextProperty("backend", &backend);
+            context->setContextProperty("researchGroup", &researchGroup);
+            context->setContextProperty("workspace", &store);
+            context->setContextProperty("documentAttachments", &documentAttachments);
+            context->setContextProperty("filePicker", &filePicker);
+            context->setContextProperty("chatHistory", &chatHistory);
+            context->setContextProperty("routineScheduler", &routines);
+            context->setContextProperty("meetings", &meetings);
+            context->setContextProperty("privateSession", false);
+            context->setContextProperty("profileName", profile);
+            context->setContextProperty("startupPages", QStringList());
+        };
+        configureWindow(engine, workspace, QDir(dir.path()).dirName());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1590,6 +1618,103 @@ private slots:
         QTRY_VERIFY(activePage() && activePage()->property("url").toUrl() == QUrl(pinAddress));
         QCOMPARE(workspace.sessionTabs().first().toMap().value("url").toString(), pinAddress);
         QVERIFY(workspace.sessionTabs().first().toMap().value("pinned").toBool());
+
+        const auto openGroupPage = [&](const QString &path) {
+            const auto count = window->property("tabCount").toInt();
+            QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+            QTRY_COMPARE(window->property("tabCount").toInt(), count + 1);
+            const auto url = QString("http://127.0.0.1:%1/%2").arg(server.serverPort()).arg(path);
+            address->setProperty("text", url);
+            address->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool()
+                        && activePage()->property("url").toUrl() == QUrl(url));
+        };
+        openGroupPage("alpha?group=fixture");
+        const auto firstGroupTab = window->property("activeTabId").toInt();
+        const auto firstGroupView = activePage();
+        QVERIFY(QMetaObject::invokeMethod(tabOptions, "click"));
+        QQuickItem *newGroup = nullptr;
+        QTRY_VERIFY((newGroup = item(window->contentItem(), "newTabGroup")) && newGroup->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(newGroup, "click"));
+        auto *editor = window->findChild<QObject *>("tabGroupDialog");
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->property("opened").toBool());
+        auto *name = item(window->contentItem(), "tabGroupName");
+        QVERIFY(name);
+        name->setProperty("text", "Cooling research");
+        QVERIFY(QMetaObject::invokeMethod(editor, "accept"));
+        QCOMPARE(activePage(), firstGroupView);
+        QCOMPARE(window->property("activeTabId").toInt(), firstGroupTab);
+        QTRY_VERIFY(!editor->property("visible").toBool());
+
+        openGroupPage("beta?group=fixture");
+        const auto secondGroupTab = window->property("activeTabId").toInt();
+        const auto secondGroupView = activePage();
+        auto *strip = item(window->contentItem(), "tabStrip");
+        QVERIFY(strip);
+        QQuickItem *badge = nullptr;
+        QQuickItem *chip = nullptr;
+        const auto center = [](QQuickItem *control) {
+            return control->mapToScene(QPointF(control->width() / 2, control->height() / 2));
+        };
+        QTRY_VERIFY((badge = item(strip, "tabGroup-1")) && badge->isVisible()
+                    && strip->contains(strip->mapFromScene(center(badge))));
+        QTRY_VERIFY((chip = item(strip, QString("tab-%1").arg(secondGroupTab))) && chip->isVisible()
+                    && strip->contains(strip->mapFromScene(center(chip))));
+        const auto drag = [&](QQuickItem *source, QQuickItem *destination) {
+            const auto from = center(source).toPoint();
+            const auto to = center(destination).toPoint();
+            QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+            QTest::mouseMove(window, from + QPoint(to.x() < from.x() ? -28 : 28, 0), 30);
+            QTest::mouseMove(window, to, 30);
+            QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+        };
+        drag(chip, badge);
+        const auto groupedTabs = [&] {
+            qsizetype count = 0;
+            for (const auto &tab : workspace.sessionTabs())
+                if (tab.toMap().value("group").toMap().value("name").toString() == "Cooling research")
+                    ++count;
+            return count;
+        };
+        QTRY_COMPARE(groupedTabs(), 2);
+        QCOMPARE(activePage(), secondGroupView);
+        QCOMPARE(window->property("activeTabId").toInt(), secondGroupTab);
+        QVERIFY(QMetaObject::invokeMethod(badge, "click"));
+        QTRY_VERIFY(!chip->isVisible());
+        QCOMPARE(activePage(), secondGroupView);
+        QVERIFY(QMetaObject::invokeMethod(badge, "click"));
+        QTRY_VERIFY(chip->isVisible());
+        openGroupPage("start?outside=fixture");
+        const auto outsideId = window->property("activeTabId").toInt();
+        QQuickItem *outside = nullptr;
+        QTRY_VERIFY((outside = item(strip, QString("tab-%1").arg(outsideId))) && outside->isVisible()
+                    && strip->contains(strip->mapFromScene(center(outside))));
+        QTRY_VERIFY((chip = item(strip, QString("tab-%1").arg(secondGroupTab))) && chip->isVisible()
+                    && strip->contains(strip->mapFromScene(center(chip))));
+        drag(chip, outside);
+        QTRY_COMPARE(groupedTabs(), 1);
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, QVariant(secondGroupTab))));
+        QCOMPARE(activePage(), secondGroupView);
+
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, QVariant(firstGroupTab))));
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(groupedTabs(), 0);
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(groupedTabs(), 1);
+        QTRY_VERIFY((badge = item(strip, "tabGroup-1")) && badge->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(badge, "click"));
+        const auto groupIsCollapsed = [&] {
+            for (const auto &tab : workspace.sessionTabs()) {
+                const auto group = tab.toMap().value("group").toMap();
+                if (group.value("id").toInt() == 1)
+                    return group.value("collapsed").toBool();
+            }
+            return false;
+        };
+        QTRY_VERIFY(groupIsCollapsed());
+
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);
@@ -1597,6 +1722,17 @@ private slots:
         auto *recordButton = item(meetingPane, "recordMeeting");
         QVERIFY(recordButton);
         QVERIFY(recordButton->isVisible() && recordButton->isEnabled());
+        Workspace restoredWorkspace(dir.filePath("workspace.ini"));
+        QQmlApplicationEngine restoredEngine;
+        configureWindow(restoredEngine, restoredWorkspace, QDir(dir.path()).dirName() + "-restored");
+        restoredEngine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!restoredEngine.rootObjects().isEmpty());
+        const auto *restoredWindow = restoredEngine.rootObjects().first();
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), restoredWorkspace.sessionTabs().size());
+        const auto groups = restoredWindow->property("tabGroups").value<QJSValue>().toVariant().toList();
+        QCOMPARE(groups.size(), 1);
+        QCOMPARE(groups.first().toMap().value("name").toString(), QString("Cooling research"));
+        QVERIFY(groups.first().toMap().value("collapsed").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

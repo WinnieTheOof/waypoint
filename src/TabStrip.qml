@@ -1,0 +1,179 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ListView {
+    id: strip
+    required property var shell
+    orientation: ListView.Horizontal
+    clip: true
+    currentIndex: shell.activeIndex
+    property int draggingTab: -1
+    property var dropTarget: null
+
+    onCurrentIndexChanged: Qt.callLater(() => {
+        if (currentIndex >= 0)
+            positionViewAtIndex(currentIndex, ListView.Contain)
+    })
+
+    function updateDrag(point) {
+        const hit = mapFromItem(null, point.x, point.y)
+        if (!contains(hit)) {
+            dropTarget = null
+            return
+        }
+        const location = contentItem.mapFromItem(null, point.x, point.y)
+        const row = itemAt(location.x, location.y)
+        dropTarget = row ? row.destinationAt(point) : null
+    }
+
+    function finishDrag() {
+        const target = dropTarget
+        const tab = draggingTab
+        cancelDrag()
+        if (target?.groupId > 0)
+            shell.changeTabGroup(tab, target.groupId)
+        else if (target)
+            shell.dragTabTo(tab, target.tabId, target.after)
+    }
+
+    function cancelDrag() {
+        draggingTab = -1
+        dropTarget = null
+    }
+
+    delegate: Item {
+        id: row
+        required property int index
+        required property int tabId
+        required property int groupId
+        required property string heading
+        required property bool pinned
+        readonly property var group: strip.shell.tabGroup(groupId)
+        readonly property bool startsGroup: Boolean(group) && index >= 0 && index < strip.model.count
+            && (index === 0 || strip.model.get(index - 1)?.groupId !== groupId)
+        readonly property bool showTab: !group?.collapsed
+        readonly property int tabWidth: pinned ? 116 : 158
+        readonly property real badgeWidth: Math.min(148, Math.max(52, groupName.advanceWidth + 18))
+        width: (startsGroup ? badgeWidth + 4 : 0) + (showTab ? tabWidth + 4 : 0)
+        height: strip.height
+
+        function destinationAt(point) {
+            const badgeHit = groupBadge.mapFromItem(null, point.x, point.y)
+            if (groupBadge.visible && groupBadge.contains(badgeHit))
+                return { groupId: groupId }
+            return {
+                tabId, after: (tabChip.mapFromItem(null, point.x, point.y).x > tabChip.width / 2)
+                    !== LayoutMirroring.enabled
+            }
+        }
+
+        TextMetrics {
+            id: groupName
+            text: row.group?.name || ""
+            font: groupBadge.font
+        }
+
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+            ToolButton {
+                id: groupBadge
+                objectName: "tabGroup-" + row.groupId
+                visible: row.startsGroup
+                width: row.badgeWidth
+                height: 36
+                text: row.group?.name || ""
+                Accessible.description: row.group?.collapsed ? qsTr("Expand tab group") : qsTr("Collapse tab group")
+                padding: 8
+                contentItem: Label {
+                    text: groupBadge.text
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: theme.radius
+                    color: row.group ? Qt.tint(strip.shell.surface, Qt.alpha(row.group.color, 0.24)) : "transparent"
+                    border.color: row.group?.color || "transparent"
+                    border.width: strip.dropTarget?.groupId === row.groupId ? 2 : 1
+                }
+                onClicked: strip.shell.updateTabGroup(row.groupId, { collapsed: !row.group.collapsed })
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onClicked: strip.shell.openTabGroupOptions(row.groupId, groupBadge)
+                }
+            }
+
+            Rectangle {
+                id: tabChip
+                objectName: "tab-" + row.tabId
+                visible: row.showTab
+                width: row.tabWidth
+                height: 36
+                radius: theme.radius
+                color: row.index === strip.shell.activeIndex ? strip.shell.color : "transparent"
+                border.color: strip.dropTarget?.tabId === row.tabId ? theme.accent
+                    : row.index === strip.shell.activeIndex ? strip.shell.edge : "transparent"
+                opacity: strip.draggingTab === row.tabId ? 0.63 : 1
+                Rectangle {
+                    visible: Boolean(row.group)
+                    color: row.group?.color || "transparent"
+                    height: 2
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: 3
+                    radius: 1
+                }
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 0
+                    ToolButton {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        text: row.heading || qsTr("New tab")
+                        Accessible.description: row.pinned ? qsTr("Pinned tab") : ""
+                        ToolTip.visible: hovered && Boolean(row.heading)
+                        ToolTip.text: text
+                        contentItem: Label {
+                            text: (row.pinned ? "📌 " : "") + (row.heading || qsTr("New tab"))
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: strip.shell.selectIndex(row.index)
+                        DragHandler {
+                            target: null
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onActiveTranslationChanged: if (active) strip.updateDrag(centroid.scenePosition)
+                            onGrabChanged: (transition, point) => {
+                                if (transition === PointerDevice.GrabExclusive) {
+                                    strip.draggingTab = row.tabId
+                                    strip.updateDrag(point.scenePosition)
+                                } else if (transition === PointerDevice.UngrabExclusive && strip.draggingTab === row.tabId) {
+                                    strip.updateDrag(point.scenePosition)
+                                    strip.finishDrag()
+                                } else if (transition === PointerDevice.CancelGrabExclusive) {
+                                    strip.cancelDrag()
+                                }
+                            }
+                        }
+                    }
+                    ToolButton {
+                        visible: !row.pinned
+                        text: "×"
+                        Accessible.name: qsTr("Close tab")
+                        onClicked: strip.shell.closeTab(row.index)
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onClicked: strip.shell.openTabOptions(row.tabId, tabChip)
+                }
+            }
+        }
+    }
+}

@@ -67,6 +67,8 @@ Delegated workers follow links on the approved origin. Use **Operate** for form 
 
 Right-click a tab or open **Tab options** to pin, unpin, or move a tab. Pinned pages stay at the start of the strip. Waypoint saves the order and pins in the profile and restores them on launch. **Ctrl+Shift+T** restores the last closed tab with its pin.
 
+Choose **New tab group…** from **Tab options** to name a group and choose its color. Drag tabs onto the group label to add them. Drag onto an ungrouped tab to move a member out, or use **Remove tab from group**. Click the label to collapse or expand the group. Right-click it to edit the name or color or ungroup its tabs. Groups and their collapsed state are saved in the regular profile.
+
 ## Verification
 
 Run `bin/test` for the native application tests, including a real Chromium-engine page and a deterministic Codex fixture. It exercises tab navigation, typing, selecting a dropdown option, clicking, observing the resulting change, switching tabs, split view, closed-tab reopening, parallel research synthesis, synthetic audio capture and dictation, meeting import, transcript and report deletion, a persisted routine that pauses, resumes and saves once, and two concurrent browser workers following live product-page links in separate tabs. The real Codex account was checked separately with a page-context request. The live delegated test also passed with two localhost item pages and the signed-in Codex CLI. Run the opt-in check with `WAYPOINT_LIVE_DELEGATION=1 QT_QPA_PLATFORM=offscreen build/waypoint_tests windowLoadsAndAnswersTheKeyboard`.

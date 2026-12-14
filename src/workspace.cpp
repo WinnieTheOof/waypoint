@@ -6,6 +6,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QColor>
+#include <QHash>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -70,13 +72,27 @@ void Workspace::saveSession(const QStringList &urls) {
 
 void Workspace::saveSessionTabs(const QVariantList &tabs) {
     QVariantList valid;
+    QHash<int, QVariantMap> groups;
     for (const auto &tab : tabs) {
         if (valid.size() == 30)
             break;
         const auto entry = tab.toMap();
         const auto url = entry.value("url").toString();
-        if (isWebUrl(QUrl(url)))
-            valid.append(QVariantMap{{"url", url}, {"pinned", entry.value("pinned").toBool()}});
+        if (!isWebUrl(QUrl(url)))
+            continue;
+        const bool pinned = entry.value("pinned").toBool();
+        QVariantMap restored{{"url", url}, {"pinned", pinned}};
+        const auto group = entry.value("group").toMap();
+        const auto id = group.value("id").toInt();
+        const auto name = group.value("name").toString().trimmed().left(40);
+        const QColor color(group.value("color").toString());
+        if (!pinned && id > 0 && !name.isEmpty() && color.isValid()) {
+            if (!groups.contains(id))
+                groups.insert(id, {{"id", id}, {"name", name}, {"color", color.name()},
+                                   {"collapsed", group.value("collapsed").toBool()}});
+            restored["group"] = groups.value(id);
+        }
+        valid.append(restored);
     }
     std::stable_partition(valid.begin(), valid.end(), [](const QVariant &entry) {
         return entry.toMap().value("pinned").toBool();

@@ -24,6 +24,8 @@ ApplicationWindow {
     property int activeIndex: 0
     property int splitTabId: -1
     property int nextTabId: 1
+    property int nextGroupId: 1
+    property var tabGroups: []
     property int viewEpoch: 0
     property var closedTabs: []
     property string libraryMode: "bookmarks"
@@ -195,6 +197,9 @@ ApplicationWindow {
     }
 
     function selectIndex(index) {
+        const group = tabGroup(tabs.get(index)?.groupId)
+        if (group?.collapsed)
+            updateTabGroup(group.id, { collapsed: false })
         const previous = activeTabId
         if (tabs.get(index)?.tabId === splitTabId)
             splitTabId = previous
@@ -217,6 +222,87 @@ ApplicationWindow {
         return count
     }
 
+    function tabGroup(id) {
+        return tabGroups.find(group => group.id === id) || null
+    }
+
+    function lastGroupIndex(id, exceptIndex = -1) {
+        if (!(id > 0))
+            return -1
+        for (let index = tabs.count - 1; index >= 0; index--)
+            if (index !== exceptIndex && tabs.get(index).groupId === id)
+                return index
+        return -1
+    }
+
+    function updateTabGroup(id, changes) {
+        tabGroups = tabGroups.map(group => group.id === id ? Object.assign({}, group, changes) : group)
+        saveSession()
+    }
+
+    function dropEmptyGroups() {
+        tabGroups = tabGroups.filter(group => lastGroupIndex(group.id) >= 0)
+    }
+
+    function addTabGroup(tabId, name, color) {
+        const index = tabIndex(tabId)
+        if (index < 0 || !name.trim() || tabs.get(index).pinned || tabs.get(index).workerOrigin)
+            return
+        const id = nextGroupId++
+        tabGroups = [...tabGroups, { id, name: name.trim(), color, collapsed: false }]
+        changeTabGroup(tabId, id)
+    }
+
+    function changeTabGroup(tabId, groupId) {
+        const index = tabIndex(tabId)
+        if (index < 0)
+            return
+        const tab = tabs.get(index)
+        if (tab.pinned || tab.workerOrigin || tab.groupId === groupId || (groupId > 0 && !tabGroup(groupId)))
+            return
+        const oldGroup = tab.groupId
+        const peer = lastGroupIndex(groupId, index)
+        const last = peer >= 0 ? peer : lastGroupIndex(oldGroup, index)
+        tabs.setProperty(index, "groupId", groupId)
+        if (last >= 0)
+            relocateTab(index, last < index ? last + 1 : last)
+        dropEmptyGroups()
+        saveSession()
+    }
+
+    function ungroupTabs(id) {
+        for (let index = 0; index < tabs.count; index++)
+            if (tabs.get(index).groupId === id)
+                tabs.setProperty(index, "groupId", -1)
+        dropEmptyGroups()
+        saveSession()
+    }
+
+    function dragTabTo(tabId, targetId, after) {
+        const from = tabIndex(tabId)
+        const to = tabIndex(targetId)
+        if (from < 0 || to < 0 || from === to)
+            return
+        const source = tabs.get(from)
+        const target = tabs.get(to)
+        if (source.pinned !== target.pinned || (source.workerOrigin && target.groupId > 0))
+            return
+        tabs.setProperty(from, "groupId", target.groupId)
+        relocateTab(from, to + (after ? 1 : 0) - (from < to ? 1 : 0))
+        dropEmptyGroups()
+        saveSession()
+    }
+
+    function nextVisibleTab() {
+        for (let offset = 1; offset < tabs.count; offset++) {
+            const index = (activeIndex + offset) % tabs.count
+            if (!tabGroup(tabs.get(index).groupId)?.collapsed) {
+                selectIndex(index)
+                return
+            }
+        }
+    }
+
     function relocateTab(index, destination) {
         if (index === destination)
             return
@@ -229,6 +315,7 @@ ApplicationWindow {
         const adjacent = index + offset
         return index >= 0 && index < tabs.count && adjacent >= 0 && adjacent < tabs.count
             && tabs.get(adjacent).pinned === tabs.get(index).pinned
+            && tabs.get(adjacent).groupId === tabs.get(index).groupId
     }
 
     function moveTab(id, offset) {
@@ -248,19 +335,30 @@ ApplicationWindow {
             return
         const pinned = !tab.pinned
         tabs.setProperty(index, "pinned", pinned)
+        tabs.setProperty(index, "groupId", -1)
         relocateTab(index, pinnedCount() - (pinned ? 1 : 0))
+        dropEmptyGroups()
         saveSession()
     }
 
     function openTabOptions(id, anchor) {
         tabOptionsMenu.targetTab = id
-        const point = anchor.mapToItem(tabOptionsMenu.parent, 0, anchor.height)
-        tabOptionsMenu.x = point.x
-        tabOptionsMenu.y = point.y
-        tabOptionsMenu.open()
+        showOptions(tabOptionsMenu, anchor)
     }
 
-    function openTab(address, select, windowRequest, workerOrigin, useSiteSignIns, pinned = false) {
+    function openTabGroupOptions(id, anchor) {
+        groupOptionsMenu.targetGroup = id
+        showOptions(groupOptionsMenu, anchor)
+    }
+
+    function showOptions(menu, anchor) {
+        const point = anchor.mapToItem(menu.parent, 0, anchor.height)
+        menu.x = point.x
+        menu.y = point.y
+        menu.open()
+    }
+
+    function openTab(address, select, windowRequest, workerOrigin, useSiteSignIns, pinned = false, savedGroup = null) {
         const value = address ? String(address) : ""
         if (value && !workspace.isWebUrl(value))
             return -1
@@ -268,15 +366,21 @@ ApplicationWindow {
             return -1
         const id = nextTabId++
         const selected = activeTabId
-        const index = pinned ? pinnedCount() : tabs.count
+        const groupId = !pinned && !workerOrigin && savedGroup?.id > 0 ? savedGroup.id : -1
+        if (groupId > 0 && !tabGroup(groupId)) {
+            tabGroups = [...tabGroups, savedGroup]
+            nextGroupId = Math.max(nextGroupId, groupId + 1)
+        }
+        const last = lastGroupIndex(groupId)
+        const index = pinned ? pinnedCount() : last >= 0 ? last + 1 : tabs.count
         tabs.insert(index, {
             tabId: id, heading: "", initialUrl: value, initialized: Boolean(value || windowRequest),
             workerOrigin: workerOrigin ? String(workerOrigin) : "",
             workerUsesSignIns: Boolean(workerOrigin && useSiteSignIns && !privateWindow),
-            pinned
+            pinned, groupId
         })
         if (select)
-            activeIndex = index
+            selectIndex(index)
         else if (selected >= 0)
             activeIndex = tabIndex(selected)
         const item = tabPage(id)
@@ -298,12 +402,15 @@ ApplicationWindow {
         const view = tabPage(row.tabId)
         if (view && workspace.isWebUrl(view.url))
             if (!row.workerOrigin)
-                closedTabs = [...closedTabs.slice(-19), { url: String(view.url), pinned: row.pinned }]
+                closedTabs = [...closedTabs.slice(-19), {
+                    url: String(view.url), pinned: row.pinned, group: tabGroup(row.groupId)
+                }]
         if (tabs.count === 1)
             openTab("", false, null)
         const previousIndex = activeIndex
         tabs.remove(index)
         activeIndex = Math.max(0, Math.min(tabs.count - 1, previousIndex - (index < previousIndex ? 1 : 0)))
+        dropEmptyGroups()
         saveSession()
     }
     function saveSession() {
@@ -314,8 +421,13 @@ ApplicationWindow {
             const tab = tabs.get(i)
             const view = viewAt(i)
             const address = view && workspace.isWebUrl(view.url) ? view.url : tab.initialUrl
-            if (!tab.workerOrigin && workspace.isWebUrl(address))
-                entries.push({ url: String(address), pinned: tab.pinned })
+            if (!tab.workerOrigin && workspace.isWebUrl(address)) {
+                const entry = { url: String(address), pinned: tab.pinned }
+                const group = tabGroup(tab.groupId)
+                if (group)
+                    entry.group = group
+                entries.push(entry)
+            }
         }
         workspace.sessionTabs = entries
     }
@@ -339,7 +451,7 @@ ApplicationWindow {
     Component.onCompleted: {
         const restored = privateWindow ? [] : workspace.sessionTabs
         for (const tab of restored)
-            openTab(tab.url, false, null, "", false, tab.pinned)
+            openTab(tab.url, false, null, "", false, tab.pinned, tab.group)
         for (const address of startupPages)
             openTab(workspace.destination(address), true, null)
         if (!tabs.count)
@@ -368,7 +480,7 @@ ApplicationWindow {
         enabled: win.closedTabs.length > 0
         onActivated: {
             const tab = win.closedTabs[win.closedTabs.length - 1]
-            if (win.openTab(tab.url, true, null, "", false, tab.pinned) >= 0) {
+            if (win.openTab(tab.url, true, null, "", false, tab.pinned, tab.group) >= 0) {
                 win.closedTabs = win.closedTabs.slice(0, -1)
                 win.saveSession()
             }
@@ -379,7 +491,7 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+Left"; enabled: win.page?.canGoBack ?? false; onActivated: win.page.goBack() }
     Shortcut { sequence: "Alt+Right"; enabled: win.page?.canGoForward ?? false; onActivated: win.page.goForward() }
     Shortcut { sequence: "Ctrl+D"; enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
-    Shortcut { sequence: "Ctrl+Tab"; enabled: tabs.count > 1; onActivated: win.selectIndex((win.activeIndex + 1) % tabs.count) }
+    Shortcut { sequence: "Ctrl+Tab"; enabled: tabs.count > 1; onActivated: win.nextVisibleTab() }
 
     Dialog {
         id: permissionDialog
@@ -426,6 +538,7 @@ ApplicationWindow {
         property int targetTab: -1
         readonly property int targetIndex: win.tabIndex(targetTab)
         readonly property var tab: targetIndex < 0 ? null : tabs.get(targetIndex)
+        readonly property bool canGroup: Boolean(tab) && !tab.pinned && !tab.workerOrigin
         MenuItem {
             objectName: "pinTabMenuAction"
             text: tabOptionsMenu.tab?.pinned ? qsTr("Unpin tab") : qsTr("Pin tab")
@@ -443,10 +556,47 @@ ApplicationWindow {
             onTriggered: win.moveTab(tabOptionsMenu.targetTab, 1)
         }
         MenuItem {
+            objectName: "newTabGroup"
+            text: qsTr("New tab group…")
+            enabled: tabOptionsMenu.canGroup
+            onTriggered: tabGroupDialog.createFor(tabOptionsMenu.targetTab)
+        }
+        MenuItem {
+            text: qsTr("Move to tab group…")
+            enabled: tabOptionsMenu.canGroup && win.tabGroups.length > 0
+            onTriggered: tabGroupDialog.moveTab(tabOptionsMenu.targetTab)
+        }
+        MenuItem {
+            text: qsTr("Remove tab from group")
+            enabled: tabOptionsMenu.tab?.groupId > 0
+            onTriggered: win.changeTabGroup(tabOptionsMenu.targetTab, -1)
+        }
+        MenuItem {
             text: qsTr("Close tab")
             enabled: tabOptionsMenu.targetIndex >= 0
             onTriggered: win.closeTab(tabOptionsMenu.targetIndex)
         }
+    }
+
+    Menu {
+        id: groupOptionsMenu
+        parent: Overlay.overlay
+        popupType: Popup.Item
+        property int targetGroup: -1
+        MenuItem {
+            text: qsTr("Edit tab group…")
+            onTriggered: tabGroupDialog.edit(groupOptionsMenu.targetGroup)
+        }
+        MenuItem {
+            text: qsTr("Ungroup tabs")
+            onTriggered: win.ungroupTabs(groupOptionsMenu.targetGroup)
+        }
+    }
+
+    TabGroupDialog {
+        id: tabGroupDialog
+        objectName: "tabGroupDialog"
+        shell: win
     }
 
     RowLayout {
@@ -475,61 +625,12 @@ ApplicationWindow {
                         font.pixelSize: 15
                         Layout.rightMargin: 10
                     }
-                    ListView {
+                    TabStrip {
+                        objectName: "tabStrip"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        orientation: ListView.Horizontal
-                        clip: true
-                        spacing: 4
+                        shell: win
                         model: tabs
-                        currentIndex: win.activeIndex
-                        onCurrentIndexChanged: Qt.callLater(() => {
-                            if (currentIndex >= 0)
-                                positionViewAtIndex(currentIndex, ListView.Contain)
-                        })
-                        delegate: Rectangle {
-                            id: tabChip
-                            required property int index
-                            required property int tabId
-                            required property string heading
-                            required property bool pinned
-                            width: pinned ? 116 : 158
-                            height: 36
-                            y: 7
-                            radius: theme.radius
-                            color: index === win.activeIndex ? win.color : "transparent"
-                            border.color: index === win.activeIndex ? win.edge : "transparent"
-                            RowLayout {
-                                anchors.fill: parent
-                                spacing: 0
-                                ToolButton {
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    text: tabChip.heading || qsTr("New tab")
-                                    Accessible.description: tabChip.pinned ? qsTr("Pinned tab") : ""
-                                    ToolTip.visible: hovered && Boolean(tabChip.heading)
-                                    ToolTip.text: text
-                                    contentItem: Label {
-                                        text: (tabChip.pinned ? "📌 " : "") + (tabChip.heading || qsTr("New tab"))
-                                        elide: Text.ElideRight
-                                        textFormat: Text.PlainText
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-                                    onClicked: win.selectIndex(tabChip.index)
-                                }
-                                ToolButton {
-                                    visible: !tabChip.pinned
-                                    text: "×"
-                                    Accessible.name: qsTr("Close tab")
-                                    onClicked: win.closeTab(tabChip.index)
-                                }
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                acceptedButtons: Qt.RightButton
-                                onClicked: win.openTabOptions(tabChip.tabId, tabChip)
-                            }
-                        }
                     }
                     ToolButton {
                         id: tabOptions
