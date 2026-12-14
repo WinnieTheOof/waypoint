@@ -19,6 +19,7 @@
 
 #include "backend.h"
 #include "researchgroup.h"
+#include "routinescheduler.h"
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
@@ -262,6 +263,53 @@ private slots:
         QVERIFY(!restored.isBookmarked(page));
     }
 
+    void scheduledResearchSavesOneReportAndRestoresState() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto script = directory.filePath("codex");
+        QVERIFY(write(script,
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "request = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
+            "if request['question'].startswith('Write a concise routine report'):\n"
+            "    assert len(request['sources']) == 2\n"
+            "    answer = 'Scheduled result'\n"
+            "else:\n"
+            "    assert any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv)\n"
+            "    answer = 'Evidence'\n"
+            "Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text(json.dumps(dict(answer=answer)))\n"));
+        QVERIFY(QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto savedPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([&] { qputenv("PATH", savedPath); });
+        qputenv("PATH", directory.path().toUtf8() + ":" + savedPath);
+
+        Workspace workspace(directory.filePath("workspace.ini"));
+        const auto schedulePath = directory.filePath("routines.ini");
+        QString oneOff;
+        {
+            RoutineScheduler scheduler(workspace, schedulePath, true);
+            QVERIFY(scheduler.add("Once", "Summarize fixture sources", QDateTime::currentDateTime().addMSecs(250), 0));
+            oneOff = scheduler.routines().first().toMap().value("id").toString();
+            scheduler.toggle(oneOff);
+            QTest::qWait(350);
+            QCOMPARE(workspace.reports().size(), 0);
+            QVERIFY(scheduler.routines().first().toMap().value("paused").toBool());
+            scheduler.toggle(oneOff);
+            QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, 6000);
+            QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Scheduled result"));
+            QCOMPARE(scheduler.routines().first().toMap().value("next").toLongLong(), 0);
+        }
+        RoutineScheduler reopened(workspace, schedulePath, true);
+        QCOMPARE(reopened.routines().first().toMap().value("id").toString(), oneOff);
+        QCOMPARE(reopened.routines().first().toMap().value("state").toString(), QString("finished"));
+        QVERIFY(reopened.add("Hourly", "Summarize fixture sources", QDateTime::currentDateTime().addSecs(3600), 60));
+        const auto recurring = reopened.routines().first().toMap();
+        reopened.runNow(recurring.value("id").toString());
+        QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 2, 6000);
+        QCOMPARE(reopened.routines().first().toMap().value("next"), recurring.value("next"));
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -459,6 +507,7 @@ private slots:
         ResearchGroup researchGroup;
 
         Workspace workspace(dir.filePath("workspace.ini"));
+        RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -470,6 +519,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
         engine.rootContext()->setContextProperty("workspace", &workspace);
+        engine.rootContext()->setContextProperty("routineScheduler", &routines);
         engine.rootContext()->setContextProperty("privateSession", true);
         engine.rootContext()->setContextProperty("profileName", "test");
         engine.rootContext()->setContextProperty("startupPages", QStringList());

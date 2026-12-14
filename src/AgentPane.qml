@@ -426,6 +426,11 @@ Rectangle {
                         }
                     }
                     MenuItem {
+                        text: qsTr("Schedule as research")
+                        enabled: !pane.running && Boolean(prompt.text.trim()) && !shell.privateWindow
+                        onTriggered: shell.scheduleResearch(prompt.text)
+                    }
+                    MenuItem {
                         text: qsTr("Save workflow")
                         enabled: !pane.running && Boolean(prompt.text.trim()) && !shell.privateWindow
                         onTriggered: workflowDialog.open()

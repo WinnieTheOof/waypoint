@@ -1,0 +1,204 @@
+#include "routinescheduler.h"
+#include "workspace.h"
+
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QUuid>
+#include <algorithm>
+#include <limits>
+
+RoutineScheduler::RoutineScheduler(Workspace &store, const QString &path, bool active, QObject *parent)
+    : QObject(parent), workspace(store), settings(path, QSettings::IniFormat), enabled(active) {
+    timer.setSingleShot(true);
+    connect(&timer, &QTimer::timeout, this, &RoutineScheduler::runDue);
+    const auto refresh = [this] {
+        emit changed();
+        if (currentId.isEmpty())
+            arm();
+    };
+    connect(&research, &ResearchGroup::changed, this, refresh);
+    connect(&synthesis, &Backend::changed, this, refresh);
+    connect(&research, &ResearchGroup::failed, this, [this](const QString &message) {
+        if (!currentId.isEmpty())
+            finish("failed", message);
+    });
+    connect(&research, &ResearchGroup::ready, this, [this](const QJsonArray &reports) {
+        const auto index = indexOf(currentId);
+        if (index < 0)
+            return;
+        const auto row = entries[index].toMap();
+        const auto question = row.value("question").toString();
+        synthesis.askWithContext({
+            {"question", "Write a concise routine report from this supplied research. Cite sources, "
+                         "mention uncertainty, and distinguish confirmed facts.\n\n" + question},
+            {"sources", reports},
+            {"user_instructions", row.value("instructions").toString()}
+        });
+    });
+    connect(&synthesis, &Backend::completed, this, [this] {
+        if (!currentId.isEmpty())
+            finish(synthesis.succeeded() ? "finished" : "failed", synthesis.answer());
+    });
+
+    if (enabled) {
+        entries = settings.value("routines").toList();
+        bool interrupted = false;
+        for (auto &entry : entries) {
+            auto row = entry.toMap();
+            if (row.value("state") == "running") {
+                row.insert("state", "interrupted");
+                entry = row;
+                interrupted = true;
+            }
+        }
+        if (interrupted)
+            persist();
+        arm();
+    }
+}
+
+qsizetype RoutineScheduler::indexOf(const QString &id) const {
+    for (qsizetype i = 0; !id.isEmpty() && i < entries.size(); ++i)
+        if (entries[i].toMap().value("id") == id)
+            return i;
+    return -1;
+}
+
+bool RoutineScheduler::add(const QString &name, const QString &question, const QDateTime &first, int intervalMinutes) {
+    if (!enabled || name.trimmed().isEmpty() || question.trimmed().isEmpty() || !first.isValid() ||
+        first <= QDateTime::currentDateTime() || !QList<int>{0, 60, 1440, 10080}.contains(intervalMinutes) ||
+        entries.size() >= 40)
+        return false;
+    entries.prepend(QVariantMap{
+        {"id", QUuid::createUuid().toString(QUuid::Id128)}, {"name", name.simplified().left(120)},
+        {"question", question.left(4000)}, {"instructions", workspace.instructions()},
+        {"next", first.toMSecsSinceEpoch()}, {"interval", intervalMinutes},
+        {"paused", false}, {"state", "ready"}
+    });
+    const bool saved = persist();
+    arm();
+    return saved;
+}
+
+void RoutineScheduler::toggle(const QString &id) {
+    const auto index = indexOf(id);
+    if (!enabled || index < 0 || currentId == id)
+        return;
+    auto row = entries[index].toMap();
+    const auto next = row.value("next").toLongLong();
+    if (next <= 0)
+        return;
+    row["paused"] = !row.value("paused").toBool();
+    entries[index] = row;
+    persist();
+    arm();
+}
+
+void RoutineScheduler::remove(const QString &id) {
+    const auto index = indexOf(id);
+    if (!enabled || index < 0 || currentId == id)
+        return;
+    entries.removeAt(index);
+    persist();
+    arm();
+}
+
+void RoutineScheduler::runNow(const QString &id) {
+    const auto index = indexOf(id);
+    if (enabled && !running() && index >= 0)
+        start(index, false);
+}
+
+void RoutineScheduler::stop() {
+    if (currentId.isEmpty())
+        return;
+    finish("stopped", tr("Routine stopped."));
+    research.stop();
+    synthesis.stop();
+    arm();
+}
+
+bool RoutineScheduler::persist() {
+    settings.setValue("routines", entries);
+    settings.sync();
+    writingFailed = settings.status() != QSettings::NoError;
+    if (writingFailed)
+        statusMessage = tr("Could not save routine state.");
+    emit changed();
+    return !writingFailed;
+}
+
+void RoutineScheduler::arm() {
+    timer.stop();
+    if (!enabled || writingFailed || running())
+        return;
+    qint64 earliest = std::numeric_limits<qint64>::max();
+    for (const auto &entry : entries) {
+        const auto row = entry.toMap();
+        const auto next = row.value("next").toLongLong();
+        if (next > 0 && !row.value("paused").toBool())
+            earliest = std::min(earliest, next);
+    }
+    if (earliest != std::numeric_limits<qint64>::max())
+        timer.start(int(std::clamp<qint64>(earliest - QDateTime::currentMSecsSinceEpoch(), 0, std::numeric_limits<int>::max())));
+}
+
+void RoutineScheduler::runDue() {
+    if (running())
+        return;
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    qsizetype due = -1;
+    qint64 earliest = std::numeric_limits<qint64>::max();
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        const auto row = entries[i].toMap();
+        const auto next = row.value("next").toLongLong();
+        if (next > 0 && next <= now && next < earliest && !row.value("paused").toBool()) {
+            earliest = next;
+            due = i;
+        }
+    }
+    if (due < 0) {
+        arm();
+        return;
+    }
+    start(due, true);
+}
+
+void RoutineScheduler::start(qsizetype index, bool scheduled) {
+    timer.stop();
+    auto row = entries[index].toMap();
+    currentId = row.value("id").toString();
+    if (scheduled) {
+        const qint64 interval = row.value("interval").toInt() * 60000LL;
+        const auto first = row.value("next").toLongLong();
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        // Advance before contacting Codex so a crash cannot replay this occurrence.
+        row["next"] = interval > 0 ? first + ((now - first) / interval + 1) * interval : 0;
+    }
+    row["state"] = "running";
+    entries[index] = row;
+    statusMessage = tr("Running %1…").arg(row.value("name").toString());
+    if (!persist()) {
+        currentId.clear();
+        emit changed();
+        return;
+    }
+    research.start(row.value("question").toString());
+}
+
+void RoutineScheduler::finish(const QString &state, const QString &answer) {
+    const auto index = indexOf(currentId);
+    if (index < 0)
+        return;
+    auto row = entries[index].toMap();
+    currentId.clear();
+    row["state"] = state;
+    row["last"] = QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
+    entries[index] = row;
+    statusMessage = state == "finished" ? tr("Saved a routine report to the library.") : answer;
+    if (state == "finished")
+        workspace.saveReport(row.value("name").toString(), answer);
+    workspace.recordRun(row.value("question").toString(), "research", state, answer);
+    persist();
+    arm();
+}

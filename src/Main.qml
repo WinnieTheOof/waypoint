@@ -39,6 +39,15 @@ ApplicationWindow {
     readonly property color surface: theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
     readonly property color edge: Qt.alpha(theme.foreground, 0.16)
 
+    function scheduleResearch(question) {
+        if (privateWindow)
+            return
+        libraryMode = "routines"
+        librarySection.currentIndex = librarySection.indexOfValue("routines")
+        libraryVisible = true
+        routinesPane.openDraft(question)
+    }
+
     function matchesLibrary(items, query) {
         const word = query.trim().toLowerCase()
         return word ? items.filter(entry => [entry.title, entry.url, entry.goal].some(value =>
@@ -492,7 +501,8 @@ ApplicationWindow {
                             { label: qsTr("History"), key: "history" },
                             { label: qsTr("Reports"), key: "reports" },
                             { label: qsTr("Workflows"), key: "workflows" },
-                            { label: qsTr("Task history"), key: "runs" }
+                            { label: qsTr("Task history"), key: "runs" },
+                            { label: qsTr("Routines"), key: "routines" }
                         ]
                         textRole: "label"
                         valueRole: "key"
@@ -503,9 +513,16 @@ ApplicationWindow {
                             libraryFilter.clear()
                         }
                     }
+                    RoutinesPane {
+                        id: routinesPane
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        privateWindow: win.privateWindow
+                        visible: win.libraryMode === "routines"
+                    }
                     TextField {
                         id: libraryFilter
-                        visible: !win.selectedReport
+                        visible: !win.selectedReport && win.libraryMode !== "routines"
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }
@@ -513,7 +530,7 @@ ApplicationWindow {
                         id: libraryList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: !win.selectedReport
+                        visible: !win.selectedReport && win.libraryMode !== "routines"
                         clip: true
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history

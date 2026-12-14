@@ -18,6 +18,7 @@
 
 #include "backend.h"
 #include "researchgroup.h"
+#include "routinescheduler.h"
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
@@ -27,7 +28,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
     app.setApplicationName("waypoint");
-    app.setApplicationVersion("0.6.0");
+    app.setApplicationVersion("0.7.0");
 
     QCommandLineParser arguments;
     arguments.setApplicationDescription("Waypoint web browser and Codex companion");
@@ -74,6 +75,7 @@ int main(int argc, char *argv[]) {
     Backend backend;
     ResearchGroup researchGroup;
     Workspace workspace(profileDirectory + "/workspace.ini");
+    RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -82,6 +84,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
     engine.rootContext()->setContextProperty("workspace", &workspace);
+    engine.rootContext()->setContextProperty("routineScheduler", &routines);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
     engine.rootContext()->setContextProperty("profileName", profileName);
     engine.rootContext()->setContextProperty("startupPages", arguments.positionalArguments());

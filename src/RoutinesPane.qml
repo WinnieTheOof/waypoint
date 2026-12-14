@@ -1,0 +1,204 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: pane
+    required property bool privateWindow
+    spacing: 10
+    property var pendingRemoval: null
+
+    function openDraft(question) {
+        if (privateWindow)
+            return
+        const title = question.trim().split("\n")[0]
+        nameField.text = title.slice(0, 100)
+        questionField.text = question.trim()
+        scheduleMessage.text = ""
+        addRoutine.open()
+    }
+
+    function stateLabel(value) {
+        switch (value) {
+        case "running": return qsTr("Running")
+        case "finished": return qsTr("Finished")
+        case "failed": return qsTr("Failed")
+        case "stopped": return qsTr("Stopped")
+        case "interrupted": return qsTr("Interrupted")
+        default: return qsTr("Scheduled")
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        Label {
+            text: qsTr("Research routines")
+            font.pixelSize: 19
+            font.weight: Font.DemiBold
+            Layout.fillWidth: true
+        }
+        Button {
+            visible: !pane.privateWindow
+            text: qsTr("New routine")
+            onClicked: pane.openDraft("")
+        }
+        Button {
+            visible: routineScheduler.running
+            text: qsTr("Stop routine")
+            onClicked: routineScheduler.stop()
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        visible: Boolean(text)
+        text: pane.privateWindow ? qsTr("Routines are available in your regular browser profile.") : routineScheduler.notice
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+    }
+
+    ListView {
+        id: list
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        clip: true
+        spacing: 7
+        model: routineScheduler.routines
+        delegate: Frame {
+            id: row
+            required property var modelData
+            width: list.width
+            ColumnLayout {
+                anchors.fill: parent
+                Label {
+                    Layout.fillWidth: true
+                    text: row.modelData.name
+                    textFormat: Text.PlainText
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: row.modelData.question
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: row.modelData.paused ? qsTr("Paused") :
+                        row.modelData.next > 0
+                            ? qsTr("%1 · Next run %2").arg(pane.stateLabel(row.modelData.state))
+                                .arg(new Date(row.modelData.next).toLocaleString(Qt.locale(), Locale.ShortFormat))
+                            : pane.stateLabel(row.modelData.state)
+                }
+                RowLayout {
+                    Button {
+                        text: qsTr("Run now")
+                        enabled: !routineScheduler.running
+                        onClicked: routineScheduler.runNow(row.modelData.id)
+                    }
+                    Button {
+                        text: row.modelData.paused ? qsTr("Resume") : qsTr("Pause")
+                        enabled: row.modelData.next > 0 && row.modelData.state !== "running"
+                        onClicked: routineScheduler.toggle(row.modelData.id)
+                    }
+                    Button {
+                        text: qsTr("Remove")
+                        enabled: row.modelData.state !== "running"
+                        onClicked: {
+                            pane.pendingRemoval = row.modelData
+                            removeRoutine.open()
+                        }
+                    }
+                }
+            }
+        }
+        Label {
+            anchors.centerIn: parent
+            visible: list.count === 0 && !pane.privateWindow
+            text: qsTr("No routines scheduled.")
+        }
+    }
+
+    Dialog {
+        id: removeRoutine
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(380, Overlay.overlay.width - 30)
+        modal: true
+        title: qsTr("Remove routine")
+        standardButtons: Dialog.Yes | Dialog.No
+        Label {
+            width: parent.width
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: qsTr("Remove “%1” from the schedule?").arg(pane.pendingRemoval?.name || "")
+        }
+        onAccepted: {
+            if (pane.pendingRemoval)
+                routineScheduler.remove(pane.pendingRemoval.id)
+            pane.pendingRemoval = null
+        }
+        onRejected: pane.pendingRemoval = null
+    }
+
+    Dialog {
+        id: addRoutine
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, Overlay.overlay.width - 30)
+        modal: true
+        title: qsTr("Schedule research")
+        standardButtons: Dialog.Cancel
+        onOpened: {
+            nameField.forceActiveFocus()
+            nameField.selectAll()
+        }
+
+        ColumnLayout {
+            width: parent.width
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Waypoint runs public web research while the browser is open and saves the result in Reports.")
+                wrapMode: Text.Wrap
+            }
+            TextField {
+                id: nameField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Routine name")
+                maximumLength: 120
+            }
+            TextArea {
+                id: questionField
+                Layout.fillWidth: true
+                Layout.preferredHeight: 90
+                placeholderText: qsTr("What should the companion research?")
+                wrapMode: TextEdit.Wrap
+                onTextChanged: if (length > 4000) remove(4000, length)
+            }
+            RowLayout {
+                Label { text: qsTr("Starts in minutes") }
+                SpinBox { id: delayField; from: 1; to: 10080; value: 5; editable: true }
+            }
+            ComboBox {
+                id: interval
+                Layout.fillWidth: true
+                model: [qsTr("Once"), qsTr("Every hour"), qsTr("Every 24 hours"), qsTr("Every week")]
+            }
+            Label { id: scheduleMessage; Layout.fillWidth: true; wrapMode: Text.Wrap }
+            Button {
+                text: qsTr("Schedule")
+                enabled: Boolean(nameField.text.trim() && questionField.text.trim())
+                onClicked: {
+                    const first = new Date(Date.now() + delayField.value * 60000)
+                    if (routineScheduler.add(nameField.text, questionField.text, first, [0, 60, 1440, 10080][interval.currentIndex]))
+                        addRoutine.close()
+                    else
+                        scheduleMessage.text = qsTr("Could not save this routine.")
+                }
+            }
+        }
+    }
+}
