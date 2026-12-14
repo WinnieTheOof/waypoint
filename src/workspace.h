@@ -35,7 +35,7 @@ public:
 
     Q_INVOKABLE QUrl destination(const QString &text) const;
     Q_INVOKABLE bool sameOrigin(const QUrl &left, const QUrl &right) const;
-    Q_INVOKABLE QString researchScript() const;
+    Q_INVOKABLE QString researchScript(bool selectionOnly = false) const;
     Q_INVOKABLE bool isMeetingPage(const QUrl &url) const;
     Q_INVOKABLE bool isWebUrl(const QUrl &url) const;
     Q_INVOKABLE bool isBookmarked(const QUrl &url) const;

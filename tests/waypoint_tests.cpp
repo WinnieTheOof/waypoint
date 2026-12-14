@@ -867,6 +867,12 @@ private slots:
                         body = "<title>Alpha</title><main>Alpha: 79 EUR, 240 mm</main>";
                     else if (request.startsWith("GET /beta "))
                         body = "<title>Beta</title><main>Beta: 99 EUR, 360 mm</main>";
+                    else if (request.startsWith("GET /selection "))
+                        body = "<title>Selected product note</title><p id='sample'>Twenty-five millimeters.</p>"
+                               "<aside>Unselected material must stay out of the attachment.</aside>"
+                               "<script>const range = document.createRange();"
+                               "range.selectNodeContents(document.getElementById('sample'));"
+                               "window.getSelection().addRange(range);</script>";
                     socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: "
                                   + QByteArray::number(body.size()) + "\r\n\r\n" + body);
                     socket->disconnectFromHost();
@@ -887,6 +893,12 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if input['question'] == 'Read the selected detail':\n"
+            "    assert not input['page_text'] and len(input['sources']) == 1\n"
+            "    assert input['sources'][0]['text'] == 'Twenty-five millimeters.'\n"
+            "    assert input['sources'][0]['page'].endswith('/selection')\n"
+            "    output.write_text(json.dumps(dict(answer='The selection says 25 mm.')))\n"
+            "    sys.exit(0)\n"
             "queue_cases = {'Queue starter': '', 'Queued first': 'Queue starter',\n"
             "               'Queued second': 'Queued first', 'Interrupted request': 'Queued second',\n"
             "               'Priority follow-up': 'Queued second', 'Older follow-up': 'Priority follow-up',\n"
@@ -1039,18 +1051,18 @@ private slots:
         QTRY_COMPARE(list->property("count").toInt(), 1);
         clickFirstChat(list);
         QTRY_VERIFY(archive->isVisible());
-        clickItem(archive);
+        QVERIFY(QMetaObject::invokeMethod(archive, "click"));
         QTRY_COMPARE(list->property("count").toInt(), 0);
-        clickItem(archived);
+        QVERIFY(QMetaObject::invokeMethod(archived, "click"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         clickFirstChat(list);
         QTRY_VERIFY(archive->isVisible());
-        clickItem(archive);
-        clickItem(archived);
+        QVERIFY(QMetaObject::invokeMethod(archive, "click"));
+        QVERIFY(QMetaObject::invokeMethod(archived, "click"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         clickFirstChat(list);
         QTRY_VERIFY(resume->isVisible());
-        clickItem(resume);
+        QVERIFY(QMetaObject::invokeMethod(resume, "click"));
         QTRY_COMPARE(companion->property("chatId").toString(), savedChat);
         QVERIFY(!window->property("libraryVisible").toBool());
         QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
@@ -1221,6 +1233,37 @@ private slots:
         QVERIFY(editFollowup && editFollowup->isVisible());
         clickItem(editFollowup);
         QTRY_COMPARE(prompt->property("text").toString(), QString("Check the page I was on"));
+
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        address->setProperty("text", QString("http://127.0.0.1:%1/selection").arg(server.serverPort()));
+        address->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool()
+                    && activePage()->property("title").toString() == "Selected product note");
+        QVERIFY(QMetaObject::invokeMethod(companion, "attachSelection", Q_ARG(QVariant, window->property("activeTabId"))));
+        QTRY_COMPARE(companion->property("sourceMessage").toString(), QString("Selected text attached."));
+        prompt->setProperty("text", "Read the selected detail");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("The selection says 25 mm."), 12000);
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_SOURCES")) {
+            QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+            address->setProperty("text", QString("http://127.0.0.1:%1/alpha").arg(server.serverPort()));
+            address->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool()
+                        && activePage()->property("title").toString() == "Alpha");
+            QVERIFY(QMetaObject::invokeMethod(companion, "attachPage", Q_ARG(QVariant, window->property("activeTabId"))));
+            QTRY_COMPARE(companion->property("sourceMessage").toString(), QString("Page attached."));
+            qputenv("PATH", savedPath);
+            prompt->setProperty("text", "Use the two supplied sources. Give the selected dimension in digits, "
+                                "the Alpha item's price in EUR, and the direct source URL for each.");
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 45000);
+            const auto response = companion->property("resultText").toString();
+            QVERIFY2(response.contains("25") && response.contains("79")
+                     && response.contains("/selection") && response.contains("/alpha"),
+                     qPrintable(companion->property("status").toString() + " " + response));
+        }
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);

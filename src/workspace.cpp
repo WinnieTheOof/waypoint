@@ -123,9 +123,11 @@ bool Workspace::sameOrigin(const QUrl &left, const QUrl &right) const {
     return left.port(defaultPort) == right.port(defaultPort);
 }
 
-QString Workspace::researchScript() const {
+QString Workspace::researchScript(bool selectionOnly) const {
     QFile script(":/research-page.js");
-    return script.open(QIODevice::ReadOnly) ? QString::fromUtf8(script.readAll()) : QString();
+    if (!script.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(script.readAll()).trimmed() + (selectionOnly ? "(true)" : "(false)");
 }
 
 bool Workspace::isMeetingPage(const QUrl &url) const {

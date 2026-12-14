@@ -1,4 +1,10 @@
-(() => {
+((selectionOnly) => {
+    const page = new URL(location.href);
+    page.username = page.password = page.search = page.hash = "";
+    const title = document.title.slice(0, 200);
+    if (selectionOnly)
+        return { title, page: page.href, text: window.getSelection()?.toString().trim().slice(0, 4000) || "" };
+
     const section = document.querySelector("main, [role=main], #main-content") || document.body;
     if (!section)
         return null;
@@ -24,7 +30,5 @@
         if (links.length >= 70)
             break;
     }
-    const page = new URL(location.href);
-    page.username = page.password = page.search = page.hash = "";
-    return { title: document.title.slice(0, 200), page: page.href, text: section.innerText.slice(0, 13000), links };
-})()
+    return { title, page: page.href, text: section.innerText.slice(0, 13000), links };
+})

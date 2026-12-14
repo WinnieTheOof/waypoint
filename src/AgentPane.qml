@@ -150,12 +150,21 @@ Rectangle {
     }
 
     function attachPage(id) {
+        collectPageSource(id, false)
+    }
+
+    function attachSelection(id) {
+        collectPageSource(id, true)
+    }
+
+    function collectPageSource(id, selectionOnly) {
         const page = shell.tabPage(id)
         if (!page || page.loading || !workspace.isWebUrl(page.url)) {
             sourceMessage = qsTr("Choose a page that has finished loading.")
             return
         }
-        if (attachedPages.length >= 4 && !attachedPages.some(entry => entry.tabId === id)) {
+        const key = selectionOnly ? "selection:" + id : id
+        if (attachedPages.length >= 4 && !attachedPages.some(entry => entry.tabId === key)) {
             sourceMessage = qsTr("Remove a source before attaching another.")
             return
         }
@@ -164,7 +173,7 @@ Rectangle {
         sourceMessage = qsTr("Reading the selected tab…")
         sourceTab = id
         sourceDeadline.restart()
-        page.runJavaScript(workspace.researchScript(), 1, function(data) {
+        page.runJavaScript(workspace.researchScript(selectionOnly), 1, function(data) {
             if (ticket !== sourceGeneration)
                 return
             sourceDeadline.stop()
@@ -173,10 +182,16 @@ Rectangle {
                 sourceMessage = qsTr("The selected tab changed. Choose it again.")
                 return
             }
-            attachedPages = [...attachedPages.filter(entry => entry.tabId !== id), {
-                tabId: id, title: data.title || data.page, page: data.page, text: data.text.slice(0, 4000)
+            if (selectionOnly && !data.text) {
+                sourceMessage = qsTr("Select some text in this page first.")
+                return
+            }
+            const title = data.title || data.page
+            attachedPages = [...attachedPages.filter(entry => entry.tabId !== key), {
+                tabId: key, title: selectionOnly ? qsTr("Selection from %1").arg(title) : title,
+                page: data.page, text: data.text.slice(0, 4000)
             }]
-            sourceMessage = qsTr("Page attached.")
+            sourceMessage = selectionOnly ? qsTr("Selected text attached.") : qsTr("Page attached.")
         })
     }
 
@@ -979,7 +994,7 @@ Rectangle {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Page excerpts are included when you ask or request a comparison.")
+                text: qsTr("Attach a page excerpt or the text selected in that tab.")
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -993,10 +1008,15 @@ Rectangle {
                     }))
                 }
                 Button {
-                    text: qsTr("Attach")
+                    text: qsTr("Attach page")
                     enabled: sourceSelection.currentIndex >= 0 && pane.sourceTab < 0
                     onClicked: pane.attachPage(sourceSelection.currentValue)
                 }
+            }
+            Button {
+                text: qsTr("Attach selected text")
+                enabled: sourceSelection.currentIndex >= 0 && pane.sourceTab < 0
+                onClicked: pane.attachSelection(sourceSelection.currentValue)
             }
             Label {
                 Layout.fillWidth: true
@@ -1018,7 +1038,7 @@ Rectangle {
                     }
                     ToolButton {
                         text: "×"
-                        Accessible.name: qsTr("Remove attached page")
+                        Accessible.name: qsTr("Remove attached source")
                         onClicked: pane.attachedPages = pane.attachedPages.filter(entry => entry.tabId !== modelData.tabId)
                     }
                 }
