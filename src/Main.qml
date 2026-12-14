@@ -28,6 +28,7 @@ ApplicationWindow {
     property var closedTabs: []
     property string libraryMode: "bookmarks"
     property string selectedReport: ""
+    property var selectedRun: null
     property var permissionRequest: null
     property var pendingDownload: null
     property string downloadStatus: ""
@@ -62,6 +63,12 @@ ApplicationWindow {
             win.downloadStatus = download.state === WebEngineDownloadRequest.DownloadCompleted
                 ? qsTr("Downloaded %1").arg(download.downloadFileName) : qsTr("Download did not complete.")
         }
+    }
+
+    WebEngineProfile {
+        id: workerProfile
+        offTheRecord: true
+        persistentPermissionsPolicy: WebEngineProfile.AskEveryTime
     }
 
     function tabIndex(id) {
@@ -120,14 +127,17 @@ ApplicationWindow {
         selectIndex(index)
         return true
     }
-    function openTab(address, select, windowRequest) {
+    function openTab(address, select, windowRequest, workerOrigin) {
         const value = address ? String(address) : ""
         if (value && !workspace.isWebUrl(value))
             return -1
         if (tabs.count >= 30)
             return -1
         const id = nextTabId++
-        tabs.append({ tabId: id, heading: "", initialUrl: value, initialized: Boolean(value || windowRequest) })
+        tabs.append({
+            tabId: id, heading: "", initialUrl: value, initialized: Boolean(value || windowRequest),
+            workerOrigin: workerOrigin ? String(workerOrigin) : ""
+        })
         if (select)
             activeIndex = tabs.count - 1
         const item = tabPage(id)
@@ -148,7 +158,8 @@ ApplicationWindow {
             splitTabId = -1
         const view = tabPage(row.tabId)
         if (view && workspace.isWebUrl(view.url))
-            closedTabs = [...closedTabs.slice(-19), String(view.url)]
+            if (!row.workerOrigin)
+                closedTabs = [...closedTabs.slice(-19), String(view.url)]
         if (tabs.count === 1)
             openTab("", false, null)
         const previousIndex = activeIndex
@@ -162,7 +173,7 @@ ApplicationWindow {
         const urls = []
         for (let i = 0; i < tabs.count; i++) {
             const view = viewAt(i)
-            if (view && workspace.isWebUrl(view.url))
+            if (view && !tabs.get(i).workerOrigin && workspace.isWebUrl(view.url))
                 urls.push(String(view.url))
         }
         workspace.session = urls
@@ -409,6 +420,7 @@ ApplicationWindow {
                             required property int tabId
                             required property string initialUrl
                             required property bool initialized
+                            required property string workerOrigin
                             active: initialized
                             readonly property bool secondary: win.splitVisible && tabId === win.splitTabId
                             visible: tabId === win.activeTabId || secondary
@@ -418,16 +430,19 @@ ApplicationWindow {
                             height: pageArea.height
                             sourceComponent: BrowserTab {
                                 url: tabLoader.initialUrl
-                                profile: regularProfile
+                                profile: tabLoader.workerOrigin ? workerProfile : regularProfile
+                                scopeUrl: tabLoader.workerOrigin
                                 onTitleChanged: {
                                     const index = win.tabIndex(tabLoader.tabId)
                                     if (index >= 0)
-                                        tabs.setProperty(index, "heading", title)
+                                        tabs.setProperty(index, "heading", tabLoader.workerOrigin ? "↳ " + title : title)
                                 }
                                 onVisited: function(address, heading) {
-                                    if (!win.privateWindow)
-                                        workspace.visit(address, heading)
-                                    win.saveSession()
+                                    if (!tabLoader.workerOrigin) {
+                                        if (!win.privateWindow)
+                                            workspace.visit(address, heading)
+                                        win.saveSession()
+                                    }
                                 }
                                 onNewTabRequested: function(request) { win.openTab("", true, request) }
                                 onSitePermissionRequested: function(permission) {
@@ -470,11 +485,23 @@ ApplicationWindow {
                     anchors.margins: 24
                     visible: win.libraryVisible
                     spacing: 8
-                    RowLayout {
-                        Button { text: qsTr("Bookmarks"); onClicked: { win.libraryMode = "bookmarks"; win.selectedReport = "" } }
-                        Button { text: qsTr("History"); onClicked: { win.libraryMode = "history"; win.selectedReport = "" } }
-                        Button { text: qsTr("Reports"); onClicked: { win.libraryMode = "reports"; win.selectedReport = "" } }
-                        Button { text: qsTr("Workflows"); onClicked: { win.libraryMode = "workflows"; win.selectedReport = "" } }
+                    ComboBox {
+                        id: librarySection
+                        model: [
+                            { label: qsTr("Bookmarks"), key: "bookmarks" },
+                            { label: qsTr("History"), key: "history" },
+                            { label: qsTr("Reports"), key: "reports" },
+                            { label: qsTr("Workflows"), key: "workflows" },
+                            { label: qsTr("Task history"), key: "runs" }
+                        ]
+                        textRole: "label"
+                        valueRole: "key"
+                        onActivated: {
+                            win.libraryMode = currentValue
+                            win.selectedReport = ""
+                            win.selectedRun = null
+                            libraryFilter.clear()
+                        }
                     }
                     TextField {
                         id: libraryFilter
@@ -490,7 +517,8 @@ ApplicationWindow {
                         clip: true
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history
-                            : win.libraryMode === "workflows" ? workspace.workflows : workspace.reports, libraryFilter.text)
+                            : win.libraryMode === "workflows" ? workspace.workflows
+                            : win.libraryMode === "runs" ? workspace.runs : workspace.reports, libraryFilter.text)
                         delegate: ItemDelegate {
                             required property var modelData
                             width: libraryList.width
@@ -498,7 +526,10 @@ ApplicationWindow {
                             onClicked: {
                                 if (modelData.url)
                                     win.openTab(modelData.url, true, null)
-                                else if (modelData.goal) {
+                                else if (win.libraryMode === "runs") {
+                                    win.selectedRun = modelData
+                                    win.selectedReport = modelData.goal + "\n\n" + modelData.body
+                                } else if (modelData.goal) {
                                     win.companionVisible = true
                                     if (companion.loadWorkflow(modelData))
                                         win.libraryVisible = false
@@ -514,7 +545,26 @@ ApplicationWindow {
                         visible: Boolean(win.selectedReport)
                         TextArea { readOnly: true; textFormat: TextEdit.PlainText; text: win.selectedReport; wrapMode: TextEdit.Wrap }
                     }
-                    Button { visible: Boolean(win.selectedReport); text: qsTr("Copy report"); onClicked: workspace.copy(win.selectedReport) }
+                    RowLayout {
+                        visible: Boolean(win.selectedReport)
+                        Button { text: qsTr("Copy report"); onClicked: workspace.copy(win.selectedReport) }
+                        Button {
+                            visible: Boolean(win.selectedRun)
+                            text: qsTr("Review and rerun")
+                            onClicked: {
+                                win.companionVisible = true
+                                if (companion.loadWorkflow(win.selectedRun))
+                                    win.libraryVisible = false
+                            }
+                        }
+                        Button {
+                            text: qsTr("Back to library")
+                            onClicked: {
+                                win.selectedReport = ""
+                                win.selectedRun = null
+                            }
+                        }
+                    }
                 }
             }
 

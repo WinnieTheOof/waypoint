@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QProcess>
@@ -13,6 +14,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString answer READ answer NOTIFY changed)
     Q_PROPERTY(QString findText READ findText NOTIFY changed)
     Q_PROPERTY(QUrl proposal READ proposal NOTIFY changed)
+    Q_PROPERTY(QJsonArray assignments READ assignments NOTIFY changed)
     Q_PROPERTY(QJsonObject action READ action NOTIFY changed)
     Q_PROPERTY(bool succeeded READ succeeded NOTIFY changed)
 
@@ -20,6 +22,7 @@ public:
     explicit Backend(QObject *parent = nullptr);
     bool busy() const { return process.state() != QProcess::NotRunning; }
     QString findText() const { return pageSearch; }
+    QJsonArray assignments() const { return browserAssignments; }
     QJsonObject action() const { return pageAction; }
     bool succeeded() const { return validReply; }
     QString answer() const { return response; }
@@ -44,6 +47,7 @@ private:
     QByteArray pendingPrompt;
     QString pageSearch;
     QJsonObject pageAction;
+    QJsonArray browserAssignments;
     bool validReply = false;
     bool cancelled = false;
 };

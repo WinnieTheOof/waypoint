@@ -13,6 +13,7 @@ Rectangle {
     property int taskTab: -1
     property int pageRevision: -1
     property int loadChecks: 0
+    property string runInstructions: ""
     property string goal: ""
     property string mode: "operate"
     property string status: ""
@@ -21,6 +22,11 @@ Rectangle {
     property string suggestedFind: ""
     property string resultText: ""
     property var trace: []
+    property var attachedPages: []
+    property var sourceTabs: []
+    property string sourceMessage: ""
+    property int sourceGeneration: 0
+    property int sourceTab: -1
     property var conversation: []
     property var nextAction: null
     property var snapshot: null
@@ -37,14 +43,50 @@ Rectangle {
         return true
     }
 
+    function attachPage(id) {
+        const page = shell.tabPage(id)
+        if (!page || page.loading || !workspace.isWebUrl(page.url)) {
+            sourceMessage = qsTr("Choose a page that has finished loading.")
+            return
+        }
+        if (attachedPages.length >= 4 && !attachedPages.some(entry => entry.tabId === id)) {
+            sourceMessage = qsTr("Remove a source before attaching another.")
+            return
+        }
+        const ticket = ++sourceGeneration
+        const revision = page.revision
+        sourceMessage = qsTr("Reading the selected tab…")
+        sourceTab = id
+        sourceDeadline.restart()
+        page.runJavaScript(workspace.researchScript(), 1, function(data) {
+            if (ticket !== sourceGeneration)
+                return
+            sourceDeadline.stop()
+            sourceTab = -1
+            if (shell.tabPage(id) !== page || page.revision !== revision || !data?.page) {
+                sourceMessage = qsTr("The selected tab changed. Choose it again.")
+                return
+            }
+            attachedPages = [...attachedPages.filter(entry => entry.tabId !== id), {
+                tabId: id, title: data.title || data.page, page: data.page, text: data.text.slice(0, 4000)
+            }]
+            sourceMessage = qsTr("Page attached.")
+        })
+    }
+
+    function sourcePayload() {
+        return attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
+    }
+
     function start(selectedMode) {
         const text = prompt.text.trim()
-        if (!text || running || backend.busy || researchGroup.busy)
+        if (!text || running || backend.busy || researchGroup.busy || browserTeam.busy)
             return
         generation++
         workflowMode = ""
         mode = selectedMode
         goal = text
+        runInstructions = workspace.instructions
         taskTab = shell.activeTabId
         trace = []
         nextAction = null
@@ -53,7 +95,10 @@ Rectangle {
         suggestedFind = ""
         pageRevision = -1
         snapshot = null
-        if ((mode === "operate" || includePage.checked) && shell.page) {
+        if (mode === "delegate") {
+            phase = "delegated"
+            browserTeam.start(goal, shell.page ? String(shell.page.url) : "", runInstructions)
+        } else if ((mode === "operate" || includePage.checked) && shell.page) {
             loadChecks = 0
             inspect()
         } else if (mode === "operate") {
@@ -62,6 +107,13 @@ Rectangle {
             askModel(snapshot)
         } else {
             askModel(null)
+        }
+    }
+
+    function recordRun(state, result) {
+        if (!shell.privateWindow && goal) {
+            const summary = trace.length ? trace.map((step, index) => (index + 1) + ". " + step).join("\n") + "\n\n" : ""
+            workspace.recordRun(goal, mode, state, summary + result)
         }
     }
 
@@ -75,7 +127,9 @@ Rectangle {
         phase = "idle"
         backend.stop()
         researchGroup.stop()
+        browserTeam.cancel()
         status = qsTr("Task stopped.")
+        recordRun("stopped", status)
     }
 
     function stopWith(message) {
@@ -84,6 +138,8 @@ Rectangle {
         nextAction = null
         phase = "idle"
         status = message
+        if (message)
+            recordRun("blocked", message)
     }
 
     function inspect() {
@@ -142,8 +198,9 @@ Rectangle {
             } : "",
             page: data?.url || "",
             content: data && mode !== "operate" ? data.text : "",
+            sources: sourcePayload(),
             previous_turns: mode === "operate" ? "" : JSON.stringify(conversation.slice(-6)),
-            user_instructions: workspace.instructions
+            user_instructions: pane.runInstructions
         })
     }
 
@@ -236,11 +293,37 @@ Rectangle {
     }
 
     function complete(answer) {
+        if (mode === "delegate")
+            trace = browserTeam.progress.map(entry => entry.name + " · " + entry.status)
+        recordRun("finished", answer)
         resultText = answer
         conversation = [...conversation, { role: "user", text: goal }, { role: "assistant", text: answer }].slice(-30)
         stopWith("")
     }
 
+    BrowseTeam {
+        id: browserTeam
+        objectName: "browserTeam"
+        shell: pane.shell
+        onCompleted: function(answer) {
+            if (pane.phase === "delegated")
+                pane.complete(answer)
+        }
+        onFailed: function(message) {
+            if (pane.phase === "delegated")
+                pane.stopWith(message)
+        }
+    }
+
+    Timer {
+        id: sourceDeadline
+        interval: 8000
+        onTriggered: {
+            pane.sourceGeneration++
+            pane.sourceTab = -1
+            pane.sourceMessage = qsTr("The selected tab did not respond.")
+        }
+    }
     Timer { id: settle; interval: 350; onTriggered: pane.inspect() }
     Timer {
         id: responseDeadline
@@ -268,10 +351,10 @@ Rectangle {
             backend.askWithContext({
                 question: ("Synthesize the supplied research reports for this task. "
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
-                sources: JSON.stringify(reports),
+                sources: [...reports, ...pane.sourcePayload()],
                 page: pane.snapshot?.url || "",
                 content: pane.snapshot?.text || "",
-                user_instructions: workspace.instructions
+                user_instructions: pane.runInstructions
             })
         }
     }
@@ -311,7 +394,9 @@ Rectangle {
             Layout.fillWidth: true
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Companion")
+                text: workspace.selectedCompanion || qsTr("Companion")
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
                 font.pixelSize: 24
                 font.weight: Font.DemiBold
             }
@@ -322,6 +407,16 @@ Rectangle {
                 Menu {
                     id: companionMenu
                     MenuItem { text: qsTr("Instructions"); onTriggered: instructionsDialog.open() }
+                    MenuItem {
+                        text: qsTr("Attached tabs")
+                        enabled: !pane.running
+                        onTriggered: sourceDialog.open()
+                    }
+                    MenuItem {
+                        text: qsTr("Switch companion")
+                        enabled: !pane.running && !shell.privateWindow
+                        onTriggered: companionDialog.open()
+                    }
                     MenuItem {
                         text: qsTr("Export result to Downloads")
                         enabled: !pane.running && Boolean(pane.resultText)
@@ -360,7 +455,11 @@ Rectangle {
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 background: null
-                text: (pane.trace.length ? pane.trace.map((s, i) => (i + 1) + ". " + s).join("\n") + "\n\n" : "")
+                text: pane.phase === "delegated" ? browserTeam.phase === "approval"
+                    ? browserTeam.summary + "\n\n" + browserTeam.assignments.map(entry =>
+                        entry.name + "\n" + entry.objective + "\n" + entry.url).join("\n\n")
+                    : browserTeam.progress.map(entry => entry.name + " · " + entry.status).join("\n")
+                    : (pane.trace.length ? pane.trace.map((s, i) => (i + 1) + ". " + s).join("\n") + "\n\n" : "")
                     + (pane.resultText || (pane.running ? "" : qsTr("Ask a question, research a topic, or give the companion a task on the current page.")))
             }
         }
@@ -405,11 +504,11 @@ Rectangle {
         }
 
         Label {
-            visible: Boolean(pane.status)
+            visible: Boolean(text)
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: pane.status
+            text: pane.phase === "delegated" ? browserTeam.status : pane.status
         }
 
         Label {
@@ -424,7 +523,22 @@ Rectangle {
         RowLayout {
             visible: pane.running
             Button { visible: pane.phase === "approval"; text: qsTr("Approve step"); onClicked: pane.approve() }
+            Button {
+                visible: pane.phase === "delegated" && browserTeam.phase === "approval"
+                text: qsTr("Start workers")
+                onClicked: browserTeam.acceptPlan()
+            }
             Button { text: qsTr("Stop task"); onClicked: pane.cancel() }
+        }
+
+        ComboBox {
+            id: workerTabs
+            Layout.fillWidth: true
+            visible: pane.phase === "delegated" && browserTeam.progress.some(entry => entry.tabId >= 0)
+            model: browserTeam.progress.filter(entry => entry.tabId >= 0)
+            textRole: "name"
+            valueRole: "tabId"
+            onActivated: shell.chooseTab(currentValue)
         }
 
         TextArea {
@@ -445,9 +559,23 @@ Rectangle {
             text: qsTr("Include current page in Ask and Research")
         }
 
+        ToolButton {
+            visible: !pane.running
+            text: pane.attachedPages.length > 0
+                ? qsTr("Attached tabs (%1)").arg(pane.attachedPages.length) : qsTr("Attach tabs")
+            onClicked: sourceDialog.open()
+        }
+
+        Button {
+            visible: !pane.running
+            text: qsTr("Delegate across tabs")
+            enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim())
+            onClicked: pane.start("delegate")
+        }
+
         Button {
             visible: !pane.running && Boolean(pane.workflowMode)
-            enabled: !backend.busy && !researchGroup.busy
+            enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy
             text: qsTr("Run workflow")
             onClicked: pane.start(pane.workflowMode)
         }
@@ -456,11 +584,11 @@ Rectangle {
             visible: !pane.running
             Button {
                 text: qsTr("Operate")
-                enabled: !backend.busy && !researchGroup.busy && Boolean(prompt.text.trim())
+                enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim())
                 onClicked: pane.start("operate")
             }
-            Button { text: qsTr("Ask"); enabled: !backend.busy && !researchGroup.busy && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
-            Button { text: qsTr("Research"); enabled: !backend.busy && !researchGroup.busy && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
+            Button { text: qsTr("Ask"); enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
+            Button { text: qsTr("Research"); enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
         }
     }
 
@@ -479,7 +607,7 @@ Rectangle {
         }
         onAccepted: {
             workspace.saveWorkflow(workflowName.text || prompt.text, prompt.text,
-                ["operate", "ask", "research"][workflowType.currentIndex])
+                ["operate", "ask", "research", "delegate"][workflowType.currentIndex])
             pane.status = qsTr("Saved to Workflows.")
         }
         ColumnLayout {
@@ -493,9 +621,125 @@ Rectangle {
             ComboBox {
                 id: workflowType
                 Layout.fillWidth: true
-                model: [qsTr("Operate"), qsTr("Ask"), qsTr("Research")]
+                model: [qsTr("Operate"), qsTr("Ask"), qsTr("Research"), qsTr("Delegate across tabs")]
             }
         }
+    }
+
+    Dialog {
+        id: sourceDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(490, shell.width - 30)
+        modal: true
+        title: qsTr("Attached tabs")
+        standardButtons: Dialog.Close
+        onOpened: {
+            pane.sourceTabs = shell.tabMetadata()
+            pane.sourceMessage = ""
+        }
+        ColumnLayout {
+            width: parent.width
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Page excerpts are included when you ask or request a comparison.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ComboBox {
+                    id: sourceSelection
+                    Layout.fillWidth: true
+                    textRole: "title"
+                    valueRole: "id"
+                    model: pane.sourceTabs.map(entry => ({
+                        id: entry.id, title: entry.title || entry.page
+                    }))
+                }
+                Button {
+                    text: qsTr("Attach")
+                    enabled: sourceSelection.currentIndex >= 0 && pane.sourceTab < 0
+                    onClicked: pane.attachPage(sourceSelection.currentValue)
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: Boolean(pane.sourceMessage)
+                text: pane.sourceMessage
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+            Repeater {
+                model: pane.attachedPages
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: modelData.title
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                    }
+                    ToolButton {
+                        text: "×"
+                        Accessible.name: qsTr("Remove attached page")
+                        onClicked: pane.attachedPages = pane.attachedPages.filter(entry => entry.tabId !== modelData.tabId)
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: companionDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(440, shell.width - 30)
+        modal: true
+        title: qsTr("Switch companion")
+        standardButtons: Dialog.Close
+        ColumnLayout {
+            width: parent.width
+            Label { text: qsTr("Choose an existing companion") }
+            ComboBox {
+                id: companionChoices
+                Layout.fillWidth: true
+                model: [{ name: "", label: qsTr("Default companion") }].concat(workspace.companions.map(
+                    entry => ({ name: entry.name, label: entry.name })))
+                textRole: "label"
+                valueRole: "name"
+                onActivated: {
+                    workspace.selectCompanion(currentValue)
+                    companionDialog.close()
+                }
+            }
+            Label { text: qsTr("Create a companion") }
+            TextField {
+                id: companionName
+                Layout.fillWidth: true
+                maximumLength: 60
+                placeholderText: qsTr("Companion name")
+            }
+            TextArea {
+                id: companionInstructions
+                Layout.fillWidth: true
+                Layout.preferredHeight: 85
+                placeholderText: qsTr("What should this companion specialise in?")
+                wrapMode: TextEdit.Wrap
+                onTextChanged: if (length > 4000) remove(4000, length)
+            }
+            Button {
+                text: qsTr("Save and use companion")
+                enabled: Boolean(companionName.text.trim())
+                onClicked: {
+                    workspace.saveCompanion(companionName.text, companionInstructions.text)
+                    companionName.clear()
+                    companionInstructions.clear()
+                    companionDialog.close()
+                }
+            }
+        }
+        onOpened: companionChoices.currentIndex = Math.max(0, companionChoices.indexOfValue(workspace.selectedCompanion))
     }
 
     Dialog {

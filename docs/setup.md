@@ -16,10 +16,12 @@ Use `waypoint --profile work` for a separate local profile, or `waypoint --priva
 ## Work with the companion
 
 - **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.
+- Use **Companion menu → Switch companion** to create or choose a named set of instructions. **Attach tabs** adds page excerpts from open tabs to a question or research synthesis. The delegated workers read their assigned pages separately.
 - **Ask** answers your question. Enable **Include current page in Ask and Research** to send an excerpt of the active page. **Operate** always reads the page it is working on. The task can see tab titles and sanitized URLs, and receives page contents when it inspects that tab.
+- **Delegate across tabs** asks Codex to split a goal into two or three assignments. Review the starting addresses and select **Start workers**. Each worker opens a separate tab in a temporary browser profile, reads up to three live pages on its approved site, and sends findings to a final comparison turn. Select a worker in the companion to see its tab. This runs multiple Codex turns and uses the signed-in account’s allowance.
 - **Research** searches for first-party and independent sources in parallel, then combines what they found. It uses live public search. The page checkbox includes page text in the final synthesis if a page is open. It does not hand that page text to the two search workers.
 - Use the companion menu to save the current prompt as a workflow. Open it later from **Library → Workflows**, review it, and choose **Run workflow**.
-- **Save report** adds the result to **Library → Reports**. Use **Export result to Downloads** in the companion menu for a Markdown file. The library also holds local bookmarks and browsing history.
+- **Save report** adds the result to **Library → Reports**. Use **Export result to Downloads** in the companion menu for a Markdown file. The library also holds local bookmarks, browsing history, and recent tasks. In **Task history**, open a run to review the request and outcome or load its instructions to run again. Private windows skip task recording.
 
 | Shortcut | Action |
 | --- | --- |
@@ -33,11 +35,11 @@ Use `waypoint --profile work` for a separate local profile, or `waypoint --priva
 | Ctrl+J | Show or hide companion |
 | Ctrl+Shift+S | Split the current and another open tab |
 
-Embedded frames, some custom widgets, and protected inputs may require manual interaction. Browser actions are individually approved and each task has a 12-step limit.
+Delegated workers follow links on the approved origin. Use **Operate** for form controls or sites that require your normal profile sign-in. Embedded frames, some custom widgets, and protected inputs may require manual interaction. Browser actions are individually approved and each task has a 12-step limit.
 
 ## Verification
 
-Run `bin/test` for the native application tests, including a real Chromium-engine page and a deterministic Codex fixture. It exercises tab navigation, typing, selecting a dropdown option, clicking, observing the resulting change, switching tabs, split view, closed-tab reopening, and parallel research synthesis. The real Codex account was checked separately with a page-context request. An attempt to run the full cross-tab UI scenario against live Codex did not finish within the test session.
+Run `bin/test` for the native application tests, including a real Chromium-engine page and a deterministic Codex fixture. It exercises tab navigation, typing, selecting a dropdown option, clicking, observing the resulting change, switching tabs, split view, closed-tab reopening, parallel research synthesis, and two concurrent browser workers following live product-page links in separate tabs. The real Codex account was checked separately with a page-context request. The live delegated test also passed with two localhost item pages and the signed-in Codex CLI. Run the opt-in check with `WAYPOINT_LIVE_DELEGATION=1 QT_QPA_PLATFORM=offscreen build/waypoint_tests windowLoadsAndAnswersTheKeyboard`.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

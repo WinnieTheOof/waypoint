@@ -4,6 +4,7 @@ import QtWebEngine
 WebEngineView {
     id: view
     objectName: "browserPage"
+    property string scopeUrl: ""
     property int revision: 0
     property string failure: ""
     signal visited(url address, string heading)
@@ -37,14 +38,23 @@ WebEngineView {
         documentChanged()
     }
     onNavigationRequested: function (request) {
-        if (request.isMainFrame && request.url.toString() !== "about:blank" && !workspace.isWebUrl(request.url))
+        if (request.isMainFrame && request.url.toString() !== "about:blank" &&
+            (!workspace.isWebUrl(request.url) || (scopeUrl && !workspace.sameOrigin(scopeUrl, request.url)))) {
+            if (scopeUrl)
+                failure = qsTr("This worker stayed on its approved site.")
             request.reject()
+        }
     }
     onNewWindowRequested: function (request) {
-        if (request.userInitiated)
+        if (!scopeUrl && request.userInitiated)
             newTabRequested(request)
     }
-    onPermissionRequested: function (permission) { sitePermissionRequested(permission) }
+    onPermissionRequested: function (permission) {
+        if (scopeUrl)
+            permission.deny()
+        else
+            sitePermissionRequested(permission)
+    }
     onFullScreenRequested: function (request) {
         request.accept()
         if (request.toggleOn)

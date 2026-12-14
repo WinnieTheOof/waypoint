@@ -24,6 +24,7 @@
 
 int main(int argc, char *argv[]) {
     QtWebEngineQuick::initialize();
+    qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
     app.setApplicationName("waypoint");
     app.setApplicationVersion("0.6.0");

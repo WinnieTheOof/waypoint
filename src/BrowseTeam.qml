@@ -1,0 +1,139 @@
+import QtQuick
+import Waypoint.Native
+
+Item {
+    id: team
+    required property var shell
+    visible: false
+    property string phase: "idle"
+    property string instructions: ""
+    property string goal: ""
+    property string summary: ""
+    property string status: ""
+    property var assignments: []
+    property var progress: []
+    readonly property bool busy: phase !== "idle" || coordinator.busy
+    signal completed(string answer)
+    signal failed(string message)
+
+    function start(question, startingPage, userInstructions) {
+        if (busy)
+            return
+        phase = "planning"
+        goal = question
+        instructions = userInstructions
+        summary = ""
+        progress = []
+        assignments = []
+        status = qsTr("Planning the delegated work…")
+        coordinator.askWithContext({
+            question: goal,
+            browser_role: "plan",
+            user_instructions: instructions,
+            page: startingPage || ""
+        })
+    }
+
+    function acceptPlan() {
+        if (phase !== "approval")
+            return
+        phase = "working"
+        status = qsTr("Workers are browsing in separate tabs.")
+        for (let i = 0; i < workers.count; i++)
+            (workers.itemAt(i) as BrowseWorker)?.start()
+        refreshProgress()
+    }
+
+    function cancel() {
+        phase = "idle"
+        coordinator.stop()
+        for (let i = 0; i < workers.count; i++)
+            (workers.itemAt(i) as BrowseWorker)?.stop()
+    }
+
+    function reject(message) {
+        phase = "idle"
+        failed(message)
+    }
+
+    function refreshProgress() {
+        if (phase !== "working")
+            return
+        const entries = []
+        const findings = []
+        for (let i = 0; i < workers.count; i++) {
+            const worker = workers.itemAt(i) as BrowseWorker
+            if (!worker)
+                continue
+            entries.push({name: assignments[i].name, status: worker.status, tabId: worker.tabId})
+            if (worker.phase === "done" || worker.phase === "failed") {
+                findings.push({
+                    name: assignments[i].name,
+                    text: worker.report || worker.status,
+                    completed: worker.phase === "done"
+                })
+            }
+        }
+        progress = entries
+        if (!entries.length || findings.length !== assignments.length)
+            return
+        if (!findings.some(report => report.completed)) {
+            reject(qsTr("The workers could not finish. Check their tabs and try again."))
+            return
+        }
+        phase = "summarizing"
+        status = qsTr("Comparing the workers’ findings…")
+        coordinator.askWithContext({
+            question: "Compare the supplied browser worker findings for this goal. Cite pages that were "
+                + "actually visited. Separate confirmed findings from unknowns and identify failed research.\n\n"
+                + goal,
+            user_instructions: instructions,
+            sources: JSON.stringify(findings)
+        })
+    }
+
+    CodexBackend {
+        id: coordinator
+        onCompleted: {
+            if (team.phase !== "planning" && team.phase !== "summarizing")
+                return
+            if (!coordinator.succeeded) {
+                team.reject(coordinator.answer)
+                return
+            }
+            if (team.phase === "summarizing") {
+                team.phase = "idle"
+                team.completed(coordinator.answer)
+                return
+            }
+            const proposed = Array.from(coordinator.assignments).filter(entry =>
+                entry.name.trim() && entry.objective.trim() && entry.url.length <= 2000 &&
+                workspace.isWebUrl(entry.url)).slice(0, 3)
+            if (proposed.length < 2) {
+                team.reject(coordinator.answer)
+                return
+            }
+            team.assignments = proposed.map(entry => ({
+                name: entry.name.slice(0, 80),
+                objective: entry.objective.slice(0, 2400),
+                url: entry.url
+            }))
+            team.summary = coordinator.answer
+            team.phase = "approval"
+            team.status = qsTr("Review the starting pages before the workers begin.")
+        }
+    }
+
+    Repeater {
+        id: workers
+        model: team.assignments
+        delegate: BrowseWorker {
+            required property var modelData
+            shell: team.shell
+            assignment: modelData
+            onPhaseChanged: team.refreshProgress()
+            onStatusChanged: team.refreshProgress()
+            onTabIdChanged: team.refreshProgress()
+        }
+    }
+}

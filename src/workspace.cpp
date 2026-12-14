@@ -13,6 +13,7 @@
 #include <QSaveFile>
 #include <QUuid>
 #include <QUrlQuery>
+#include <algorithm>
 
 namespace {
 QString statePath() {
@@ -30,9 +31,20 @@ Workspace::Workspace(const QString &settingsPath, QObject *parent)
 QVariantList Workspace::bookmarks() const { return settings.value("bookmarks").toList(); }
 QVariantList Workspace::history() const { return settings.value("history").toList(); }
 QVariantList Workspace::workflows() const { return settings.value("workflows").toList(); }
+QVariantList Workspace::runs() const { return settings.value("runs").toList(); }
 QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
 QStringList Workspace::session() const { return settings.value("session").toStringList(); }
-QString Workspace::instructions() const { return settings.value("instructions").toString(); }
+QVariantList Workspace::companions() const { return settings.value("companions").toList(); }
+QString Workspace::selectedCompanion() const { return settings.value("selectedCompanion").toString(); }
+QString Workspace::instructions() const {
+    const auto selected = selectedCompanion();
+    for (const auto &entry : companions()) {
+        const auto companion = entry.toMap();
+        if (companion.value("name").toString() == selected)
+            return companion.value("instructions").toString();
+    }
+    return settings.value("instructions").toString();
+}
 QString Workspace::downloadDirectory() const {
     return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
 }
@@ -49,8 +61,43 @@ void Workspace::saveSession(const QStringList &urls) {
 }
 
 void Workspace::saveInstructions(const QString &text) {
+    const auto name = selectedCompanion();
+    if (!name.isEmpty()) {
+        saveCompanion(name, text);
+        return;
+    }
     settings.setValue("instructions", text.left(4000));
     emit changed();
+}
+
+void Workspace::selectCompanion(const QString &name) {
+    if (!name.isEmpty()) {
+        const auto entries = companions();
+        const auto found = std::find_if(entries.begin(), entries.end(), [&name](const QVariant &entry) {
+            return entry.toMap().value("name").toString() == name;
+        });
+        if (found == entries.end())
+            return;
+    }
+    settings.setValue("selectedCompanion", name);
+    emit changed();
+}
+
+void Workspace::saveCompanion(const QString &name, const QString &text) {
+    const auto key = name.simplified().left(60);
+    if (key.isEmpty())
+        return;
+    auto entries = companions();
+    for (qsizetype i = 0; i < entries.size(); ++i)
+        if (entries[i].toMap().value("name").toString() == key) {
+            entries.removeAt(i);
+            break;
+        }
+    entries.prepend(QVariantMap{{"name", key}, {"instructions", text.left(4000)}});
+    if (entries.size() > 25)
+        entries.resize(25);
+    settings.setValue("companions", entries);
+    selectCompanion(key);
 }
 
 QUrl Workspace::destination(const QString &text) const {
@@ -67,6 +114,18 @@ QUrl Workspace::destination(const QString &text) const {
     query.addQueryItem("q", value);
     search.setQuery(query);
     return search;
+}
+
+bool Workspace::sameOrigin(const QUrl &left, const QUrl &right) const {
+    if (!isWebUrl(left) || !isWebUrl(right) || left.scheme() != right.scheme() || left.host() != right.host())
+        return false;
+    const int defaultPort = left.scheme() == "https" ? 443 : 80;
+    return left.port(defaultPort) == right.port(defaultPort);
+}
+
+QString Workspace::researchScript() const {
+    QFile script(":/research-page.js");
+    return script.open(QIODevice::ReadOnly) ? QString::fromUtf8(script.readAll()) : QString();
 }
 
 bool Workspace::isWebUrl(const QUrl &url) const {
@@ -104,7 +163,7 @@ void Workspace::visit(const QUrl &url, const QString &title) {
 }
 
 void Workspace::saveWorkflow(const QString &title, const QString &goal, const QString &mode) {
-    if (goal.trimmed().isEmpty() || !QStringList{"operate", "ask", "research"}.contains(mode))
+    if (goal.trimmed().isEmpty() || !QStringList{"operate", "ask", "research", "delegate"}.contains(mode))
         return;
     auto entries = workflows();
     const auto name = title.trimmed().left(160);
@@ -118,6 +177,19 @@ void Workspace::saveWorkflow(const QString &title, const QString &goal, const QS
         entries.resize(40);
     settings.setValue("workflows", entries);
     emit changed();
+}
+
+void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result) {
+    if (goal.trimmed().isEmpty())
+        return;
+    remember("runs", {
+        {"title", goal.simplified().left(160)},
+        {"goal", goal.left(4000)},
+        {"mode", mode},
+        {"state", state},
+        {"body", result.left(32000)},
+        {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}
+    }, 60);
 }
 
 void Workspace::saveReport(const QString &title, const QString &body) {

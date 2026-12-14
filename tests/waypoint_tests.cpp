@@ -239,16 +239,24 @@ private slots:
             workspace.saveSession({page.toString(), "file:///etc/passwd"});
             workspace.toggleBookmark(page, "Manual");
             workspace.saveReport("My report", "A result.");
+            workspace.recordRun("Check the manual", "delegate", "finished", "Checked two links.");
             workspace.saveWorkflow("Find the manual", "Open relevant docs", "operate");
             workspace.saveInstructions("Use Finnish websites.");
+            workspace.saveCompanion("Researcher", "Cite primary sources.");
+            QCOMPARE(workspace.selectedCompanion(), QString("Researcher"));
+            QCOMPARE(workspace.instructions(), QString("Cite primary sources."));
+            workspace.selectCompanion({});
         }
         Workspace restored(path);
         QCOMPARE(restored.session(), QStringList{page.toString()});
         QCOMPARE(restored.history().size(), 1);
         QCOMPARE(restored.history().first().toMap().value("title").toString(), QString("Updated manual"));
         QCOMPARE(restored.reports().first().toMap().value("body").toString(), QString("A result."));
+        QCOMPARE(restored.runs().first().toMap().value("body").toString(), QString("Checked two links."));
         QCOMPARE(restored.workflows().first().toMap().value("goal").toString(), QString("Open relevant docs"));
         QCOMPARE(restored.instructions(), QString("Use Finnish websites."));
+        restored.selectCompanion("Researcher");
+        QCOMPARE(restored.instructions(), QString("Cite primary sources."));
         QVERIFY(restored.isBookmarked(page));
         restored.toggleBookmark(page, {});
         QVERIFY(!restored.isBookmarked(page));
@@ -492,7 +500,7 @@ private slots:
                     if (!request.contains("\r\n\r\n"))
                         return;
                     socket->readAll();
-                    const QByteArray body = request.startsWith("GET /form ")
+                    QByteArray body = request.startsWith("GET /form ")
                         ? QByteArray("<title>Form</title><label>Item <input type='text' id='item'></label>"
                                      "<label>Color <select id='color'><option value=''>Choose</option><option value='yellow'>Yellow</option></select></label>"
                                      "<button onclick=\"document.getElementById('result').textContent = "
@@ -500,6 +508,14 @@ private slots:
                                      "document.getElementById('color').value\">Save item</button>"
                                      "<p id='result'>Nothing saved</p>")
                         : QByteArray("<title>Start</title><p>Workflow start</p>");
+                    if (request.startsWith("GET /catalog "))
+                        body = "<title>Catalog</title><main><a href='/alpha'>Alpha item</a>"
+                               "<a href='/beta'>Beta item</a><a href='/logout'>Log out</a>"
+                               "<a href='https://invalid.example/'>Outside</a></main>";
+                    else if (request.startsWith("GET /alpha "))
+                        body = "<title>Alpha</title><main>Alpha: 79 EUR, 240 mm</main>";
+                    else if (request.startsWith("GET /beta "))
+                        body = "<title>Beta</title><main>Beta: 99 EUR, 360 mm</main>";
                     socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: "
                                   + QByteArray::number(body.size()) + "\r\n\r\n" + body);
                     socket->disconnectFromHost();
@@ -513,14 +529,51 @@ private slots:
             "#!/usr/bin/env python3\n"
             "import json, sys\n"
             "from pathlib import Path\n"
+            "import traceback\n"
+            "def crash(kind, value, trace):\n"
+            "    with (Path(sys.argv[0]).parent / 'fixture-errors').open('a') as errors:\n"
+            "        traceback.print_exception(kind, value, trace, file=errors)\n"
+            "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
             "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
             "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
             "    sys.exit(0)\n"
-            "if input['question'].startswith('Synthesize'):\n"
+            "if input['question'] == 'Delegate a catalog comparison':\n"
+            "    home = input['page_url'].rsplit('/', 1)[0] + '/catalog'\n"
+            "    jobs = [dict(name=name, objective='Inspect ' + name, url=home) for name in ('Alpha', 'Beta')]\n"
+            "    output.write_text(json.dumps(dict(answer='Catalog plan', assignments=jobs)))\n"
+            "    sys.exit(0)\n"
+            "if input['question'].startswith('Inspect '):\n"
+            "    from time import monotonic, sleep\n"
+            "    state = input['browser_state']\n"
+            "    name = input['question'].split()[-1]\n"
+            "    if state['page'].endswith('/catalog'):\n"
+            "        root = Path(sys.argv[0]).parent\n"
+            "        (root / name).touch()\n"
+            "        deadline = monotonic() + 4\n"
+            "        while not all((root / key).exists() for key in ('Alpha', 'Beta')):\n"
+            "            assert monotonic() < deadline, 'Both workers must be active together'\n"
+            "            sleep(0.025)\n"
+            "        assert all(link['label'] not in ('Outside', 'Log out') for link in state['links'])\n"
+            "        link = next(link for link in state['links'] if name in link['label'])\n"
+            "        answer, kind, target = 'Found item in catalog', 'navigate', link['id']\n"
+            "    else:\n"
+            "        assert name + ':' in state['text'] and 'EUR' in state['text']\n"
+            "        answer, kind, target = state['text'].strip(), 'done', 0\n"
+            "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=target, value=''))))\n"
+            "    sys.exit(0)\n"
+            "if input['question'].startswith('Compare the supplied browser worker findings'):\n"
             "    reports = json.loads(input['sources'])\n"
-            "    assert len(reports) == 2 and all(r['completed'] for r in reports)\n"
+            "    assert all(r['completed'] for r in reports)\n"
+            "    assert '79 EUR' in reports[0]['text'] and '/alpha' in reports[0]['text']\n"
+            "    assert '99 EUR' in reports[1]['text'] and '/beta' in reports[1]['text']\n"
+            "    output.write_text(json.dumps(dict(answer='Comparison of live browser pages')))\n"
+            "    sys.exit(0)\n"
+            "if input['question'].startswith('Synthesize'):\n"
+            "    reports = input['sources']\n"
+            "    assert len(reports) == 3 and all(r['completed'] for r in reports[:2])\n"
+            "    assert 'Workflow start' in reports[2]['text']\n"
             "    output.write_text(json.dumps(dict(answer='Combined evidence', open_url='')))\n"
             "    sys.exit(0)\n"
             "state = input['browser_state']\n"
@@ -582,9 +635,59 @@ private slots:
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(window->property("tabCount").toInt(), 2);
 
+        QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool());
+        QVERIFY(QMetaObject::invokeMethod(companion, "attachPage", Q_ARG(QVariant, window->property("activeTabId"))));
+        QTRY_COMPARE(companion->property("sourceTab").toInt(), -1);
+        QCOMPARE(companion->property("sourceMessage").toString(), QString("Page attached."));
         prompt->setProperty("text", "Compare two sources");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("research"))));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Combined evidence"), 12000);
+        prompt->setProperty("text", "Delegate a catalog comparison");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+        auto *team = item(companion, "browserTeam");
+        QVERIFY(team);
+        QTRY_COMPARE_WITH_TIMEOUT(team->property("phase").toString(), QString("approval"), 12000);
+        QCOMPARE(window->property("tabCount").toInt(), 2);
+        QVERIFY(QMetaObject::invokeMethod(team, "acceptPlan"));
+        QElapsedTimer teamTimer;
+        teamTimer.start();
+        while (teamTimer.elapsed() < 8000 && team->property("phase") != "idle")
+            QTest::qWait(30);
+        QFile errors(dir.filePath("fixture-errors"));
+        const auto diagnostics = errors.open(QIODevice::ReadOnly) ? errors.readAll() : QByteArray();
+        const auto result = companion->property("resultText").toString();
+        const auto progress = team->property("progress").value<QJSValue>().toVariant();
+        QVERIFY2(result == "Comparison of live browser pages",
+                 qPrintable(companion->property("status").toString() + " "
+                            + QString::fromUtf8(QJsonDocument::fromVariant(progress).toJson(QJsonDocument::Compact))
+                            + " " + QString::fromUtf8(diagnostics)));
+        QCOMPARE(window->property("tabCount").toInt(), 4);
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_DELEGATION")) {
+            qputenv("PATH", savedPath);
+            const auto entrance = QString("http://127.0.0.1:%1/catalog").arg(server.serverPort());
+            prompt->setProperty("text", QString("Delegate a comparison using this local test fixture: %1. Both browser workers run on this machine. "
+                "Create two assignments, named Alpha and Beta. Assign one item to each. "
+                "Both workers must start at exactly %1, follow the corresponding item link, "
+                "and report the actual EUR price. Compare the observed prices.").arg(entrance));
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+            QElapsedTimer liveTimer;
+            liveTimer.start();
+            while (team->property("phase") == "planning" && liveTimer.elapsed() < 45000)
+                QTest::qWait(50);
+            QVERIFY2(team->property("phase") == "approval", qPrintable(companion->property("status").toString()));
+            const auto plans = team->property("assignments").value<QJSValue>().toVariant().toList();
+            QCOMPARE(plans.size(), 2);
+            for (const auto &plan : plans)
+                QCOMPARE(plan.toMap().value("url").toString(), entrance);
+            QVERIFY(QMetaObject::invokeMethod(team, "acceptPlan"));
+            liveTimer.restart();
+            while (team->property("phase") != "idle" && liveTimer.elapsed() < 95000)
+                QTest::qWait(50);
+            const auto liveResult = companion->property("resultText").toString();
+            QVERIFY2(liveResult.contains("79") && liveResult.contains("99"),
+                     qPrintable(companion->property("status").toString() + " " + liveResult));
+            qInfo("Signed-in Codex compared both fixture product pages.");
+        }
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
@@ -592,6 +695,7 @@ private slots:
 
 int main(int argc, char **argv) {
     QtWebEngineQuick::initialize();
+    qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
     WaypointTests tests;
     return QTest::qExec(&tests, argc, argv);
