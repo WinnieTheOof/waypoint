@@ -8,6 +8,7 @@ Item {
     property string phase: "idle"
     property string instructions: ""
     property string previousTurns: ""
+    property var attachedSources: []
     property string goal: ""
     property string summary: ""
     property string status: ""
@@ -17,13 +18,14 @@ Item {
     signal completed(string answer)
     signal failed(string message)
 
-    function start(question, startingPage, userInstructions, context) {
+    function start(question, startingPage, userInstructions, context, sources) {
         if (busy)
             return
         phase = "planning"
         goal = question
         instructions = userInstructions
         previousTurns = context
+        attachedSources = sources
         summary = ""
         progress = []
         assignments = []
@@ -33,6 +35,7 @@ Item {
             browser_role: "plan",
             user_instructions: instructions,
             previous_turns: previousTurns,
+            sources: attachedSources,
             page: startingPage || ""
         })
     }
@@ -92,7 +95,7 @@ Item {
                 + goal,
             user_instructions: instructions,
             previous_turns: previousTurns,
-            sources: JSON.stringify(findings)
+            sources: [...findings, ...attachedSources]
         })
     }
 

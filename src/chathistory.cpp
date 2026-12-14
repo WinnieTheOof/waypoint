@@ -104,7 +104,8 @@ QString ChatHistory::saveDraft(const QString &id, const QString &draft) {
     return save(entry) ? entry.value("id").toString() : QString();
 }
 
-QString ChatHistory::appendExchange(const QString &id, const QString &question, const QString &answer) {
+QString ChatHistory::appendExchange(const QString &id, const QString &question, const QString &answer,
+                                    const QString &draft) {
     if (question.trimmed().isEmpty() || answer.trimmed().isEmpty())
         return {};
     auto entry = editableChat(id, question);
@@ -116,7 +117,7 @@ QString ChatHistory::appendExchange(const QString &id, const QString &question, 
     turns.append(QVariantMap{{"role", "user"}, {"text", question.left(4000)}});
     turns.append(QVariantMap{{"role", "assistant"}, {"text", answer.left(32000)}});
     entry["turns"] = turns;
-    entry["draft"] = QString();
+    entry["draft"] = draft.left(4000);
     return save(entry) ? entry.value("id").toString() : QString();
 }
 

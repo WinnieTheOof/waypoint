@@ -38,8 +38,7 @@ ColumnLayout {
             status = qsTr("Could not delete the chat.")
             return
         }
-        if (agent.chatId === confirmation.chatId)
-            agent.openChat("", false)
+        agent.forgetChat(confirmation.chatId)
         status = qsTr("Chat deleted.")
     }
 

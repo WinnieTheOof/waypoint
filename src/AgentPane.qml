@@ -31,9 +31,14 @@ Rectangle {
     property string chatId: ""
     property string chatTitle: ""
     property bool loadingChat: false
+    property var runSources: []
+    property var followups: []
+    property var heldFollowups: ({})
+    property bool sendingFollowups: false
     property var nextAction: null
     property var snapshot: null
     readonly property bool running: phase !== "idle"
+    readonly property bool ready: !running && !backend.busy && !researchGroup.busy && !browserTeam.busy
     readonly property int actionLimit: 12
     readonly property string workflowGoal: prompt.text.trim() || goal
 
@@ -64,6 +69,11 @@ Rectangle {
         if (!shell.privateWindow && !chatHistory.select(id))
             return false
 
+        if (chatId && followups.length)
+            heldFollowups[chatId] = followups
+        followups = id ? (heldFollowups[id] || []) : []
+        delete heldFollowups[id]
+        sendingFollowups = false
         const entry = id ? chatHistory.chat(id) : {}
         chatId = id
         chatTitle = entry.title || ""
@@ -85,6 +95,12 @@ Rectangle {
         prompt.text = entry.draft || ""
         loadingChat = false
         return true
+    }
+
+    function forgetChat(id) {
+        if (chatId === id)
+            openChat("", false)
+        delete heldFollowups[id]
     }
 
     function startNewChat() {
@@ -171,10 +187,6 @@ Rectangle {
     }
 
     function attachMeeting(id, title, text) {
-        if (running) {
-            status = qsTr("Finish the current task before attaching a transcript.")
-            return
-        }
         const key = "meeting:" + id
         const others = attachedPages.filter(entry => entry.tabId !== key)
         if (others.length >= 4) {
@@ -185,22 +197,96 @@ Rectangle {
         status = text.length > 12000 ? qsTr("Attached the first part of the transcript.") : qsTr("Transcript attached.")
     }
 
-    function sourcePayload() {
-        return attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
+    function draftRequest(selectedMode) {
+        return {
+            text: prompt.text.trim(),
+            mode: selectedMode,
+            tabId: shell.activeTabId,
+            pageUrl: shell.page ? String(shell.page.url) : "",
+            revision: shell.page?.revision ?? -1,
+            includePage: includePage.checked,
+            instructions: workspace.instructions,
+            sources: attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
+        }
     }
 
     function start(selectedMode) {
-        const text = prompt.text.trim()
-        if (!text || running || backend.busy || researchGroup.busy || browserTeam.busy)
+        const request = draftRequest(selectedMode)
+        if (!request.text || !ready || sourceTab >= 0)
             return
         if (draftTimer.running)
             persistDraft()
+        clearPrompt()
+        startRequest(request)
+    }
+
+    function clearPrompt() {
+        loadingChat = true
+        prompt.clear()
+        loadingChat = false
+    }
+
+    function queueFollowup(first = false) {
+        const request = draftRequest(workflowMode || mode)
+        if (!request.text || sourceTab >= 0)
+            return
+        followups = first ? [request, ...followups] : [...followups, request]
+        clearPrompt()
+        attachedPages = []
+        persistDraft()
+        if (first && running)
+            cancel()
+        sendingFollowups = true
+    }
+
+    function steer(index) {
+        const request = followups[index]
+        if (!request)
+            return
+        followups = [request, ...followups.filter((entry, position) => position !== index)]
+        if (running)
+            cancel()
+        sendingFollowups = true
+    }
+
+    function startFollowing() {
+        if (!ready || !followups.length)
+            return
+        const request = followups[0]
+        const page = shell.tabPage(request.tabId)
+        if (request.pageUrl && (request.mode === "operate" || (request.mode !== "delegate" && request.includePage))
+            && (!page || page.revision !== request.revision || String(page.url) !== request.pageUrl)) {
+            sendingFollowups = false
+            status = qsTr("A queued message’s page changed. Move the message back to the draft to review it.")
+            return
+        }
+        followups = followups.slice(1)
+        sendingFollowups = true
+        startRequest(request)
+    }
+
+    function editFollowup(index) {
+        const request = followups[index]
+        if (!request || prompt.text.trim())
+            return
+        followups = followups.filter((entry, position) => position !== index)
+        prompt.text = request.text
+        workflowMode = request.mode
+        includePage.checked = request.includePage
+        attachedPages = request.sources.map((entry, position) => ({
+            tabId: "queued:" + position, title: entry.name, page: entry.page, text: entry.text
+        }))
+        prompt.forceActiveFocus()
+    }
+
+    function startRequest(request) {
         generation++
         workflowMode = ""
-        mode = selectedMode
-        goal = text
-        runInstructions = workspace.instructions
-        taskTab = shell.activeTabId
+        mode = request.mode
+        goal = request.text
+        runInstructions = request.instructions
+        runSources = request.sources
+        taskTab = request.tabId
         trace = []
         nextAction = null
         resultText = ""
@@ -210,8 +296,8 @@ Rectangle {
         snapshot = null
         if (mode === "delegate") {
             phase = "delegated"
-            browserTeam.start(goal, shell.page ? String(shell.page.url) : "", runInstructions, previousTurns())
-        } else if ((mode === "operate" || includePage.checked) && shell.page) {
+            browserTeam.start(goal, request.pageUrl, runInstructions, previousTurns(), runSources)
+        } else if ((mode === "operate" || request.includePage) && request.pageUrl) {
             loadChecks = 0
             inspect()
         } else if (mode === "operate") {
@@ -223,6 +309,13 @@ Rectangle {
         }
     }
 
+    Timer {
+        interval: 80
+        repeat: true
+        running: pane.sendingFollowups && pane.ready && pane.followups.length > 0
+        onTriggered: pane.startFollowing()
+    }
+
     function recordRun(state, result) {
         if (!shell.privateWindow && goal) {
             const summary = trace.length ? trace.map((step, index) => (index + 1) + ". " + step).join("\n") + "\n\n" : ""
@@ -231,6 +324,7 @@ Rectangle {
     }
 
     function cancel() {
+        sendingFollowups = false
         if (!running)
             return
         generation++
@@ -251,8 +345,14 @@ Rectangle {
         nextAction = null
         phase = "idle"
         status = message
-        if (message)
+        if (message) {
+            sendingFollowups = false
             recordRun("blocked", message)
+            if (!prompt.text.trim()) {
+                prompt.text = goal
+                workflowMode = mode
+            }
+        }
     }
 
     function inspect() {
@@ -311,7 +411,7 @@ Rectangle {
             } : "",
             page: data?.url || "",
             content: data && mode !== "operate" ? data.text : "",
-            sources: sourcePayload(),
+            sources: runSources,
             previous_turns: previousTurns(),
             user_instructions: pane.runInstructions
         })
@@ -411,15 +511,13 @@ Rectangle {
         recordRun("finished", answer)
         resultText = answer
         conversation = [...conversation, { role: "user", text: goal }, { role: "assistant", text: answer }]
-        const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer)
+        draftTimer.stop()
+        const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer, prompt.text)
         if (id) {
             chatId = id
             chatHistory.select(id)
             chatTitle = chatHistory.chat(id).title
         }
-        loadingChat = true
-        prompt.clear()
-        loadingChat = false
         stopWith("")
         if (!shell.privateWindow && !id)
             status = qsTr("Could not save this chat to the profile.")
@@ -475,7 +573,7 @@ Rectangle {
             backend.askWithContext({
                 question: ("Synthesize the supplied research reports for this task. "
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
-                sources: [...reports, ...pane.sourcePayload()],
+                sources: [...reports, ...pane.runSources],
                 page: pane.snapshot?.url || "",
                 content: pane.snapshot?.text || "",
                 previous_turns: pane.previousTurns(),
@@ -550,7 +648,6 @@ Rectangle {
                     }
                     MenuItem {
                         text: qsTr("Attached tabs")
-                        enabled: !pane.running
                         onTriggered: sourceDialog.open()
                     }
                     MenuItem {
@@ -706,13 +803,56 @@ Rectangle {
             onActivated: shell.chooseTab(currentValue)
         }
 
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, 82)
+            contentWidth: availableWidth
+            clip: true
+            visible: pane.followups.length > 0
+            ColumnLayout {
+                width: parent.width
+                spacing: 0
+                Repeater {
+                    model: pane.followups
+                    delegate: RowLayout {
+                        required property int index
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.text.replace(/\s+/g, " ")
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            ToolTip.visible: mouse.hovered
+                            ToolTip.text: modelData.text.slice(0, 180)
+                            HoverHandler { id: mouse }
+                        }
+                        ToolButton {
+                            text: pane.running ? qsTr("Steer") : qsTr("Run next")
+                            onClicked: pane.steer(index)
+                        }
+                        ToolButton {
+                            objectName: "editFollowup"
+                            text: qsTr("Edit")
+                            enabled: !prompt.text.trim()
+                            onClicked: pane.editFollowup(index)
+                        }
+                        ToolButton {
+                            text: "×"
+                            Accessible.name: qsTr("Remove queued message")
+                            onClicked: pane.followups = pane.followups.filter((entry, position) => position !== index)
+                        }
+                    }
+                }
+            }
+        }
+
         TextArea {
             id: prompt
             objectName: "prompt"
             Layout.fillWidth: true
-            Layout.preferredHeight: 75
-            visible: !pane.running
-            placeholderText: qsTr("What should the companion do?")
+            Layout.preferredHeight: pane.running ? 60 : 75
+            placeholderText: pane.running ? qsTr("Write a follow-up") : qsTr("What should the companion do?")
             wrapMode: TextEdit.Wrap
             textFormat: TextEdit.PlainText
             onTextChanged: {
@@ -721,31 +861,49 @@ Rectangle {
                 if (!pane.loadingChat && !shell.privateWindow)
                     draftTimer.restart()
             }
+            Keys.onReturnPressed: function(event) {
+                if (event.modifiers & Qt.ShiftModifier
+                    || (!pane.running && (!pane.followups.length || (text.trim() && !(event.modifiers & Qt.ControlModifier))))) {
+                    event.accepted = false
+                } else if (text.trim()) {
+                    pane.queueFollowup(Boolean(event.modifiers & Qt.ControlModifier))
+                } else if (pane.followups.length) {
+                    pane.steer(0)
+                }
+            }
         }
 
         CheckBox {
             id: includePage
-            visible: !pane.running
+            objectName: "includePageContext"
             text: qsTr("Include current page in Ask and Research")
         }
 
-        ToolButton {
-            visible: !pane.running
-            text: pane.attachedPages.length > 0
-                ? qsTr("Attached tabs (%1)").arg(pane.attachedPages.length) : qsTr("Attach tabs")
-            onClicked: sourceDialog.open()
+        RowLayout {
+            ToolButton {
+                text: pane.attachedPages.length > 0
+                    ? qsTr("Attached tabs (%1)").arg(pane.attachedPages.length) : qsTr("Attach tabs")
+                onClicked: sourceDialog.open()
+            }
+            Button {
+                objectName: "queueFollowup"
+                text: qsTr("Queue follow-up")
+                visible: pane.running
+                enabled: Boolean(prompt.text.trim()) && pane.sourceTab < 0
+                onClicked: pane.queueFollowup()
+            }
         }
 
         Button {
             visible: !pane.running
             text: qsTr("Delegate across tabs")
-            enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim())
+            enabled: pane.ready && Boolean(prompt.text.trim())
             onClicked: pane.start("delegate")
         }
 
         Button {
             visible: !pane.running && Boolean(pane.workflowMode)
-            enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy
+            enabled: pane.ready && Boolean(prompt.text.trim())
             text: qsTr("Run workflow")
             onClicked: pane.start(pane.workflowMode)
         }
@@ -754,11 +912,11 @@ Rectangle {
             visible: !pane.running
             Button {
                 text: qsTr("Operate")
-                enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim())
+                enabled: pane.ready && Boolean(prompt.text.trim())
                 onClicked: pane.start("operate")
             }
-            Button { text: qsTr("Ask"); enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
-            Button { text: qsTr("Research"); enabled: !backend.busy && !researchGroup.busy && !browserTeam.busy && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
+            Button { text: qsTr("Ask"); enabled: pane.ready && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
+            Button { text: qsTr("Research"); enabled: pane.ready && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
         }
     }
 

@@ -851,6 +851,31 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "queue_cases = {'Queue starter': '', 'Queued first': 'Queue starter',\n"
+            "               'Queued second': 'Queued first', 'Interrupted request': 'Queued second',\n"
+            "               'Priority follow-up': 'Queued second', 'Older follow-up': 'Priority follow-up',\n"
+            "               'Wait for navigation': 'Older follow-up'}\n"
+            "question = input['question']\n"
+            "if question in queue_cases:\n"
+            "    from time import monotonic, sleep\n"
+            "    previous = json.loads(input['previous_turns'] or '[]')\n"
+            "    predecessor = queue_cases[question]\n"
+            "    assert previous[-1]['text'] == 'Reply to ' + predecessor if predecessor else not previous\n"
+            "    if question in ('Queue starter', 'Wait for navigation'):\n"
+            "        release = 'queue-prepared' if question == 'Queue starter' else 'page-changed'\n"
+            "        deadline = monotonic() + 8\n"
+            "        while not (Path(sys.argv[0]).parent / release).exists():\n"
+            "            assert monotonic() < deadline, 'Test did not release the active task'\n"
+            "            sleep(0.03)\n"
+            "    if question == 'Queued first':\n"
+            "        assert input['sources'][0]['text'] == 'Product evidence selected for this draft.'\n"
+            "    if question == 'Queued second':\n"
+            "        assert not input['sources']\n"
+            "    if question == 'Interrupted request':\n"
+            "        (Path(sys.argv[0]).parent / 'waiting-for-steer').touch()\n"
+            "        sleep(30)\n"
+            "    output.write_text(json.dumps(dict(answer='Reply to ' + question)))\n"
+            "    sys.exit(0)\n"
             "if input['question'] in ('What did Alpha cost?', 'Check chat separation'):\n"
             "    if input['question'] == 'What did Alpha cost?':\n"
             "        assert json.loads(input['previous_turns'])[-1]['text'] == 'Alpha is 79 EUR.'\n"
@@ -888,7 +913,7 @@ private slots:
             "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=target, value=''))))\n"
             "    sys.exit(0)\n"
             "if input['question'].startswith('Compare the supplied browser worker findings'):\n"
-            "    reports = json.loads(input['sources'])\n"
+            "    reports = input['sources'][:2]\n"
             "    assert all(r['completed'] for r in reports)\n"
             "    assert '79 EUR' in reports[0]['text'] and '/alpha' in reports[0]['text']\n"
             "    assert '99 EUR' in reports[1]['text'] and '/beta' in reports[1]['text']\n"
@@ -1072,6 +1097,70 @@ private slots:
                      qPrintable(companion->property("status").toString() + " " + liveResult));
             qInfo("Signed-in Codex compared both fixture product pages.");
         }
+        qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        prompt->setProperty("text", "Queue starter");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE(companion->property("phase").toString(), QString("thinking"));
+        const auto queueChat = companion->property("chatId").toString();
+        QVERIFY(!queueChat.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(companion, "attachMeeting", Q_ARG(QVariant, QVariant("fixture")),
+                                          Q_ARG(QVariant, QVariant("Fixture transcript")),
+                                          Q_ARG(QVariant, QVariant("Product evidence selected for this draft."))));
+        auto *queueButton = item(companion, "queueFollowup");
+        QVERIFY(queueButton);
+        prompt->setProperty("text", "Queued first");
+        QTRY_VERIFY(queueButton->isVisible() && queueButton->isEnabled());
+        clickItem(queueButton);
+        prompt->setProperty("text", "Queued second");
+        QTRY_VERIFY(queueButton->isEnabled());
+        clickItem(queueButton);
+        QVERIFY(write(dir.filePath("queue-prepared"), {}));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
+                                  QString("Reply to Queued second"), 12000);
+        QCOMPARE(chatHistory.chat(queueChat).value("turns").toList().size(), 6);
+
+        prompt->setProperty("text", "Interrupted request");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_VERIFY(QFile::exists(dir.filePath("waiting-for-steer")));
+        prompt->setProperty("text", "Older follow-up");
+        QTRY_VERIFY(queueButton->isVisible() && queueButton->isEnabled());
+        clickItem(queueButton);
+        prompt->setProperty("text", "Priority follow-up");
+        prompt->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        prompt->setProperty("text", "Still typing after sending");
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
+                                  QString("Reply to Older follow-up"), 12000);
+        const auto turns = chatHistory.chat(queueChat).value("turns").toList();
+        QCOMPARE(turns.size(), 10);
+        QCOMPARE(turns[6].toMap().value("text").toString(), QString("Priority follow-up"));
+        QCOMPARE(turns[8].toMap().value("text").toString(), QString("Older follow-up"));
+        QCOMPARE(prompt->property("text").toString(), QString("Still typing after sending"));
+        QCOMPARE(chatHistory.chat(queueChat).value("draft").toString(), QString("Still typing after sending"));
+
+        auto *includePage = item(companion, "includePageContext");
+        QVERIFY(includePage);
+        prompt->setProperty("text", "Wait for navigation");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        includePage->setProperty("checked", true);
+        prompt->setProperty("text", "Check the page I was on");
+        QTRY_VERIFY(queueButton->isVisible() && queueButton->isEnabled());
+        clickItem(queueButton);
+        const auto initialTab = window->property("activeTabId").toInt();
+        const auto revision = activePage()->property("revision").toInt();
+        address->setProperty("text", QString("http://127.0.0.1:%1/alpha").arg(server.serverPort()));
+        address->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(activePage() && (activePage()->property("revision").toInt() != revision
+                                    || window->property("activeTabId").toInt() != initialTab));
+        QVERIFY(write(dir.filePath("page-changed"), {}));
+        QTRY_VERIFY(companion->property("status").toString().contains("queued message’s page changed"));
+        QTRY_COMPARE(chatHistory.chat(queueChat).value("turns").toList().size(), 12);
+        auto *editFollowup = item(companion, "editFollowup");
+        QVERIFY(editFollowup && editFollowup->isVisible());
+        clickItem(editFollowup);
+        QTRY_COMPARE(prompt->property("text").toString(), QString("Check the page I was on"));
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);
