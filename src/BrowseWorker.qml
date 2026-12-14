@@ -19,12 +19,12 @@ Item {
     readonly property var page: tabId < 0 ? null : shell.tabPage(tabId)
     readonly property bool finished: phase === "done" || phase === "failed"
 
-    function start() {
+    function start(useSiteSignIns) {
         if (phase !== "idle")
             return
         phase = "loading"
         expectedUrl = assignment.url
-        tabId = shell.openTab(expectedUrl, false, null, assignment.url)
+        tabId = shell.openTab(expectedUrl, false, null, assignment.url, useSiteSignIns)
         if (tabId < 0) {
             fail(qsTr("Could not open a worker tab."))
             return

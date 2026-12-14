@@ -932,10 +932,21 @@ Rectangle {
             font.weight: Font.DemiBold
         }
 
+        CheckBox {
+            objectName: "useWorkerSiteSignIns"
+            visible: !shell.privateWindow && pane.phase === "delegated" && browserTeam.phase === "approval"
+            text: qsTr("Use this profile’s site sign-ins")
+            checked: browserTeam.useSiteSignIns
+            onToggled: browserTeam.useSiteSignIns = checked
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Workers can read signed-in pages on the approved sites for this run.")
+        }
+
         RowLayout {
             visible: pane.running
             Button { visible: pane.phase === "approval"; text: qsTr("Approve step"); onClicked: pane.approve() }
             Button {
+                objectName: "startBrowserWorkers"
                 visible: pane.phase === "delegated" && browserTeam.phase === "approval"
                 text: qsTr("Start workers")
                 onClicked: browserTeam.acceptPlan()

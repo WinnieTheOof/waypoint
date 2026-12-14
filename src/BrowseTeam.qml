@@ -12,6 +12,7 @@ Item {
     property string goal: ""
     property string summary: ""
     property string status: ""
+    property bool useSiteSignIns: false
     property var assignments: []
     property var progress: []
     readonly property bool busy: phase !== "idle" || coordinator.busy
@@ -26,6 +27,7 @@ Item {
         instructions = userInstructions
         previousTurns = context
         attachedSources = sources
+        useSiteSignIns = false
         summary = ""
         progress = []
         assignments = []
@@ -44,9 +46,11 @@ Item {
         if (phase !== "approval")
             return
         phase = "working"
-        status = qsTr("Workers are browsing in separate tabs.")
+        const signedIn = useSiteSignIns && !shell.privateWindow
+        status = signedIn ? qsTr("Workers are using this profile’s site sign-ins.")
+                          : qsTr("Workers are browsing in separate tabs.")
         for (let i = 0; i < workers.count; i++)
-            (workers.itemAt(i) as BrowseWorker)?.start()
+            (workers.itemAt(i) as BrowseWorker)?.start(signedIn)
         refreshProgress()
     }
 

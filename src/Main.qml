@@ -120,7 +120,7 @@ ApplicationWindow {
         storageName: "Waypoint-" + profileName
         persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
         onDownloadRequested: function(download) {
-            if (win.pendingDownload) {
+            if (download.view?.scopeUrl || win.pendingDownload) {
                 download.cancel()
                 return
             }
@@ -128,6 +128,8 @@ ApplicationWindow {
             downloadDialog.open()
         }
         onDownloadFinished: function(download) {
+            if (download.view?.scopeUrl)
+                return
             win.downloadStatus = download.state === WebEngineDownloadRequest.DownloadCompleted
                 ? qsTr("Downloaded %1").arg(download.downloadFileName) : qsTr("Download did not complete.")
         }
@@ -207,7 +209,7 @@ ApplicationWindow {
         selectIndex(index)
         return true
     }
-    function openTab(address, select, windowRequest, workerOrigin) {
+    function openTab(address, select, windowRequest, workerOrigin, useSiteSignIns) {
         const value = address ? String(address) : ""
         if (value && !workspace.isWebUrl(value))
             return -1
@@ -216,7 +218,8 @@ ApplicationWindow {
         const id = nextTabId++
         tabs.append({
             tabId: id, heading: "", initialUrl: value, initialized: Boolean(value || windowRequest),
-            workerOrigin: workerOrigin ? String(workerOrigin) : ""
+            workerOrigin: workerOrigin ? String(workerOrigin) : "",
+            workerUsesSignIns: Boolean(workerOrigin && useSiteSignIns && !privateWindow)
         })
         if (select)
             activeIndex = tabs.count - 1
@@ -537,6 +540,7 @@ ApplicationWindow {
                             required property string initialUrl
                             required property bool initialized
                             required property string workerOrigin
+                            required property bool workerUsesSignIns
                             active: initialized
                             readonly property bool secondary: win.splitVisible && tabId === win.splitTabId
                             visible: tabId === win.activeTabId || secondary
@@ -546,7 +550,7 @@ ApplicationWindow {
                             height: pageArea.height
                             sourceComponent: BrowserTab {
                                 url: tabLoader.initialUrl
-                                profile: tabLoader.workerOrigin ? workerProfile : regularProfile
+                                profile: tabLoader.workerOrigin && !tabLoader.workerUsesSignIns ? workerProfile : regularProfile
                                 scopeUrl: tabLoader.workerOrigin
                                 onTitleChanged: {
                                     const index = win.tabIndex(tabLoader.tabId)

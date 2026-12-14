@@ -56,6 +56,10 @@ WebEngineView {
             sitePermissionRequested(permission)
     }
     onFullScreenRequested: function (request) {
+        if (scopeUrl) {
+            request.reject()
+            return
+        }
         request.accept()
         if (request.toggleOn)
             Window.window.showFullScreen()

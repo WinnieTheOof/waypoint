@@ -915,6 +915,7 @@ private slots:
                     if (!request.contains("\r\n\r\n"))
                         return;
                     socket->readAll();
+                    const bool signedIn = request.toLower().contains("\r\ncookie: waypoint_fixture=active");
                     QByteArray body = request.startsWith("GET /form ")
                         ? QByteArray("<title>Form</title><label>Item <input type='text' id='item'></label>"
                                      "<label>Color <select id='color'><option value=''>Choose</option><option value='yellow'>Yellow</option></select></label>"
@@ -924,9 +925,22 @@ private slots:
                                      "<p id='result'>Nothing saved</p>")
                         : QByteArray("<title>Start</title><p>Workflow start</p>");
                     if (request.startsWith("GET /catalog "))
-                        body = "<title>Catalog</title><main><a href='/alpha'>Alpha item</a>"
+                        body = QByteArray("<title>Catalog</title><main><a href='/alpha'>Alpha item</a>"
                                "<a href='/beta'>Beta item</a><a href='/logout'>Log out</a>"
-                               "<a href='https://invalid.example/'>Outside</a></main>";
+                               "<a href='https://invalid.example/'>Outside</a>")
+                            + (signedIn ? "Account session</main>" : "Guest session</main>");
+                    else if (request.startsWith("GET /member-")) {
+                        if (!signedIn)
+                            body = "<title>Sign in</title><main>Sign in required</main>";
+                        else if (request.startsWith("GET /member-catalog "))
+                            body = "<title>Member catalog</title><main>Account session"
+                                   "<a href='/member-alpha'>Alpha</a><a href='/member-beta'>Beta</a>"
+                                   "<a href='/logout'>Log out</a></main>";
+                        else if (request.startsWith("GET /member-alpha "))
+                            body = "<title>Member Alpha</title><main>Member Alpha: 73 EUR</main>";
+                        else
+                            body = "<title>Member Beta</title><main>Member Beta: 91 EUR</main>";
+                    }
                     else if (request.startsWith("GET /alpha "))
                         body = "<title>Alpha</title><main>Alpha: 79 EUR, 240 mm</main>";
                     else if (request.startsWith("GET /beta "))
@@ -937,7 +951,9 @@ private slots:
                                "<script>const range = document.createRange();"
                                "range.selectNodeContents(document.getElementById('sample'));"
                                "window.getSelection().addRange(range);</script>";
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: "
+                    const QByteArray cookie = request.startsWith("GET /start ")
+                        ? "Set-Cookie: waypoint_fixture=active; HttpOnly; Path=/\r\n" : "";
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n" + cookie + "Content-Length: "
                                   + QByteArray::number(body.size()) + "\r\n\r\n" + body);
                     socket->disconnectFromHost();
                 });
@@ -1021,16 +1037,30 @@ private slots:
             "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
             "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
             "    sys.exit(0)\n"
-            "if input['question'] == 'Delegate a catalog comparison':\n"
-            "    home = input['page_url'].rsplit('/', 1)[0] + '/catalog'\n"
-            "    jobs = [dict(name=name, objective='Inspect ' + name, url=home) for name in ('Alpha', 'Beta')]\n"
+            "if input['question'] in ('Delegate a catalog comparison', 'Compare member prices'):\n"
+            "    signed_in = input['question'] == 'Compare member prices'\n"
+            "    home = input['page_url'].rsplit('/', 1)[0] + ('/member-catalog' if signed_in else '/catalog')\n"
+            "    objective = 'Inspect member ' if signed_in else 'Inspect '\n"
+            "    jobs = [dict(name=name, objective=objective + name, url=home) for name in ('Alpha', 'Beta')]\n"
             "    output.write_text(json.dumps(dict(answer='Catalog plan', assignments=jobs)))\n"
             "    sys.exit(0)\n"
             "if input['question'].startswith('Inspect '):\n"
             "    from time import monotonic, sleep\n"
             "    state = input['browser_state']\n"
             "    name = input['question'].split()[-1]\n"
+            "    if input['question'].startswith('Inspect member '):\n"
+            "        if state['page'].endswith('/member-catalog'):\n"
+            "            assert 'Account session' in state['text']\n"
+            "            assert all(link['label'] != 'Log out' for link in state['links'])\n"
+            "            item = next(link for link in state['links'] if name == link['label'])\n"
+            "            answer, kind, target = 'Found member item', 'navigate', item['id']\n"
+            "        else:\n"
+            "            assert 'Member ' + name + ':' in state['text']\n"
+            "            answer, kind, target = state['text'].strip(), 'done', 0\n"
+            "        output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=target, value=''))))\n"
+            "        sys.exit(0)\n"
             "    if state['page'].endswith('/catalog'):\n"
+            "        assert 'Guest session' in state['text'] and 'Account session' not in state['text']\n"
             "        root = Path(sys.argv[0]).parent\n"
             "        (root / name).touch()\n"
             "        deadline = monotonic() + 4\n"
@@ -1048,6 +1078,11 @@ private slots:
             "if input['question'].startswith('Compare the supplied browser worker findings'):\n"
             "    reports = input['sources'][:2]\n"
             "    assert all(r['completed'] for r in reports)\n"
+            "    if input['question'].endswith('Compare member prices'):\n"
+            "        assert '73 EUR' in reports[0]['text'] and '/member-alpha' in reports[0]['text']\n"
+            "        assert '91 EUR' in reports[1]['text'] and '/member-beta' in reports[1]['text']\n"
+            "        output.write_text(json.dumps(dict(answer='Both member prices verified.')))\n"
+            "        sys.exit(0)\n"
             "    assert '79 EUR' in reports[0]['text'] and '/alpha' in reports[0]['text']\n"
             "    assert '99 EUR' in reports[1]['text'] and '/beta' in reports[1]['text']\n"
             "    output.write_text(json.dumps(dict(answer='Comparison of live browser pages')))\n"
@@ -1251,6 +1286,52 @@ private slots:
                             + QString::fromUtf8(QJsonDocument::fromVariant(progress).toJson(QJsonDocument::Compact))
                             + " " + QString::fromUtf8(diagnostics)));
         QCOMPARE(window->property("tabCount").toInt(), 4);
+        prompt->setProperty("text", "Compare member prices");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+        QTRY_COMPARE_WITH_TIMEOUT(team->property("phase").toString(), QString("approval"), 12000);
+        auto *siteSignIns = item(companion, "useWorkerSiteSignIns");
+        auto *startWorkers = item(companion, "startBrowserWorkers");
+        QVERIFY(siteSignIns && startWorkers);
+        QVERIFY(siteSignIns->isVisible());
+        QVERIFY(!siteSignIns->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(siteSignIns, "click"));
+        QVERIFY(siteSignIns->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
+                                  QString("Both member prices verified."), 12000);
+        QCOMPARE(window->property("tabCount").toInt(), 6);
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_SIGNED_IN_TABS")) {
+            qputenv("PATH", savedPath);
+            QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+            const auto entrance = QString("http://127.0.0.1:%1/member-catalog").arg(server.serverPort());
+            prompt->setProperty("text", QString(
+                "Compare the member prices using this browser fixture at %1. Use two workers starting at exactly %1, "
+                "one for each named item Alpha and Beta. Follow each item link and report both actual EUR prices "
+                "with direct URLs.").arg(entrance));
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+            QElapsedTimer liveTimer;
+            liveTimer.start();
+            while ((companion->property("phase") == "context" || team->property("phase") == "planning")
+                   && liveTimer.elapsed() < 45000)
+                QTest::qWait(50);
+            QVERIFY2(team->property("phase") == "approval", qPrintable(companion->property("status").toString()));
+            const auto plans = team->property("assignments").value<QJSValue>().toVariant().toList();
+            QCOMPARE(plans.size(), 2);
+            for (const auto &plan : plans)
+                QCOMPARE(plan.toMap().value("url").toString(), entrance);
+            QVERIFY(!siteSignIns->property("checked").toBool());
+            QVERIFY(QMetaObject::invokeMethod(siteSignIns, "click"));
+            QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
+            liveTimer.restart();
+            while (team->property("phase") != "idle" && liveTimer.elapsed() < 95000)
+                QTest::qWait(50);
+            const auto liveResult = companion->property("resultText").toString();
+            QVERIFY2(liveResult.contains("73") && liveResult.contains("91")
+                     && liveResult.contains("/member-alpha") && liveResult.contains("/member-beta"),
+                     qPrintable(companion->property("status").toString() + " " + liveResult));
+            qInfo("Signed-in Codex compared both authenticated product pages.");
+            qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        }
         if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_DELEGATION")) {
             qputenv("PATH", savedPath);
             const auto entrance = QString("http://127.0.0.1:%1/catalog").arg(server.serverPort());
@@ -1265,6 +1346,7 @@ private slots:
                    && liveTimer.elapsed() < 45000)
                 QTest::qWait(50);
             QVERIFY2(team->property("phase") == "approval", qPrintable(companion->property("status").toString()));
+            QVERIFY(!siteSignIns->property("checked").toBool());
             const auto plans = team->property("assignments").value<QJSValue>().toVariant().toList();
             QCOMPARE(plans.size(), 2);
             for (const auto &plan : plans)
