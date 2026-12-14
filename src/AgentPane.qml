@@ -217,6 +217,38 @@ Rectangle {
         status = text.length > 12000 ? qsTr("Attached the first part of the transcript.") : qsTr("Transcript attached.")
     }
 
+    function attachDocuments(urls) {
+        let count = 0
+        let truncated = false
+        const issues = []
+        let sources = attachedPages.slice()
+        for (const url of urls) {
+            const key = "file:" + String(url)
+            const existing = sources.findIndex(entry => entry.tabId === key)
+            if (existing < 0 && sources.length >= 4) {
+                issues.push(qsTr("Remove a source before attaching another."))
+                break
+            }
+            const excerpt = workspace.documentExcerpt(url)
+            if (excerpt.error) {
+                issues.push(excerpt.error)
+                continue
+            }
+            const source = { tabId: key, title: excerpt.title, page: "", text: excerpt.text }
+            if (existing < 0)
+                sources.push(source)
+            else
+                sources[existing] = source
+            truncated = truncated || excerpt.truncated
+            count++
+        }
+        attachedPages = sources
+        const result = count ? (truncated ? qsTr("Text excerpts attached.") : qsTr("Documents attached.")) : ""
+        sourceMessage = [result, ...issues].filter(Boolean).join(" ")
+        if (!sourceDialog.visible)
+            status = sourceMessage
+    }
+
     function draftRequest(selectedMode) {
         return {
             text: prompt.text.trim(),
@@ -667,7 +699,7 @@ Rectangle {
                         onTriggered: shell.dictateToCompanion()
                     }
                     MenuItem {
-                        text: qsTr("Attached tabs")
+                        text: qsTr("Sources")
                         onTriggered: sourceDialog.open()
                     }
                     MenuItem {
@@ -904,8 +936,9 @@ Rectangle {
 
         RowLayout {
             ToolButton {
+                objectName: "attachSources"
                 text: pane.attachedPages.length > 0
-                    ? qsTr("Attached tabs (%1)").arg(pane.attachedPages.length) : qsTr("Attach tabs")
+                    ? qsTr("Sources (%1)").arg(pane.attachedPages.length) : qsTr("Attach sources")
                 onClicked: sourceDialog.open()
             }
             Button {
@@ -983,7 +1016,7 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.min(490, shell.width - 30)
         modal: true
-        title: qsTr("Attached tabs")
+        title: qsTr("Sources")
         standardButtons: Dialog.Close
         onOpened: {
             pane.sourceTabs = shell.tabMetadata()
@@ -1017,6 +1050,31 @@ Rectangle {
                 text: qsTr("Attach selected text")
                 enabled: sourceSelection.currentIndex >= 0 && pane.sourceTab < 0
                 onClicked: pane.attachSelection(sourceSelection.currentValue)
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 50
+                radius: 5
+                color: dropTarget.containsDrag ? Qt.alpha(pane.shell.edge, 0.3) : pane.shell.surface
+                border.color: pane.shell.edge
+                Label {
+                    anchors.centerIn: parent
+                    text: qsTr("Drop text documents here")
+                }
+                DropArea {
+                    id: dropTarget
+                    objectName: "dropDocuments"
+                    anchors.fill: parent
+                    onEntered: function(drag) {
+                        drag.accepted = drag.hasUrls && Boolean(drag.supportedActions & Qt.CopyAction)
+                    }
+                    onDropped: function(drop) {
+                        if (drop.hasUrls && (drop.supportedActions & Qt.CopyAction)) {
+                            pane.attachDocuments(drop.urls)
+                            drop.accept(Qt.CopyAction)
+                        }
+                    }
+                }
             }
             Label {
                 Layout.fillWidth: true

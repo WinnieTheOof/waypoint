@@ -6,11 +6,13 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStringDecoder>
 #include <QUuid>
 #include <QUrlQuery>
 #include <algorithm>
@@ -128,6 +130,26 @@ QString Workspace::researchScript(bool selectionOnly) const {
     if (!script.open(QIODevice::ReadOnly))
         return {};
     return QString::fromUtf8(script.readAll()).trimmed() + (selectionOnly ? "(true)" : "(false)");
+}
+
+QVariantMap Workspace::documentExcerpt(const QUrl &fileUrl) const {
+    if (!fileUrl.isLocalFile() || !fileUrl.host().isEmpty())
+        return {{"error", tr("Choose a local text document.")}};
+    const QFileInfo info(fileUrl.toLocalFile());
+    const QStringList extensions{"txt", "md", "csv", "tsv", "json", "log", "yaml", "yml"};
+    if (!info.isAbsolute() || !info.isFile() || !extensions.contains(info.suffix().toLower()))
+        return {{"error", tr("Could not attach %1. Use a UTF-8 text document.").arg(info.fileName())}};
+
+    QFile file(info.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return {{"error", tr("Could not read %1.").arg(info.fileName())}};
+    const auto bytes = file.read(16004);
+    auto decode = QStringDecoder(QStringDecoder::Utf8);
+    const QString text = decode(bytes);
+    if (file.error() != QFileDevice::NoError || decode.hasError() || text.contains(QChar::Null) || text.trimmed().isEmpty())
+        return {{"error", tr("Could not read UTF-8 text from %1.").arg(info.fileName())}};
+    return {{"title", info.fileName().left(200)}, {"text", text.left(4000)},
+            {"truncated", text.size() > 4000 || !file.atEnd()}};
 }
 
 bool Workspace::isMeetingPage(const QUrl &url) const {

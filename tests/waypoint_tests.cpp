@@ -1,11 +1,14 @@
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJSValue>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -314,6 +317,26 @@ private slots:
         ChatHistory reopened(path, true);
         QCOMPARE(reopened.search({}, false).size(), 1);
         QVERIFY(reopened.chat(first).isEmpty());
+    }
+
+    void receivesOnlyLocalTextExcerpts() {
+        QTemporaryDir directory;
+        Workspace workspace(directory.filePath("workspace.ini"));
+        const auto textFile = directory.filePath("Notes in Finnish.MD");
+        const QByteArray text = QString("Täyttöaukko\n").repeated(600).toUtf8();
+        QVERIFY(write(textFile, text));
+        const auto excerpt = workspace.documentExcerpt(QUrl::fromLocalFile(textFile));
+        QCOMPARE(excerpt.value("title").toString(), QString("Notes in Finnish.MD"));
+        QCOMPARE(excerpt.value("text").toString().size(), 4000);
+        QVERIFY(excerpt.value("text").toString().startsWith("Täyttöaukko"));
+        QVERIFY(excerpt.value("truncated").toBool());
+        QVERIFY(!excerpt.contains("url"));
+        const auto binary = directory.filePath("binary.txt");
+        QVERIFY(write(binary, QByteArray("file\0contents", 13)));
+        QVERIFY(workspace.documentExcerpt(QUrl::fromLocalFile(binary)).contains("error"));
+        QVERIFY(workspace.documentExcerpt(QUrl("https://example.com/note.md")).contains("error"));
+        QVERIFY(workspace.documentExcerpt(QUrl("file://remote.example/note.md")).contains("error"));
+        QVERIFY(workspace.documentExcerpt(QUrl::fromLocalFile(directory.path())).contains("error"));
     }
 
     void reportsExportMarkdownAndPaginatedPdf() {
@@ -893,6 +916,10 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if input['question'] == 'Read the attached fit notes':\n"
+            "    assert input['sources'] == [dict(name='fit notes.md', page='', text='Bracket clearance: 18 mm.')]\n"
+            "    output.write_text(json.dumps(dict(answer='The fit notes specify 18 mm.')))\n"
+            "    sys.exit(0)\n"
             "if input['question'] == 'Read the selected detail':\n"
             "    assert not input['page_text'] and len(input['sources']) == 1\n"
             "    assert input['sources'][0]['text'] == 'Twenty-five millimeters.'\n"
@@ -1264,6 +1291,32 @@ private slots:
                      && response.contains("/selection") && response.contains("/alpha"),
                      qPrintable(companion->property("status").toString() + " " + response));
         }
+        qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        const auto notesFile = dir.filePath("fit notes.md");
+        QVERIFY(write(notesFile, "Bracket clearance: 18 mm."));
+        auto *sourcesButton = item(companion, "attachSources");
+        QVERIFY(sourcesButton && sourcesButton->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(sourcesButton, "click"));
+        auto *drop = item(window->contentItem(), "dropDocuments");
+        QVERIFY(drop);
+        QTRY_VERIFY(drop->isVisible() && drop->width() > 0 && drop->height() > 0);
+        const auto dropPoint = drop->mapToScene(QPointF(drop->width() / 2, drop->height() / 2));
+        QMimeData document;
+        document.setUrls({QUrl::fromLocalFile(notesFile)});
+        QDragEnterEvent enter(dropPoint.toPoint(), Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(window, &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent dropped(dropPoint, Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(window, &dropped);
+        QVERIFY(dropped.isAccepted());
+        QCOMPARE(dropped.dropAction(), Qt::CopyAction);
+        QCOMPARE(companion->property("sourceMessage").toString(), QString("Documents attached."));
+        QVERIFY(QFile::exists(notesFile));
+        QTest::keyClick(window, Qt::Key_Escape);
+        prompt->setProperty("text", "Read the attached fit notes");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("The fit notes specify 18 mm."), 12000);
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);
