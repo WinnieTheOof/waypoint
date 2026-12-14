@@ -22,6 +22,8 @@
 
 #include "backend.h"
 #include "chathistory.h"
+#include "documentattachments.h"
+#include "filepicker.h"
 #include "meetings.h"
 #include "reportexport.h"
 #include "researchgroup.h"
@@ -175,6 +177,13 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 }
 
 } // namespace
+
+class TestFilePicker : public FilePicker {
+public:
+    QStringList urls;
+    void openDocuments() override { emit filesSelected(urls); }
+    void cancel() override {}
+};
 
 class WaypointTests : public QObject {
     Q_OBJECT
@@ -337,6 +346,34 @@ private slots:
         QVERIFY(workspace.documentExcerpt(QUrl("https://example.com/note.md")).contains("error"));
         QVERIFY(workspace.documentExcerpt(QUrl("file://remote.example/note.md")).contains("error"));
         QVERIFY(workspace.documentExcerpt(QUrl::fromLocalFile(directory.path())).contains("error"));
+    }
+
+    void readsAndCancelsPdfAttachments() {
+        if (QStandardPaths::findExecutable("pdftotext").isEmpty())
+            QSKIP("PDF extraction requires Poppler.");
+        QTemporaryDir directory;
+        Workspace workspace(directory.filePath("workspace.ini"));
+        DocumentAttachments reader(workspace);
+        const auto pdf = directory.filePath("fixture notes.PDF");
+        const auto corrupt = directory.filePath("invalid.pdf");
+        QVERIFY(ReportExport::write(pdf, "Fit sheet", "Radiator mount: 42 mm from the panel.", true));
+        QVERIFY(write(corrupt, "Not a PDF."));
+        const auto pdfUrl = QUrl::fromLocalFile(pdf);
+        QSignalSpy completed(&reader, &DocumentAttachments::finished);
+        QVERIFY(reader.read({pdfUrl}));
+        reader.cancel();
+        QVERIFY(!reader.busy());
+        QVERIFY(completed.isEmpty());
+        QVERIFY(reader.read({pdfUrl, QUrl::fromLocalFile(corrupt)}));
+        QTRY_VERIFY(!reader.busy());
+        QCOMPARE(completed.size(), 1);
+        const auto results = completed.takeFirst().first().toList();
+        QCOMPARE(results.size(), 2);
+        const auto result = results[0].toMap();
+        QCOMPARE(result.value("url").toUrl(), pdfUrl);
+        QCOMPARE(result.value("title").toString(), QString("fixture notes.PDF"));
+        QVERIFY(result.value("text").toString().contains("42 mm from the panel."));
+        QVERIFY(results[1].toMap().contains("error"));
     }
 
     void reportsExportMarkdownAndPaginatedPdf() {
@@ -819,6 +856,8 @@ private slots:
         ResearchGroup researchGroup;
 
         Workspace workspace(dir.filePath("workspace.ini"));
+        DocumentAttachments documentAttachments(workspace);
+        TestFilePicker filePicker;
         const auto chatsPath = dir.filePath("chats.ini");
         QString savedChat;
         {
@@ -841,6 +880,8 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
         engine.rootContext()->setContextProperty("workspace", &workspace);
+        engine.rootContext()->setContextProperty("documentAttachments", &documentAttachments);
+        engine.rootContext()->setContextProperty("filePicker", &filePicker);
         engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
         engine.rootContext()->setContextProperty("routineScheduler", &routines);
         engine.rootContext()->setContextProperty("meetings", &meetings);
@@ -916,6 +957,12 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if input['question'] == 'Read the attached fit sheet':\n"
+            "    assert not input['page_text'] and len(input['sources']) == 1\n"
+            "    assert input['sources'][0]['name'] == 'fit sheet.pdf' and not input['sources'][0]['page']\n"
+            "    assert 'Radiator mount: 42 mm' in input['sources'][0]['text']\n"
+            "    output.write_text(json.dumps(dict(answer='The fit sheet specifies 42 mm.')))\n"
+            "    sys.exit(0)\n"
             "if input['question'] in ('Compare visible pages', 'Answer without visible pages'):\n"
             "    if input['question'] == 'Compare visible pages':\n"
             "        assert input['page_url'].endswith('/start') and 'Workflow start' in input['page_text']\n"
@@ -1351,12 +1398,29 @@ private slots:
         QCoreApplication::sendEvent(window, &dropped);
         QVERIFY(dropped.isAccepted());
         QCOMPARE(dropped.dropAction(), Qt::CopyAction);
-        QCOMPARE(companion->property("sourceMessage").toString(), QString("Documents attached."));
+        QTRY_COMPARE(companion->property("sourceMessage").toString(), QString("Documents attached."));
         QVERIFY(QFile::exists(notesFile));
         QTest::keyClick(window, Qt::Key_Escape);
         prompt->setProperty("text", "Read the attached fit notes");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("The fit notes specify 18 mm."), 12000);
+        if (!QStandardPaths::findExecutable("pdftotext").isEmpty()) {
+            QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+            includePage->setProperty("checked", false);
+            const auto pdf = dir.filePath("fit sheet.pdf");
+            QVERIFY(ReportExport::write(pdf, "Fit sheet", "Radiator mount: 42 mm from the panel.", true));
+            filePicker.urls = {QUrl::fromLocalFile(pdf).toString()};
+            QVERIFY(QMetaObject::invokeMethod(sourcesButton, "click"));
+            auto *choose = item(window->contentItem(), "chooseDocuments");
+            QVERIFY(choose);
+            QTRY_VERIFY(choose->isVisible() && choose->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(choose, "click"));
+            QTRY_COMPARE(companion->property("sourceMessage").toString(), QString("Text excerpts attached."));
+            QTest::keyClick(window, Qt::Key_Escape);
+            prompt->setProperty("text", "Read the attached fit sheet");
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("The fit sheet specifies 42 mm."), 12000);
+        }
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);

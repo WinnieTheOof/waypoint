@@ -18,6 +18,8 @@
 
 #include "backend.h"
 #include "chathistory.h"
+#include "documentattachments.h"
+#include "portalfilepicker.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "meetings.h"
@@ -77,6 +79,8 @@ int main(int argc, char *argv[]) {
     Backend backend;
     ResearchGroup researchGroup;
     Workspace workspace(profileDirectory + "/workspace.ini");
+    DocumentAttachments documentAttachments(workspace);
+    PortalFilePicker filePicker;
     ChatHistory chatHistory(profileDirectory + "/chats.ini", !privateWindow);
     RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
@@ -88,6 +92,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
     engine.rootContext()->setContextProperty("workspace", &workspace);
+    engine.rootContext()->setContextProperty("documentAttachments", &documentAttachments);
+    engine.rootContext()->setContextProperty("filePicker", &filePicker);
     engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
     engine.rootContext()->setContextProperty("routineScheduler", &routines);
     engine.rootContext()->setContextProperty("meetings", &meetings);

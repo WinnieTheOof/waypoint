@@ -32,6 +32,14 @@ add_executable(waypoint_tests tests/waypoint_tests.cpp src/resources.qrc)
 target_link_libraries(waypoint_tests PRIVATE waypoint_core Qt6::Test)
 add_test(NAME waypoint_tests COMMAND waypoint_tests)
 set_tests_properties(waypoint_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+find_program(DBUS_RUN_SESSION dbus-run-session)
+if(DBUS_RUN_SESSION)
+  add_executable(waypoint_portal_tests tests/portal_tests.cpp)
+  target_link_libraries(waypoint_portal_tests PRIVATE waypoint_core Qt6::Test)
+  add_test(NAME waypoint_portal_test
+    COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:waypoint_portal_tests>)
+  set_tests_properties(waypoint_portal_test PROPERTIES TIMEOUT 25)
+endif()
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

@@ -33,6 +33,8 @@ DocumentAttachments::DocumentAttachments(const Workspace &workspace, QObject *pa
 bool DocumentAttachments::read(const QVariantList &urls) {
     if (reading || urls.isEmpty())
         return false;
+    if (urls.size() > 4)
+        results.append(QVariantMap{{"error", tr("Only the first four documents were read.")}});
     for (const auto &url : urls.sliced(0, qMin<qsizetype>(urls.size(), 4)))
         pending.append(url.toUrl());
     cancelled = false;

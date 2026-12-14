@@ -40,6 +40,7 @@ Rectangle {
     property var snapshot: null
     readonly property bool running: phase !== "idle"
     readonly property bool ready: !running && !backend.busy && !researchGroup.busy && !browserTeam.busy
+    readonly property bool sourcesReady: sourceTab < 0 && !documentAttachments.busy
     readonly property int actionLimit: 12
     readonly property string workflowGoal: prompt.text.trim() || goal
 
@@ -89,6 +90,8 @@ Rectangle {
         sourceGeneration++
         sourceDeadline.stop()
         sourceTab = -1
+        filePicker.cancel()
+        documentAttachments.cancel()
         sourceMessage = ""
         attachedPages = []
         includePage.checked = !shell.privateWindow
@@ -219,21 +222,25 @@ Rectangle {
     }
 
     function attachDocuments(urls) {
+        if (documentAttachments.read(urls))
+            sourceMessage = qsTr("Reading documents…")
+    }
+
+    function receiveDocuments(documents) {
         let count = 0
         let truncated = false
         const issues = []
         let sources = attachedPages.slice()
-        for (const url of urls) {
-            const key = "file:" + String(url)
+        for (const excerpt of documents) {
+            if (excerpt.error) {
+                issues.push(excerpt.error)
+                continue
+            }
+            const key = "file:" + String(excerpt.url)
             const existing = sources.findIndex(entry => entry.tabId === key)
             if (existing < 0 && sources.length >= 4) {
                 issues.push(qsTr("Remove a source before attaching another."))
                 break
-            }
-            const excerpt = workspace.documentExcerpt(url)
-            if (excerpt.error) {
-                issues.push(excerpt.error)
-                continue
             }
             const source = { tabId: key, title: excerpt.title, page: "", text: excerpt.text }
             if (existing < 0)
@@ -248,6 +255,16 @@ Rectangle {
         sourceMessage = [result, ...issues].filter(Boolean).join(" ")
         if (!sourceDialog.visible)
             status = sourceMessage
+    }
+
+    Connections {
+        target: filePicker
+        function onFilesSelected(urls) { pane.attachDocuments(urls) }
+        function onFailed(message) { pane.sourceMessage = message }
+    }
+    Connections {
+        target: documentAttachments
+        function onFinished(results) { pane.receiveDocuments(results) }
     }
 
     function draftRequest(selectedMode) {
@@ -266,7 +283,7 @@ Rectangle {
 
     function start(selectedMode) {
         const request = draftRequest(selectedMode)
-        if (!request.text || !ready || sourceTab >= 0)
+        if (!request.text || !ready || !sourcesReady)
             return
         if (draftTimer.running)
             persistDraft()
@@ -282,7 +299,7 @@ Rectangle {
 
     function queueFollowup(first = false) {
         const request = draftRequest(workflowMode || mode)
-        if (!request.text || sourceTab >= 0)
+        if (!request.text || !sourcesReady)
             return
         followups = first ? [request, ...followups] : [...followups, request]
         clearPrompt()
@@ -1025,7 +1042,7 @@ Rectangle {
                 objectName: "queueFollowup"
                 text: qsTr("Queue follow-up")
                 visible: pane.running
-                enabled: Boolean(prompt.text.trim()) && pane.sourceTab < 0
+                enabled: Boolean(prompt.text.trim()) && pane.sourcesReady
                 onClicked: pane.queueFollowup()
             }
         }
@@ -1033,13 +1050,13 @@ Rectangle {
         Button {
             visible: !pane.running
             text: qsTr("Delegate across tabs")
-            enabled: pane.ready && Boolean(prompt.text.trim())
+            enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
             onClicked: pane.start("delegate")
         }
 
         Button {
             visible: !pane.running && Boolean(pane.workflowMode)
-            enabled: pane.ready && Boolean(prompt.text.trim())
+            enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
             text: qsTr("Run workflow")
             onClicked: pane.start(pane.workflowMode)
         }
@@ -1048,11 +1065,11 @@ Rectangle {
             visible: !pane.running
             Button {
                 text: qsTr("Operate")
-                enabled: pane.ready && Boolean(prompt.text.trim())
+                enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
                 onClicked: pane.start("operate")
             }
-            Button { text: qsTr("Ask"); enabled: pane.ready && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
-            Button { text: qsTr("Research"); enabled: pane.ready && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
+            Button { text: qsTr("Ask"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
+            Button { text: qsTr("Research"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
         }
     }
 
@@ -1098,6 +1115,7 @@ Rectangle {
         modal: true
         title: qsTr("Sources")
         standardButtons: Dialog.Close
+        onClosed: filePicker.cancel()
         onOpened: {
             pane.sourceTabs = shell.tabMetadata()
             pane.sourceMessage = ""
@@ -1131,6 +1149,12 @@ Rectangle {
                 enabled: sourceSelection.currentIndex >= 0 && pane.sourceTab < 0
                 onClicked: pane.attachSelection(sourceSelection.currentValue)
             }
+            Button {
+                objectName: "chooseDocuments"
+                text: qsTr("Choose files…")
+                enabled: !documentAttachments.busy
+                onClicked: filePicker.openDocuments()
+            }
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 50
@@ -1139,17 +1163,17 @@ Rectangle {
                 border.color: pane.shell.edge
                 Label {
                     anchors.centerIn: parent
-                    text: qsTr("Drop text documents here")
+                    text: qsTr("Drop text documents or PDFs here")
                 }
                 DropArea {
                     id: dropTarget
                     objectName: "dropDocuments"
                     anchors.fill: parent
                     onEntered: function(drag) {
-                        drag.accepted = drag.hasUrls && Boolean(drag.supportedActions & Qt.CopyAction)
+                        drag.accepted = !documentAttachments.busy && drag.hasUrls && Boolean(drag.supportedActions & Qt.CopyAction)
                     }
                     onDropped: function(drop) {
-                        if (drop.hasUrls && (drop.supportedActions & Qt.CopyAction)) {
+                        if (!documentAttachments.busy && drop.hasUrls && (drop.supportedActions & Qt.CopyAction)) {
                             pane.attachDocuments(drop.urls)
                             drop.accept(Qt.CopyAction)
                         }
