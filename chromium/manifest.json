@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Waypoint",
-  "version": "0.3.2",
+  "version": "0.5.0",
   "description": "A Codex companion for the page you are browsing.",
   "permissions": ["sidePanel", "activeTab", "scripting", "nativeMessaging", "storage"],
   "optional_permissions": ["tabs"],

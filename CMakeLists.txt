@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test WebEngineQuick)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test WebEngineQuick)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -36,7 +36,7 @@ set_tests_properties(waypoint_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offsc
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
-install(TARGETS waypoint waypoint-native RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS waypoint RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/waypoint.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/waypoint.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/waypoint)

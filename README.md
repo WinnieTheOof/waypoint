@@ -1,5 +1,7 @@
 # Waypoint
 
-Waypoint is an experimental Chromium side panel for asking questions about the current page and finding where to go next. It uses the local Codex CLI with your ChatGPT sign-in.
+Waypoint is a standalone Linux browser with a built-in Codex companion. It uses Qt WebEngine for tabs, profiles, and browsing. The companion can inspect pages, work across tabs with your approval, and research public sources in parallel.
 
-[Setup and verification](docs/setup.md) · [Source-linked feature matrix](docs/feature-matrix.md)
+Open **Waypoint** from the app launcher. Use **Operate** for browser tasks, **Ask** for a question, and **Research** for live web research.
+
+[Setup and verification](docs/setup.md) · [Strawberry workflow inventory](docs/feature-matrix.md)

@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJSValue>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
@@ -12,11 +13,15 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QtTest>
 
 #include "backend.h"
+#include "researchgroup.h"
 #include "theme.h"
 #include "translator.h"
+#include "workspace.h"
 
 namespace {
 
@@ -220,6 +225,35 @@ private slots:
         QVERIFY(backend.proposal().isEmpty());
     }
 
+    void workspaceRestoresLibraryAndSession() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("workspace.ini");
+        const QUrl page("https://example.com/manual");
+        {
+            Workspace workspace(path);
+            QCOMPARE(workspace.destination("example.com").host(), QString("example.com"));
+            QCOMPARE(workspace.destination("two words").host(), QString("duckduckgo.com"));
+            QVERIFY(workspace.destination("file:///etc/passwd").isEmpty());
+            workspace.visit(page, "Manual");
+            workspace.visit(page, "Updated manual");
+            workspace.saveSession({page.toString(), "file:///etc/passwd"});
+            workspace.toggleBookmark(page, "Manual");
+            workspace.saveReport("My report", "A result.");
+            workspace.saveWorkflow("Find the manual", "Open relevant docs", "operate");
+            workspace.saveInstructions("Use Finnish websites.");
+        }
+        Workspace restored(path);
+        QCOMPARE(restored.session(), QStringList{page.toString()});
+        QCOMPARE(restored.history().size(), 1);
+        QCOMPARE(restored.history().first().toMap().value("title").toString(), QString("Updated manual"));
+        QCOMPARE(restored.reports().first().toMap().value("body").toString(), QString("A result."));
+        QCOMPARE(restored.workflows().first().toMap().value("goal").toString(), QString("Open relevant docs"));
+        QCOMPARE(restored.instructions(), QString("Use Finnish websites."));
+        QVERIFY(restored.isBookmarked(page));
+        restored.toggleBookmark(page, {});
+        QVERIFY(!restored.isBookmarked(page));
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -414,7 +448,9 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         Backend backend;
+        ResearchGroup researchGroup;
 
+        Workspace workspace(dir.filePath("workspace.ini"));
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -424,6 +460,11 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
+        engine.rootContext()->setContextProperty("workspace", &workspace);
+        engine.rootContext()->setContextProperty("privateSession", true);
+        engine.rootContext()->setContextProperty("profileName", "test");
+        engine.rootContext()->setContextProperty("startupPages", QStringList());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -442,6 +483,108 @@ private slots:
         QTest::keyClick(window, Qt::Key_J, Qt::ControlModifier);
         QTRY_VERIFY(window->property("companionVisible").toBool());
 
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (auto *socket = server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                    const QByteArray request = socket->peek(8192);
+                    if (!request.contains("\r\n\r\n"))
+                        return;
+                    socket->readAll();
+                    const QByteArray body = request.startsWith("GET /form ")
+                        ? QByteArray("<title>Form</title><label>Item <input type='text' id='item'></label>"
+                                     "<label>Color <select id='color'><option value=''>Choose</option><option value='yellow'>Yellow</option></select></label>"
+                                     "<button onclick=\"document.getElementById('result').textContent = "
+                                     "'Saved: ' + document.getElementById('item').value + ' / ' + "
+                                     "document.getElementById('color').value\">Save item</button>"
+                                     "<p id='result'>Nothing saved</p>")
+                        : QByteArray("<title>Start</title><p>Workflow start</p>");
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: "
+                                  + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+
+        const auto script = dir.filePath("codex");
+        QVERIFY(write(script,
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
+            "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
+            "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
+            "    sys.exit(0)\n"
+            "if input['question'].startswith('Synthesize'):\n"
+            "    reports = json.loads(input['sources'])\n"
+            "    assert len(reports) == 2 and all(r['completed'] for r in reports)\n"
+            "    output.write_text(json.dumps(dict(answer='Combined evidence', open_url='')))\n"
+            "    sys.exit(0)\n"
+            "state = input['browser_state']\n"
+            "count = len(state['steps'])\n"
+            "target, value = 0, ''\n"
+            "if count == 0:\n"
+            "    assert 'Workflow start' in state['text']\n"
+            "    kind, value = 'navigate', state['page'].rsplit('/', 1)[0] + '/form'\n"
+            "elif count in (1, 2, 3):\n"
+            "    kind, label = [('type', 'Item'), ('select', 'Color'), ('click', 'Save item')][count - 1]\n"
+            "    target = next(item['id'] for item in state['controls'] if item['kind'] == kind and label in item['label'])\n"
+            "    value = 'marigold' if kind == 'type' else 'yellow' if kind == 'select' else ''\n"
+            "elif count == 4:\n"
+            "    assert 'Saved: marigold / yellow' in state['text']\n"
+            "    kind = 'switch_tab'\n"
+            "    target = next(tab['id'] for tab in state['tabs'] if tab['page'].endswith('/start'))\n"
+            "else:\n"
+            "    assert 'Workflow start' in state['text']\n"
+            "    kind = 'done'\n"
+            "reply = dict(answer='Fixture completed' if kind == 'done' else 'Fixture step', open_url='', find_text='', action=dict(kind=kind, target=target, value=value))\n"
+            "Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text(json.dumps(reply))\n"));
+        QVERIFY(QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto savedPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([&] { qputenv("PATH", savedPath); });
+        qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+
+        address->setProperty("text", QString("http://127.0.0.1:%1/start").arg(server.serverPort()));
+        address->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(item(window->contentItem(), "browserPage"));
+        auto *page = item(window->contentItem(), "browserPage");
+        const auto activePage = [window] {
+            const auto value = window->property("page");
+            return value.canConvert<QJSValue>() ? value.value<QJSValue>().toQObject() : value.value<QObject *>();
+        };
+        QCOMPARE(activePage(), page);
+        QTRY_COMPARE(page->property("title").toString(), QString("Start"));
+        QTRY_VERIFY(!page->property("loading").toBool());
+        auto *companion = item(window->contentItem(), "companion");
+        auto *prompt = item(window->contentItem(), "prompt");
+        QVERIFY(companion);
+        QVERIFY(prompt);
+        prompt->setProperty("text", "Open the form, save marigold and return");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("operate"))));
+        for (int step = 0; step < 5; ++step) {
+            QTRY_VERIFY_WITH_TIMEOUT(companion->property("phase") == "approval" || companion->property("phase") == "idle", 12000);
+            QVERIFY2(companion->property("phase") == "approval", qPrintable(companion->property("status").toString()));
+            QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Fixture completed"), 12000);
+        QCOMPARE(window->property("tabCount").toInt(), 2);
+        QCOMPARE(activePage(), page);
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
+        QTRY_VERIFY(window->property("splitVisible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
+        QTRY_VERIFY(!window->property("splitVisible").toBool());
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(window->property("tabCount").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(window->property("tabCount").toInt(), 2);
+
+        prompt->setProperty("text", "Compare two sources");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("research"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Combined evidence"), 12000);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

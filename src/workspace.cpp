@@ -1,0 +1,172 @@
+#include "workspace.h"
+
+#include "backend.h"
+#include <QClipboard>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QSaveFile>
+#include <QUuid>
+#include <QUrlQuery>
+
+namespace {
+QString statePath() {
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/workspace.ini";
+}
+
+QVariantMap pageEntry(const QUrl &url, const QString &title) {
+    return {{"url", url.toString()}, {"title", title.isEmpty() ? url.host() : title.left(200)}};
+}
+}
+
+Workspace::Workspace(const QString &settingsPath, QObject *parent)
+    : QObject(parent), settings(settingsPath.isEmpty() ? statePath() : settingsPath, QSettings::IniFormat) {}
+
+QVariantList Workspace::bookmarks() const { return settings.value("bookmarks").toList(); }
+QVariantList Workspace::history() const { return settings.value("history").toList(); }
+QVariantList Workspace::workflows() const { return settings.value("workflows").toList(); }
+QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
+QStringList Workspace::session() const { return settings.value("session").toStringList(); }
+QString Workspace::instructions() const { return settings.value("instructions").toString(); }
+QString Workspace::downloadDirectory() const {
+    return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+}
+
+void Workspace::saveSession(const QStringList &urls) {
+    QStringList valid;
+    for (const auto &url : urls)
+        if (valid.size() < 30 && isWebUrl(QUrl(url)))
+            valid.append(url);
+    if (valid != session()) {
+        settings.setValue("session", valid);
+        emit changed();
+    }
+}
+
+void Workspace::saveInstructions(const QString &text) {
+    settings.setValue("instructions", text.left(4000));
+    emit changed();
+}
+
+QUrl Workspace::destination(const QString &text) const {
+    const auto value = text.trimmed();
+    if (value.isEmpty())
+        return {};
+    if (value.contains(QRegularExpression(R"(^[A-Za-z][A-Za-z0-9+.-]*://)")) ||
+        value.startsWith("localhost") || (!value.contains(' ') && value.contains('.')))
+        return Backend::address(value);
+    if (value.contains(QRegularExpression(R"(^[A-Za-z][A-Za-z0-9+.-]*:)")))
+        return {};
+    QUrl search("https://duckduckgo.com/");
+    QUrlQuery query;
+    query.addQueryItem("q", value);
+    search.setQuery(query);
+    return search;
+}
+
+bool Workspace::isWebUrl(const QUrl &url) const {
+    return url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
+        && (url.scheme() == "https" || url.scheme() == "http");
+}
+
+bool Workspace::isBookmarked(const QUrl &url) const {
+    for (const auto &entry : bookmarks())
+        if (entry.toMap().value("url").toString() == url.toString())
+            return true;
+    return false;
+}
+
+void Workspace::toggleBookmark(const QUrl &url, const QString &title) {
+    if (!isWebUrl(url))
+        return;
+    if (!isBookmarked(url)) {
+        remember("bookmarks", pageEntry(url, title), 200);
+        return;
+    }
+    auto entries = bookmarks();
+    for (qsizetype i = 0; i < entries.size(); ++i)
+        if (entries[i].toMap().value("url").toString() == url.toString()) {
+            entries.removeAt(i);
+            break;
+        }
+    settings.setValue("bookmarks", entries);
+    emit changed();
+}
+
+void Workspace::visit(const QUrl &url, const QString &title) {
+    if (isWebUrl(url))
+        remember("history", pageEntry(url, title), 200);
+}
+
+void Workspace::saveWorkflow(const QString &title, const QString &goal, const QString &mode) {
+    if (goal.trimmed().isEmpty() || !QStringList{"operate", "ask", "research"}.contains(mode))
+        return;
+    auto entries = workflows();
+    const auto name = title.trimmed().left(160);
+    for (qsizetype i = 0; i < entries.size(); ++i)
+        if (entries[i].toMap().value("title").toString() == name) {
+            entries.removeAt(i);
+            break;
+        }
+    entries.prepend(QVariantMap{{"title", name}, {"goal", goal.left(4000)}, {"mode", mode}});
+    if (entries.size() > 40)
+        entries.resize(40);
+    settings.setValue("workflows", entries);
+    emit changed();
+}
+
+void Workspace::saveReport(const QString &title, const QString &body) {
+    if (body.trimmed().isEmpty())
+        return;
+    remember("reports", {{"title", title.left(200)}, {"body", body.left(64000)},
+                         {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}}, 30);
+}
+
+QString Workspace::pageScript(const QVariantMap &action, const QString &snapshot) const {
+    QFile script(":/page-agent.js");
+    if (!script.open(QIODevice::ReadOnly))
+        return {};
+    QJsonArray arguments{action.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(QJsonObject::fromVariantMap(action)), snapshot};
+    return QStringLiteral("(() => { %1; return pageAgentStep(...%2); })()")
+        .arg(QString::fromUtf8(script.readAll()), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact)));
+}
+
+QString Workspace::exportReport(const QString &title, const QString &body) const {
+    const auto directory = downloadDirectory();
+    if (directory.isEmpty() || body.trimmed().isEmpty() || !QDir().mkpath(directory))
+        return {};
+    const auto fileName = "waypoint-" + QDateTime::currentDateTime().toString("yyyyMMdd")
+        + "-" + QUuid::createUuid().toString(QUuid::Id128).left(12) + ".md";
+    const auto path = QDir(directory).filePath(fileName);
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    const auto markdown = ("# " + title.simplified().left(200) + "\n\n" + body + "\n").toUtf8();
+    if (!file.open(QIODevice::WriteOnly) || file.write(markdown) != markdown.size() || !file.commit())
+        return {};
+    return path;
+}
+
+void Workspace::copy(const QString &text) const {
+    QGuiApplication::clipboard()->setText(text);
+}
+
+void Workspace::remember(const QString &key, const QVariantMap &entry, int maximum) {
+    auto entries = settings.value(key).toList();
+    const auto url = entry.value("url");
+    if (url.isValid())
+        for (qsizetype i = 0; i < entries.size(); ++i)
+            if (entries[i].toMap().value("url") == url) {
+                entries.removeAt(i);
+                break;
+            }
+    entries.prepend(entry);
+    if (entries.size() > maximum)
+        entries.resize(maximum);
+    settings.setValue(key, entries);
+    emit changed();
+}

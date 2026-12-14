@@ -6,223 +6,536 @@ import QtWebEngine
 
 ApplicationWindow {
     id: win
-    width: 1180
-    height: 760
-    minimumWidth: 700
-    minimumHeight: 480
+    width: 1280
+    height: 800
+    minimumWidth: 720
+    minimumHeight: 500
     visible: true
     title: "Waypoint"
     color: theme.background
-
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
     Material.background: theme.background
     Material.foreground: theme.foreground
 
     property bool companionVisible: true
-    property bool reading: false
-    property int pageRevision: 0
-    property int requestRevision: -1
-    readonly property var page: browser.item
+    property bool libraryVisible: false
+    property bool privateWindow: privateSession
+    property int activeIndex: 0
+    property int splitTabId: -1
+    property int nextTabId: 1
+    property int viewEpoch: 0
+    property var closedTabs: []
+    property string libraryMode: "bookmarks"
+    property string selectedReport: ""
+    property var permissionRequest: null
+    property var pendingDownload: null
+    property string downloadStatus: ""
+    readonly property var page: viewEpoch > 0 ? viewAt(activeIndex) : null
+    readonly property int tabCount: tabs.count
+    readonly property bool splitVisible: splitTabId >= 0 && splitTabId !== activeTabId && tabIndex(splitTabId) >= 0
+    readonly property int activeTabId: tabs.count ? (tabs.get(activeIndex)?.tabId ?? -1) : -1
+    readonly property color surface: theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
+    readonly property color edge: Qt.alpha(theme.foreground, 0.16)
 
+    function matchesLibrary(items, query) {
+        const word = query.trim().toLowerCase()
+        return word ? items.filter(entry => [entry.title, entry.url, entry.goal].some(value =>
+            String(value || "").toLowerCase().includes(word))) : items
+    }
+
+    ListModel { id: tabs }
+    WebEngineProfile {
+        id: regularProfile
+        offTheRecord: win.privateWindow
+        storageName: "Waypoint-" + profileName
+        persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
+        onDownloadRequested: function(download) {
+            if (win.pendingDownload) {
+                download.cancel()
+                return
+            }
+            win.pendingDownload = download
+            downloadDialog.open()
+        }
+        onDownloadFinished: function(download) {
+            win.downloadStatus = download.state === WebEngineDownloadRequest.DownloadCompleted
+                ? qsTr("Downloaded %1").arg(download.downloadFileName) : qsTr("Download did not complete.")
+        }
+    }
+
+    function tabIndex(id) {
+        for (let i = 0; i < tabs.count; i++)
+            if (tabs.get(i).tabId === id)
+                return i
+        return -1
+    }
+    function viewAt(index) {
+        const loader = tabViews.itemAt(index) as Loader
+        return loader?.item ?? null
+    }
+    function tabPage(id) {
+        const index = tabIndex(id)
+        return viewAt(index)
+    }
+    function tabMetadata() {
+        let result = []
+        for (let i = 0; i < tabs.count; i++) {
+            const row = tabs.get(i)
+            const view = viewAt(i)
+            if (view && workspace.isWebUrl(view.url)) {
+                const url = String(view.url).split(/[?#]/)[0]
+                result.push({ id: row.tabId, title: row.heading.slice(0, 100), page: url.slice(0, 450) })
+            }
+        }
+        return result.slice(0, 16)
+    }
+    function toggleSplit() {
+        if (splitTabId >= 0) {
+            splitTabId = -1
+            return
+        }
+        for (let offset = 1; offset < tabs.count; offset++) {
+            const index = (activeIndex + offset) % tabs.count
+            if (viewAt(index)) {
+                splitTabId = tabs.get(index).tabId
+                libraryVisible = false
+                return
+            }
+        }
+    }
+
+    function selectIndex(index) {
+        const previous = activeTabId
+        if (tabs.get(index)?.tabId === splitTabId)
+            splitTabId = previous
+        activeIndex = index
+        libraryVisible = false
+    }
+
+    function chooseTab(id) {
+        const index = tabIndex(id)
+        if (index < 0)
+            return false
+        selectIndex(index)
+        return true
+    }
+    function openTab(address, select, windowRequest) {
+        const value = address ? String(address) : ""
+        if (value && !workspace.isWebUrl(value))
+            return -1
+        if (tabs.count >= 30)
+            return -1
+        const id = nextTabId++
+        tabs.append({ tabId: id, heading: "", initialUrl: value, initialized: Boolean(value || windowRequest) })
+        if (select)
+            activeIndex = tabs.count - 1
+        const item = tabPage(id)
+        if (windowRequest && item)
+            item.acceptAsNewWindow(windowRequest)
+        if (select) {
+            libraryVisible = false
+            if (!value && !windowRequest)
+                addressField.forceActiveFocus()
+        }
+        return id
+    }
+    function closeTab(index) {
+        const row = tabs.get(index)
+        if (!row)
+            return
+        if (row.tabId === splitTabId)
+            splitTabId = -1
+        const view = tabPage(row.tabId)
+        if (view && workspace.isWebUrl(view.url))
+            closedTabs = [...closedTabs.slice(-19), String(view.url)]
+        if (tabs.count === 1)
+            openTab("", false, null)
+        const previousIndex = activeIndex
+        tabs.remove(index)
+        activeIndex = Math.max(0, Math.min(tabs.count - 1, previousIndex - (index < previousIndex ? 1 : 0)))
+        saveSession()
+    }
+    function saveSession() {
+        if (privateWindow)
+            return
+        const urls = []
+        for (let i = 0; i < tabs.count; i++) {
+            const view = viewAt(i)
+            if (view && workspace.isWebUrl(view.url))
+                urls.push(String(view.url))
+        }
+        workspace.session = urls
+    }
     function navigate(value) {
-        const target = backend.address(value)
-        if (target.toString() !== "") {
-            browser.active = true
-            page.url = target
-            page.forceActiveFocus()
-        } else {
+        const url = workspace.destination(value)
+        if (!workspace.isWebUrl(url)) {
             addressField.selectAll()
-            addressField.forceActiveFocus()
-        }
-    }
-
-    function ask() {
-        const question = prompt.text.trim()
-        if (!question || reading || backend.busy || (page && page.loading))
-            return
-        const destination = page ? page.url : ""
-        const revision = pageRevision
-        requestRevision = revision
-        reading = true
-        if (!includePage.checked || !destination.toString()) {
-            reading = false
-            backend.ask(question, "", "")
             return
         }
-        page.runJavaScript("document.body ? document.body.innerText.slice(0, 14000) : ''", 1,
-            function (snapshot) {
-                reading = false
-                if (pageRevision === revision && typeof snapshot === "string")
-                    backend.ask(question, destination, snapshot)
-            })
+        libraryVisible = false
+        if (!page) {
+            const row = tabs.get(activeIndex)
+            tabs.setProperty(activeIndex, "initialUrl", String(url))
+            tabs.setProperty(activeIndex, "initialized", true)
+            tabPage(row.tabId)?.forceActiveFocus()
+        } else {
+            page.url = url
+            page.forceActiveFocus()
+        }
     }
+    Component.onCompleted: {
+        const restored = privateWindow ? [] : workspace.session
+        for (const address of restored)
+            openTab(address, false, null)
+        for (const address of startupPages)
+            openTab(workspace.destination(address), true, null)
+        if (!tabs.count)
+            openTab("", true, null)
+    }
+    onClosing: companion.cancel()
 
     Shortcut { sequence: "Ctrl+L"; onActivated: { addressField.forceActiveFocus(); addressField.selectAll() } }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: tabs.count > 1; onActivated: win.toggleSplit() }
     Shortcut { sequence: "Ctrl+J"; onActivated: win.companionVisible = !win.companionVisible }
+    Shortcut { sequence: "Ctrl+T"; onActivated: win.openTab("", true, null) }
+    Shortcut { sequence: "Ctrl+W"; onActivated: win.closeTab(win.activeIndex) }
+    Shortcut {
+        sequence: "Ctrl+Shift+T"
+        enabled: win.closedTabs.length > 0
+        onActivated: {
+            const address = win.closedTabs[win.closedTabs.length - 1]
+            if (win.openTab(address, true, null) >= 0)
+                win.closedTabs = win.closedTabs.slice(0, -1)
+        }
+    }
     Shortcut { sequence: "Ctrl+R"; enabled: win.page !== null; onActivated: win.page.reload() }
+    Shortcut { sequence: "Ctrl+F"; enabled: win.page !== null; onActivated: { findBar.visible = true; findField.forceActiveFocus() } }
+    Shortcut { sequence: "Alt+Left"; enabled: win.page?.canGoBack ?? false; onActivated: win.page.goBack() }
+    Shortcut { sequence: "Alt+Right"; enabled: win.page?.canGoForward ?? false; onActivated: win.page.goForward() }
+    Shortcut { sequence: "Ctrl+D"; enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
+    Shortcut { sequence: "Ctrl+Tab"; enabled: tabs.count > 1; onActivated: win.selectIndex((win.activeIndex + 1) % tabs.count) }
+
+    Dialog {
+        id: permissionDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Site permission")
+        standardButtons: Dialog.Yes | Dialog.No
+        Label {
+            text: qsTr("Allow the browser capability requested by %1?").arg(win.permissionRequest?.origin ?? "")
+            wrapMode: Text.Wrap
+            width: 290
+        }
+        onAccepted: { win.permissionRequest?.grant(); win.permissionRequest = null }
+        onRejected: { win.permissionRequest?.deny(); win.permissionRequest = null }
+    }
+
+    Dialog {
+        id: downloadDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Download file")
+        standardButtons: Dialog.Save | Dialog.Cancel
+        Label {
+            text: qsTr("Save %1 in Downloads?").arg(win.pendingDownload?.downloadFileName ?? "")
+            wrapMode: Text.Wrap
+            width: 290
+        }
+        onAccepted: {
+            if (win.pendingDownload) {
+                win.pendingDownload.downloadDirectory = workspace.downloadDirectory
+                win.pendingDownload.accept()
+                win.pendingDownload = null
+            }
+        }
+        onRejected: { win.pendingDownload?.cancel(); win.pendingDownload = null }
+    }
 
     RowLayout {
         anchors.fill: parent
         spacing: 0
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
-
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
 
+            Rectangle {
+                color: win.surface
+                Layout.fillWidth: true
+                implicitHeight: 49
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 6
+                    Label {
+                        text: "Waypoint"
+                        color: theme.accent
+                        font.bold: true
+                        font.pixelSize: 15
+                        Layout.rightMargin: 10
+                    }
+                    ListView {
+                        id: tabStrip
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        orientation: ListView.Horizontal
+                        clip: true
+                        spacing: 4
+                        model: tabs
+                        currentIndex: win.activeIndex
+                        onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+                        delegate: Rectangle {
+                            id: tabChip
+                            required property int index
+                            required property string heading
+                            width: 158
+                            height: 36
+                            y: 7
+                            radius: theme.radius
+                            color: index === win.activeIndex ? win.color : "transparent"
+                            border.color: index === win.activeIndex ? win.edge : "transparent"
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: 0
+                                ToolButton {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    text: tabChip.heading || qsTr("New tab")
+                                    contentItem: Label {
+                                        text: tabChip.heading || qsTr("New tab")
+                                        elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    onClicked: win.selectIndex(tabChip.index)
+                                }
+                                ToolButton {
+                                    text: "×"
+                                    Accessible.name: qsTr("Close tab")
+                                    onClicked: win.closeTab(tabChip.index)
+                                }
+                            }
+                        }
+                    }
+                    ToolButton {
+                        text: qsTr("Split")
+                        enabled: tabs.count > 1
+                        highlighted: win.splitVisible
+                        onClicked: win.toggleSplit()
+                    }
+                    ToolButton { text: "+"; Accessible.name: qsTr("New tab"); onClicked: win.openTab("", true, null) }
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
-                Layout.margins: 10
-
-                ToolButton { text: "‹"; Accessible.name: qsTr("Back"); enabled: win.page ? win.page.canGoBack : false; onClicked: win.page.goBack() }
-                ToolButton { text: "›"; Accessible.name: qsTr("Forward"); enabled: win.page ? win.page.canGoForward : false; onClicked: win.page.goForward() }
-                ToolButton { text: "↻"; Accessible.name: qsTr("Reload"); enabled: win.page !== null; onClicked: win.page.reload() }
+                Layout.margins: 7
+                spacing: 4
+                ToolButton { text: "‹"; Accessible.name: qsTr("Back"); enabled: win.page?.canGoBack ?? false; onClicked: win.page.goBack() }
+                ToolButton { text: "›"; Accessible.name: qsTr("Forward"); enabled: win.page?.canGoForward ?? false; onClicked: win.page.goForward() }
+                ToolButton {
+                    text: win.page?.loading ? "×" : "↻"
+                    Accessible.name: win.page?.loading ? qsTr("Stop loading") : qsTr("Reload")
+                    enabled: win.page !== null
+                    onClicked: win.page.loading ? win.page.stop() : win.page.reload()
+                }
                 TextField {
                     id: addressField
                     objectName: "addressField"
                     Layout.fillWidth: true
-                    placeholderText: qsTr("Enter a web address")
+                    selectByMouse: true
+                    placeholderText: qsTr("Search or enter an address")
+                    text: win.page ? String(win.page.url) : ""
                     onAccepted: win.navigate(text)
+                    Connections {
+                        target: win
+                        function onPageChanged() { addressField.text = win.page ? String(win.page.url) : "" }
+                    }
+                    Connections {
+                        target: win.page
+                        function onUrlChanged() { addressField.text = String(win.page.url) }
+                    }
                 }
                 ToolButton {
-                    text: qsTr("Companion")
-                    checkable: true
-                    checked: win.companionVisible
-                    onToggled: win.companionVisible = checked
+                    text: "☆"
+                    Accessible.name: qsTr("Toggle bookmark")
+                    enabled: win.page !== null && !win.privateWindow
+                    onClicked: workspace.toggleBookmark(win.page.url, win.page.title)
+                }
+                ToolButton { text: qsTr("Library"); onClicked: win.libraryVisible = !win.libraryVisible }
+                ToolButton { text: qsTr("Companion"); highlighted: win.companionVisible; onClicked: win.companionVisible = !win.companionVisible }
+            }
+
+            RowLayout {
+                id: findBar
+                visible: false
+                Layout.fillWidth: true
+                Layout.margins: 7
+                TextField {
+                    id: findField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Find on page")
+                    onTextEdited: win.page?.findText(text)
+                    onAccepted: win.page?.findText(text)
+                }
+                ToolButton {
+                    text: "×"
+                    Accessible.name: qsTr("Close find")
+                    onClicked: { win.page?.findText(""); findBar.visible = false }
                 }
             }
 
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Loader {
-                    id: browser
+
+                Item {
+                    id: pageArea
                     anchors.fill: parent
-                    active: false
-                    sourceComponent: WebEngineView {
-                        objectName: "page"
-                        backgroundColor: theme.background
-                        profile: WebEngineProfile { offTheRecord: true }
-                        settings.localContentCanAccessFileUrls: false
-                        settings.javascriptCanOpenWindows: false
-                        onLoadingChanged: function (request) {
-                            if (request.status === WebEngineView.LoadStartedStatus) {
-                                win.pageRevision++
-                                backend.clearProposal()
+                    visible: !win.libraryVisible
+                    Repeater {
+                        id: tabViews
+                        onItemAdded: win.viewEpoch++
+                        onItemRemoved: win.viewEpoch++
+                        model: tabs
+                        delegate: Loader {
+                            id: tabLoader
+                            required property int tabId
+                            required property string initialUrl
+                            required property bool initialized
+                            active: initialized
+                            readonly property bool secondary: win.splitVisible && tabId === win.splitTabId
+                            visible: tabId === win.activeTabId || secondary
+                            x: secondary ? Math.floor(pageArea.width / 2) + 1 : 0
+                            width: win.splitVisible ? (secondary ? pageArea.width - x : Math.floor(pageArea.width / 2))
+                                : pageArea.width
+                            height: pageArea.height
+                            sourceComponent: BrowserTab {
+                                url: tabLoader.initialUrl
+                                profile: regularProfile
+                                onTitleChanged: {
+                                    const index = win.tabIndex(tabLoader.tabId)
+                                    if (index >= 0)
+                                        tabs.setProperty(index, "heading", title)
+                                }
+                                onVisited: function(address, heading) {
+                                    if (!win.privateWindow)
+                                        workspace.visit(address, heading)
+                                    win.saveSession()
+                                }
+                                onNewTabRequested: function(request) { win.openTab("", true, request) }
+                                onSitePermissionRequested: function(permission) {
+                                    if (win.permissionRequest) {
+                                        permission.deny()
+                                        return
+                                    }
+                                    win.permissionRequest = permission
+                                    permissionDialog.open()
+                                }
                             }
-                            if (request.status === WebEngineView.LoadFailedStatus)
-                                loadError.text = request.errorString
-                            else
-                                loadError.text = ""
-                        }
-                        onUrlChanged: addressField.text = url.toString()
-                        onNavigationRequested: function (request) {
-                            if (request.isMainFrame && backend.address(request.url.toString()).toString() === "")
-                                request.reject()
                         }
                     }
                 }
+
                 ColumnLayout {
-                    anchors.centerIn: parent
-                    visible: !browser.active
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: (width < parent.width - 44 ? (win.splitVisible ? parent.width / 2 : parent.width) / 2 - width / 2 : 22)
+                    width: Math.min((win.splitVisible ? parent.width / 2 : parent.width) - 44, 460)
+                    visible: !win.page && !win.libraryVisible
+                    spacing: 12
+                    Label { text: "Waypoint"; color: theme.accent; font.pixelSize: 43; font.weight: Font.DemiBold }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Browse, research and work with your companion.")
+                        color: theme.foreground
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 16
+                    }
+                    TextField {
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Search the web")
+                        onAccepted: win.navigate(text)
+                    }
+                    Button { text: qsTr("Open library"); onClicked: win.libraryVisible = true }
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 24
+                    visible: win.libraryVisible
                     spacing: 8
-                    Label {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: "Waypoint"
-                        color: theme.foreground
-                        font.pixelSize: 44
-                        font.weight: Font.DemiBold
+                    RowLayout {
+                        Button { text: qsTr("Bookmarks"); onClicked: { win.libraryMode = "bookmarks"; win.selectedReport = "" } }
+                        Button { text: qsTr("History"); onClicked: { win.libraryMode = "history"; win.selectedReport = "" } }
+                        Button { text: qsTr("Reports"); onClicked: { win.libraryMode = "reports"; win.selectedReport = "" } }
+                        Button { text: qsTr("Workflows"); onClicked: { win.libraryMode = "workflows"; win.selectedReport = "" } }
                     }
-                    Label {
-                        text: qsTr("Open a page to read it with your companion.")
-                        color: theme.foreground
-                        opacity: 0.75
+                    TextField {
+                        id: libraryFilter
+                        visible: !win.selectedReport
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Filter library")
                     }
+                    ListView {
+                        id: libraryList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !win.selectedReport
+                        clip: true
+                        model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
+                            : win.libraryMode === "history" ? workspace.history
+                            : win.libraryMode === "workflows" ? workspace.workflows : workspace.reports, libraryFilter.text)
+                        delegate: ItemDelegate {
+                            required property var modelData
+                            width: libraryList.width
+                            text: modelData.title
+                            onClicked: {
+                                if (modelData.url)
+                                    win.openTab(modelData.url, true, null)
+                                else if (modelData.goal) {
+                                    win.companionVisible = true
+                                    if (companion.loadWorkflow(modelData))
+                                        win.libraryVisible = false
+                                } else
+                                    win.selectedReport = modelData.body
+                            }
+                        }
+                        Label { anchors.centerIn: parent; visible: libraryList.count === 0; text: qsTr("Nothing saved here yet.") }
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: Boolean(win.selectedReport)
+                        TextArea { readOnly: true; textFormat: TextEdit.PlainText; text: win.selectedReport; wrapMode: TextEdit.Wrap }
+                    }
+                    Button { visible: Boolean(win.selectedReport); text: qsTr("Copy report"); onClicked: workspace.copy(win.selectedReport) }
                 }
             }
+
             Label {
-                id: loadError
-                visible: text !== ""
                 Layout.fillWidth: true
-                Layout.margins: 8
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                visible: text !== ""
+                text: win.page?.failure || win.downloadStatus
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
             }
         }
 
-        Rectangle {
+        AgentPane {
+            id: companion
+            objectName: "companion"
+            shell: win
             visible: win.companionVisible
             Layout.fillHeight: true
-            Layout.preferredWidth: Math.min(380, win.width * 0.43)
-            color: theme.colors.lighter_background || theme.background
-            border.color: Qt.alpha(theme.foreground, 0.16)
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 18
-                spacing: 10
-
-                Label {
-                    text: qsTr("Companion")
-                    color: theme.foreground
-                    font.pixelSize: 24
-                    font.weight: Font.DemiBold
-                }
-
-                ScrollView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    contentWidth: availableWidth
-                    clip: true
-                    TextArea {
-                        readOnly: true
-                        selectByMouse: true
-                        wrapMode: TextEdit.Wrap
-                        textFormat: TextEdit.PlainText
-                        color: theme.foreground
-                        text: backend.busy ? qsTr("Waiting for Codex…")
-                            : backend.answer || qsTr("Ask a question, summarize the page, or ask where to go next.")
-                        background: null
-                    }
-                }
-
-                Label {
-                    visible: backend.proposal.toString() !== "" && !backend.busy && win.requestRevision === win.pageRevision
-                    Layout.fillWidth: true
-                    text: backend.proposal.toString()
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                }
-
-                Button {
-                    visible: backend.proposal.toString() !== "" && !backend.busy && win.requestRevision === win.pageRevision
-                    text: qsTr("Open suggested page")
-                    onClicked: win.navigate(backend.proposal.toString())
-                }
-
-                TextField {
-                    id: prompt
-                    objectName: "prompt"
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Ask the companion")
-                    maximumLength: 4000
-                    onAccepted: win.ask()
-                }
-
-                CheckBox {
-                    id: includePage
-                    text: qsTr("Send page text to Codex")
-                }
-
-                Button {
-                    text: backend.busy ? qsTr("Stop") : qsTr("Ask Codex")
-                    enabled: backend.busy || (!win.reading && (!win.page || !win.page.loading) && prompt.text.trim() !== "")
-                    onClicked: backend.busy ? backend.stop() : win.ask()
-                }
-            }
+            Layout.preferredWidth: Math.min(420, win.width * 0.45)
         }
     }
 }

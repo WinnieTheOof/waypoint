@@ -1,6 +1,11 @@
 // Waypoint browser and Codex companion.
 
 #include <QGuiApplication>
+#include <QCommandLineParser>
+#include <QDir>
+#include <QLockFile>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <QIcon>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
@@ -12,14 +17,44 @@
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include "backend.h"
+#include "researchgroup.h"
 #include "theme.h"
 #include "translator.h"
+#include "workspace.h"
 
 int main(int argc, char *argv[]) {
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     app.setApplicationName("waypoint");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.6.0");
+
+    QCommandLineParser arguments;
+    arguments.setApplicationDescription("Waypoint web browser and Codex companion");
+    arguments.addHelpOption();
+    arguments.addVersionOption();
+    const QCommandLineOption privateOption("private", "Open without saving browser history or session.");
+    const QCommandLineOption profileOption("profile", "Use a separate local browser profile.", "name", "default");
+    arguments.addOption(privateOption);
+    arguments.addOption(profileOption);
+    arguments.addPositionalArgument("address", "Addresses or search terms to open.", "[address…]");
+    arguments.process(app);
+    const auto profileName = arguments.value(profileOption);
+    if (!QRegularExpression("^[A-Za-z0-9_-]{1,48}$").match(profileName).hasMatch()) {
+        qCritical("Profile names may contain up to 48 letters, digits, underscores and hyphens.");
+        return 2;
+    }
+    const bool privateWindow = arguments.isSet(privateOption) || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
+    const auto profileDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        + "/profiles/" + profileName;
+    if (!privateWindow && !QDir().mkpath(profileDirectory)) {
+        qCritical("Could not create the browser profile directory.");
+        return 2;
+    }
+    QLockFile profileLock(profileDirectory + "/waypoint.lock");
+    if (!privateWindow && !profileLock.tryLock()) {
+        qWarning("This Waypoint profile is already open.");
+        return 2;
+    }
 
     // Matches the window to waypoint.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -36,12 +71,19 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    ResearchGroup researchGroup;
+    Workspace workspace(profileDirectory + "/workspace.ini");
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
+    engine.rootContext()->setContextProperty("workspace", &workspace);
+    engine.rootContext()->setContextProperty("privateSession", privateWindow);
+    engine.rootContext()->setContextProperty("profileName", profileName);
+    engine.rootContext()->setContextProperty("startupPages", arguments.positionalArguments());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

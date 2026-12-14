@@ -14,6 +14,9 @@
     <p id="destination"></p>
     <button id="open" type="button">Open in new tab</button>
   </section>
+  <section id="find-proposal" hidden>
+    <button id="find-page" type="button">Find on page</button>
+  </section>
   <form>
     <details>
       <summary>Sources and instructions</summary>
@@ -32,6 +35,7 @@
     <label for="starter">Start from a template</label>
     <select id="starter">
       <option value="">Choose a template</option>
+      <option value="deals">Compare Finnish deals</option>
       <option value="compare">Compare sources</option>
       <option value="meeting">Summarize a meeting transcript</option>
       <option value="draft">Draft a follow-up</option>
@@ -40,8 +44,11 @@
     <textarea id="question" rows="3" maxlength="4000" required></textarea>
     <label class="option"><input id="include-current" type="checkbox" checked> Include current tab</label>
     <small id="current-tab"></small>
+    <label class="option"><input id="research" type="checkbox"> Search the web for current results</label>
     <div>
       <button id="ask">Ask Codex</button>
+      <button id="operate" type="button">Operate this tab</button>
+      <button id="approve-step" type="button" hidden>Run next step</button>
       <button id="stop" type="button" hidden>Stop</button>
       <button id="allow-site" type="button" hidden>Allow this site</button>
       <button id="skip-tab" type="button" hidden>Send without this tab</button>
@@ -49,5 +56,6 @@
     <p id="reply" role="status"></p>
   </form>
 </main>
+<script src="page-agent.js"></script>
 <script src="panel.js"></script>
 </html>

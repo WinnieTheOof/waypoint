@@ -1,0 +1,31 @@
+#pragma once
+
+#include "backend.h"
+#include <QObject>
+#include <QJsonArray>
+
+class ResearchGroup : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(int completedCount READ completedCount NOTIFY changed)
+public:
+    explicit ResearchGroup(QObject *parent = nullptr);
+    bool busy() const { return running || primary.busy() || independent.busy(); }
+    int completedCount() const { return int(primaryDone) + int(independentDone); }
+
+    Q_INVOKABLE void start(const QString &question);
+    Q_INVOKABLE void stop();
+
+signals:
+    void changed();
+    void ready(const QJsonArray &reports);
+    void failed(const QString &message);
+
+private:
+    Backend primary;
+    Backend independent;
+    bool running = false;
+    bool primaryDone = false;
+    bool independentDone = false;
+    void finishIfReady();
+};

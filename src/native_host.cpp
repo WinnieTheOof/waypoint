@@ -8,8 +8,9 @@
 #include <cstdio>
 
 namespace {
-void sendReply(const QString &answer, const QUrl &proposal = {}, bool error = true) {
-    const QJsonObject reply{{"answer", answer}, {"open_url", proposal.toString()}, {"error", error}};
+void sendReply(const QString &answer, const QUrl &proposal = {}, bool error = true, const QString &findText = {},
+               const QJsonObject &action = {}) {
+    const QJsonObject reply{{"answer", answer}, {"open_url", proposal.toString()}, {"error", error}, {"find_text", findText}, {"action", action}};
     const auto bytes = QJsonDocument(reply).toJson(QJsonDocument::Compact);
     const quint32 size = bytes.size();
     if (std::fwrite(&size, sizeof(size), 1, stdout) == 1) {
@@ -49,7 +50,7 @@ int main(int argc, char **argv) {
         if (replied || backend.busy() || backend.answer().isEmpty())
             return;
         replied = true;
-        sendReply(backend.answer(), backend.proposal(), !backend.succeeded());
+        sendReply(backend.answer(), backend.proposal(), !backend.succeeded(), backend.findText(), backend.action());
         app.quit();
     }, Qt::QueuedConnection);
     backend.askWithContext(request);

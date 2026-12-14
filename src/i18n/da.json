@@ -1,20 +1,12 @@
 {
-  "Ask Codex": "Spørg Codex",
-  "Ask a question, summarize the page, or ask where to go next.": "Stil et spørgsmål, få et resumé af siden, eller spørg, hvor du skal gå hen.",
-  "Ask the companion": "Spørg assistenten",
   "Back": "Tilbage",
   "Codex could not finish. Check your connection and codex login status.": "Codex kunne ikke fuldføre. Tjek forbindelsen og din Codex-loginstatus.",
   "Codex returned an unreadable reply.": "Codex gav et ulæseligt svar.",
   "Companion": "Assistent",
   "Could not create a temporary workspace.": "Kunne ikke oprette et midlertidigt arbejdsområde.",
   "Could not start Codex. Check that codex is on PATH.": "Kunne ikke starte Codex. Tjek, at codex er på PATH.",
-  "Enter a web address": "Indtast en webadresse",
   "Forward": "Frem",
-  "Open a page to read it with your companion.": "Åbn en side for at læse den med assistenten.",
-  "Open suggested page": "Åbn foreslået side",
   "Reload": "Genindlæs",
-  "Send page text to Codex": "Send sidetekst til Codex",
-  "Stop": "Stop",
   "Stopped.": "Stoppet.",
   "Waiting for Codex…": "Venter på Codex…"
 }

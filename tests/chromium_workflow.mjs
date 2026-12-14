@@ -24,12 +24,21 @@ import json, sys
 from pathlib import Path
 request = json.loads(sys.stdin.read().split("\\n", 1)[1])
 question = request["question"]
-if question == "Compare sources":
+if request.get("question", "").startswith("Investigate "):
+    assert 'web_search="live"' in sys.argv
+    result = {"answer": "Fixture search result", "open_url": "", "find_text": ""}
+elif question.startswith("Compare the supplied research reports."):
+    assert 'web_search="disabled"' in sys.argv
+    reports = json.loads(request["sources"])
+    assert [r["name"] for r in reports] == ["Retailers", "Official stores"]
+    assert all(r["text"] == "Fixture search result" for r in reports)
+    result = {"answer": "Verified comparison.", "open_url": "", "find_text": ""}
+elif question == "Compare sources":
     sources = json.loads(request["sources"])
     assert sources == [{"name": "https://example.com/", "text": "Site fixture"},
                        {"name": "sample.txt", "text": "File fixture"}]
     assert request["user_instructions"] == "Keep the units."
-    result = {"answer": "Comparison complete.", "open_url": "https://example.com/next"}
+    result = {"answer": "Comparison complete.", "open_url": "https://example.com/next", "find_text": "Site fixture"}
 elif question == "Follow up":
     sources = json.loads(request["sources"])
     assert sources[0] == {"name": "https://second.example/", "text": "Second tab fixture"}
@@ -78,7 +87,11 @@ Path(output).write_text(json.dumps(result))
                 create: async tab => opened.push(tab.url)
             },
             permissions: { request: async grant => { permissions.push(JSON.parse(JSON.stringify(grant))); return true; } },
-            scripting: { executeScript: async ({ target }) => {
+            scripting: { executeScript: async ({ target, args }) => {
+                if (args) {
+                    assert.deepEqual(Array.from(args), ["Site fixture", "https://example.com/"]);
+                    return [{ result: true }];
+                }
                 if (target.tabId === 10)
                     throw new Error("Permission denied");
                 const result = target.tabId === 9
@@ -143,6 +156,8 @@ Path(output).write_text(json.dumps(result))
     await submit("Compare sources");
     assert.equal(settings.transcript.at(-1).text, "Comparison complete.");
     assert.equal(opened.length, 0);
+    await el("#find-page").events.click();
+    assert.match(el("#reply").textContent, /Found and selected/);
     await el("#open").events.click();
     assert.deepEqual(opened, ["https://example.com/next"]);
     activeTabId = 9;
@@ -169,6 +184,11 @@ Path(output).write_text(json.dumps(result))
     await el("#new").events.click();
     assert.equal(settings.transcript, undefined);
     assert.equal(el("#sources").children.length, 0);
+    el("#research").checked = true;
+    el("#include-current").checked = false;
+    await submit("Find a laptop in Finnish stores");
+    assert.equal(nativeRequests, 6);
+    assert.equal(settings.transcript.at(-1).text, "Verified comparison.");
     console.log("Chromium panel workflow passed with simulated browser APIs and Codex.");
 } finally {
     await rm(temp, { recursive: true, force: true });

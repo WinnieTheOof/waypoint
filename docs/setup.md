@@ -1,32 +1,44 @@
-# Run and verify Waypoint on Linux
+# Waypoint on Linux
 
-Install Chromium, the Codex CLI, Python 3, CMake, a C++17 compiler, and Qt 6 Base, Declarative, SVG and WebEngine development packages. On Arch/Omarchy the Qt packages are `qt6-base`, `qt6-declarative`, `qt6-svg` and `qt6-webengine`. Node.js is needed only for the panel test.
+You need a C++17 compiler, CMake, Qt 6.9 or newer with Qt Quick and Qt WebEngine, and the Codex CLI. On Arch and Omarchy the Qt packages are `qt6-base`, `qt6-declarative`, `qt6-svg`, and `qt6-webengine`.
 
 ```sh
 cd ~/Work/waypoint
-codex login status
 bin/build
-bin/chromium
+cmake --install build --prefix ~/.local
+codex login status
 ```
 
-If Codex is signed out, run `codex login` and complete the ChatGPT sign-in. Waypoint invokes the installed CLI and uses its account. The dedicated Waypoint Chromium profile keeps browsing history and site sign-ins under `$XDG_DATA_HOME/waypoint/chromium`, or `~/.local/share/waypoint/chromium` by default.
+Open **Waypoint** from the app launcher, or run `~/.local/bin/waypoint`. Use `codex login` if you need to sign in with ChatGPT. Waypoint invokes the installed CLI for model requests. The browser has its own profile, so sign into sites inside Waypoint if needed.
 
-1. Open a web page and click **Waypoint** in Chromium’s extensions menu. Pin it to use the toolbar. **Include current tab** is on by default and captures fresh page text when you click **Ask Codex**. After switching tabs or navigating to another site, click the toolbar icon again if Chromium requires a fresh grant. Turn off the checkbox to ask without the current page. If Waypoint cannot read the page, choose **Allow** for that site. If the panel first offers **Identify current site**, accept the tab-details prompt, then choose **Allow**. **Send without this tab** sends the same draft with any other attached sources. Press **Enter** to send or **Shift+Enter** for a new line.
-2. Open **Sources and instructions** and choose **Choose from open tabs** for other pages. Chromium asks for tab-list access, then prompts for access to the selected site as needed. **Keep a snapshot of this tab** preserves a page as context even after you switch away. You can also attach a text file or save instructions.
-3. Ask the companion to compare sources. The request sends your question, bounded excerpts of the current tab and attached sources, saved instructions, and up to six recent conversation entries to Codex. Page excerpts omit the URL query and fragment. Sources stay in the open panel, and the transcript and instructions are stored in the dedicated profile.
-4. Ask a follow-up, review any proposed URL, and choose **Open in new tab** to visit it. Choose **Export** for a Markdown transcript. **New chat** clears the saved transcript and attached sources after confirmation.
+Use `waypoint --profile work` for a separate local profile, or `waypoint --private` for an off-the-record browser window. Private sessions keep web cookies and site data in memory and skip local browsing history and session restore. Sending a task still shares the chosen context with Codex.
+
+## Work with the companion
+
+- **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.
+- **Ask** answers your question. Enable **Include current page in Ask and Research** to send an excerpt of the active page. **Operate** always reads the page it is working on. The task can see tab titles and sanitized URLs, and receives page contents when it inspects that tab.
+- **Research** searches for first-party and independent sources in parallel, then combines what they found. It uses live public search. The page checkbox includes page text in the final synthesis if a page is open. It does not hand that page text to the two search workers.
+- Use the companion menu to save the current prompt as a workflow. Open it later from **Library → Workflows**, review it, and choose **Run workflow**.
+- **Save report** adds the result to **Library → Reports**. Use **Export result to Downloads** in the companion menu for a Markdown file. The library also holds local bookmarks and browsing history.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+L | Address bar |
+| Ctrl+T / Ctrl+W | New or close tab |
+| Ctrl+Shift+T | Reopen closed tab |
+| Ctrl+Tab | Next tab |
+| Ctrl+R | Reload |
+| Ctrl+F | Find in page |
+| Ctrl+D | Toggle bookmark |
+| Ctrl+J | Show or hide companion |
+| Ctrl+Shift+S | Split the current and another open tab |
+
+Embedded frames, some custom widgets, and protected inputs may require manual interaction. Browser actions are individually approved and each task has a 12-step limit.
 
 ## Verification
 
-```sh
-bin/build
-node tests/chromium_workflow.mjs
-QT_QPA_PLATFORM=offscreen build/waypoint_tests \
-  validatesWebAddresses sendsPageContextAndValidatesProposal windowLoadsAndAnswersTheKeyboard
-```
+Run `bin/test` for the native application tests, including a real Chromium-engine page and a deterministic Codex fixture. It exercises tab navigation, typing, selecting a dropdown option, clicking, observing the resulting change, switching tabs, split view, closed-tab reopening, and parallel research synthesis. The real Codex account was checked separately with a page-context request. An attempt to run the full cross-tab UI scenario against live Codex did not finish within the test session.
 
-The panel workflow test executes the extension JavaScript and the real native host and C++ subprocess bridge on Linux, using simulated Chromium APIs and a deterministic Codex executable. It covers two sources, saved instructions, follow-up context, explicit new-tab approval, rejection of a file URL, export and transcript clearing.
+The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 
-On December 10, 2026 the full Qt suite and simulated panel workflow passed. A separate headless Chromium smoke test captured a local HTTP fixture using the panel, sent it through the real native host and signed-in Codex CLI, and displayed the expected answer in the transcript. The isolated test extension used an explicit localhost grant. The regular Waypoint profile still uses the toolbar's temporary tab grant, whose interactive flow was not exercised in that smoke test. Chromium also opened the regular Waypoint profile and loaded its extension with the matching native-host registration.
-
-See [the feature matrix](feature-matrix.md) for inherited browser features, dependencies and implementation status.
+[Feature matrix](feature-matrix.md)

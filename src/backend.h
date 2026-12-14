@@ -11,23 +11,29 @@ class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString answer READ answer NOTIFY changed)
+    Q_PROPERTY(QString findText READ findText NOTIFY changed)
     Q_PROPERTY(QUrl proposal READ proposal NOTIFY changed)
+    Q_PROPERTY(QJsonObject action READ action NOTIFY changed)
+    Q_PROPERTY(bool succeeded READ succeeded NOTIFY changed)
 
 public:
     explicit Backend(QObject *parent = nullptr);
     bool busy() const { return process.state() != QProcess::NotRunning; }
+    QString findText() const { return pageSearch; }
+    QJsonObject action() const { return pageAction; }
     bool succeeded() const { return validReply; }
     QString answer() const { return response; }
     QUrl proposal() const { return nextPage; }
 
     Q_INVOKABLE static QUrl address(const QString &input);
     Q_INVOKABLE void ask(const QString &question, const QUrl &page, const QString &content);
-    void askWithContext(const QJsonObject &request);
+    Q_INVOKABLE void askWithContext(const QJsonObject &request);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void clearProposal();
 
 signals:
     void changed();
+    void completed();
 
 private:
     QTemporaryDir directory;
@@ -36,6 +42,8 @@ private:
     QString response;
     QUrl nextPage;
     QByteArray pendingPrompt;
+    QString pageSearch;
+    QJsonObject pageAction;
     bool validReply = false;
     bool cancelled = false;
 };
