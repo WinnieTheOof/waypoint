@@ -916,6 +916,17 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if input['question'] in ('Compare visible pages', 'Answer without visible pages'):\n"
+            "    if input['question'] == 'Compare visible pages':\n"
+            "        assert input['page_url'].endswith('/start') and 'Workflow start' in input['page_text']\n"
+            "        assert len(input['sources']) == 1 and input['sources'][0]['page'].endswith('/form')\n"
+            "        assert 'Saved: marigold / yellow' in input['sources'][0]['text']\n"
+            "        answer = 'Read both visible pages.'\n"
+            "    else:\n"
+            "        assert not input['page_url'] and not input['page_text'] and not input['sources']\n"
+            "        answer = 'Visible pages excluded.'\n"
+            "    output.write_text(json.dumps(dict(answer=answer)))\n"
+            "    sys.exit(0)\n"
             "if input['question'] == 'Read the attached fit notes':\n"
             "    assert input['sources'] == [dict(name='fit notes.md', page='', text='Bracket clearance: 18 mm.')]\n"
             "    output.write_text(json.dumps(dict(answer='The fit notes specify 18 mm.')))\n"
@@ -1038,8 +1049,10 @@ private slots:
         QTRY_VERIFY(!page->property("loading").toBool());
         auto *companion = item(window->contentItem(), "companion");
         auto *prompt = item(window->contentItem(), "prompt");
+        auto *includePage = item(window->contentItem(), "includePageContext");
         QVERIFY(companion);
         QVERIFY(prompt);
+        QVERIFY(includePage);
         QCOMPARE(companion->property("chatId").toString(), savedChat);
         QCOMPARE(prompt->property("text").toString(), QString("What did Alpha cost?"));
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
@@ -1136,6 +1149,27 @@ private slots:
         QCOMPARE(activePage(), page);
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
         QTRY_VERIFY(window->property("splitVisible").toBool());
+        QVERIFY(includePage->property("checked").toBool());
+        prompt->setProperty("text", "Compare visible pages");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Read both visible pages."), 12000);
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_SPLIT")) {
+            qputenv("PATH", savedPath);
+            prompt->setProperty("text", "Compare the two visible browser pages. Identify the text on the start page "
+                                "and the item and color saved on the other page. Cite both direct URLs.");
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 45000);
+            const auto response = companion->property("resultText").toString();
+            QVERIFY2(response.contains("Workflow start", Qt::CaseInsensitive) && response.contains("marigold")
+                     && response.contains("yellow") && response.contains("/start") && response.contains("/form"),
+                     qPrintable(companion->property("status").toString() + " " + response));
+            qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        }
+        includePage->setProperty("checked", false);
+        prompt->setProperty("text", "Answer without visible pages");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Visible pages excluded."), 12000);
+        includePage->setProperty("checked", true);
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
         QTRY_VERIFY(!window->property("splitVisible").toBool());
         QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
@@ -1180,7 +1214,8 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
             QElapsedTimer liveTimer;
             liveTimer.start();
-            while (team->property("phase") == "planning" && liveTimer.elapsed() < 45000)
+            while ((companion->property("phase") == "context" || team->property("phase") == "planning")
+                   && liveTimer.elapsed() < 45000)
                 QTest::qWait(50);
             QVERIFY2(team->property("phase") == "approval", qPrintable(companion->property("status").toString()));
             const auto plans = team->property("assignments").value<QJSValue>().toVariant().toList();
@@ -1238,21 +1273,24 @@ private slots:
         QCOMPARE(prompt->property("text").toString(), QString("Still typing after sending"));
         QCOMPARE(chatHistory.chat(queueChat).value("draft").toString(), QString("Still typing after sending"));
 
-        auto *includePage = item(companion, "includePageContext");
-        QVERIFY(includePage);
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
+        QTRY_VERIFY(window->property("splitVisible").toBool());
         prompt->setProperty("text", "Wait for navigation");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE(companion->property("phase").toString(), QString("thinking"));
         includePage->setProperty("checked", true);
         prompt->setProperty("text", "Check the page I was on");
         QTRY_VERIFY(queueButton->isVisible() && queueButton->isEnabled());
         clickItem(queueButton);
         const auto initialTab = window->property("activeTabId").toInt();
+        const auto secondaryTab = window->property("splitTabId").toInt();
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, QVariant(secondaryTab))));
         const auto revision = activePage()->property("revision").toInt();
         address->setProperty("text", QString("http://127.0.0.1:%1/alpha").arg(server.serverPort()));
         address->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Return);
-        QTRY_VERIFY(activePage() && (activePage()->property("revision").toInt() != revision
-                                    || window->property("activeTabId").toInt() != initialTab));
+        QTRY_VERIFY(activePage() && activePage()->property("revision").toInt() != revision);
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, QVariant(initialTab))));
         QVERIFY(write(dir.filePath("page-changed"), {}));
         QTRY_VERIFY(companion->property("status").toString().contains("queued message’s page changed"));
         QTRY_COMPARE(chatHistory.chat(queueChat).value("turns").toList().size(), 12);
@@ -1260,6 +1298,7 @@ private slots:
         QVERIFY(editFollowup && editFollowup->isVisible());
         clickItem(editFollowup);
         QTRY_COMPARE(prompt->property("text").toString(), QString("Check the page I was on"));
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
 
         QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
         address->setProperty("text", QString("http://127.0.0.1:%1/selection").arg(server.serverPort()));
@@ -1267,6 +1306,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool()
                     && activePage()->property("title").toString() == "Selected product note");
+        includePage->setProperty("checked", false);
         QVERIFY(QMetaObject::invokeMethod(companion, "attachSelection", Q_ARG(QVariant, window->property("activeTabId"))));
         QTRY_COMPARE(companion->property("sourceMessage").toString(), QString("Selected text attached."));
         prompt->setProperty("text", "Read the selected detail");

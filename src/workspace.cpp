@@ -125,11 +125,12 @@ bool Workspace::sameOrigin(const QUrl &left, const QUrl &right) const {
     return left.port(defaultPort) == right.port(defaultPort);
 }
 
-QString Workspace::researchScript(bool selectionOnly) const {
+QString Workspace::researchScript(bool selectionOnly, bool includeLinks) const {
     QFile script(":/research-page.js");
     if (!script.open(QIODevice::ReadOnly))
         return {};
-    return QString::fromUtf8(script.readAll()).trimmed() + (selectionOnly ? "(true)" : "(false)");
+    return QString::fromUtf8(script.readAll()).trimmed()
+        + QStringLiteral("(%1, %2)").arg(selectionOnly ? "true" : "false", includeLinks ? "true" : "false");
 }
 
 QVariantMap Workspace::documentExcerpt(const QUrl &fileUrl) const {

@@ -153,6 +153,18 @@ ApplicationWindow {
         const index = tabIndex(id)
         return viewAt(index)
     }
+    function visiblePageContext() {
+        if (libraryVisible)
+            return []
+        const ids = splitVisible ? [activeTabId, splitTabId] : [activeTabId]
+        return ids.map(id => {
+            const view = tabPage(id)
+            return view && workspace.isWebUrl(view.url) ? {
+                id, url: String(view.url), revision: view.revision
+            } : null
+        }).filter(Boolean)
+    }
+
     function tabMetadata() {
         let result = []
         for (let i = 0; i < tabs.count; i++) {

@@ -32,6 +32,7 @@ Rectangle {
     property string chatTitle: ""
     property bool loadingChat: false
     property var runSources: []
+    property var visiblePagesToRead: []
     property var followups: []
     property var heldFollowups: ({})
     property bool sendingFollowups: false
@@ -90,7 +91,7 @@ Rectangle {
         sourceTab = -1
         sourceMessage = ""
         attachedPages = []
-        includePage.checked = false
+        includePage.checked = !shell.privateWindow
         loadingChat = true
         prompt.text = entry.draft || ""
         loadingChat = false
@@ -257,6 +258,7 @@ Rectangle {
             pageUrl: shell.page ? String(shell.page.url) : "",
             revision: shell.page?.revision ?? -1,
             includePage: includePage.checked,
+            visiblePages: includePage.checked && selectedMode !== "operate" ? shell.visiblePageContext() : [],
             instructions: workspace.instructions,
             sources: attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
         }
@@ -305,9 +307,9 @@ Rectangle {
         if (!ready || !followups.length)
             return
         const request = followups[0]
-        const page = shell.tabPage(request.tabId)
-        if (request.pageUrl && (request.mode === "operate" || (request.mode !== "delegate" && request.includePage))
-            && (!page || page.revision !== request.revision || String(page.url) !== request.pageUrl)) {
+        const operationTargetChanged = request.mode === "operate" && request.pageUrl
+            && !contextPageMatches({ id: request.tabId, revision: request.revision, url: request.pageUrl })
+        if (operationTargetChanged || !request.visiblePages.every(contextPageMatches)) {
             sendingFollowups = false
             status = qsTr("A queued message’s page changed. Move the message back to the draft to review it.")
             return
@@ -338,6 +340,7 @@ Rectangle {
         goal = request.text
         runInstructions = request.instructions
         runSources = request.sources
+        visiblePagesToRead = request.visiblePages
         taskTab = request.tabId
         trace = []
         nextAction = null
@@ -346,11 +349,13 @@ Rectangle {
         suggestedFind = ""
         pageRevision = -1
         snapshot = null
-        if (mode === "delegate") {
-            phase = "delegated"
-            browserTeam.start(goal, request.pageUrl, runInstructions, previousTurns(), runSources)
-        } else if ((mode === "operate" || request.includePage) && request.pageUrl) {
-            loadChecks = 0
+        loadChecks = 0
+        if (visiblePagesToRead.length) {
+            phase = "context"
+            inspectVisiblePages()
+        } else if (mode === "delegate") {
+            startDelegation(request.pageUrl)
+        } else if (mode === "operate" && request.pageUrl) {
             inspect()
         } else if (mode === "operate") {
             pageRevision = -1
@@ -359,6 +364,75 @@ Rectangle {
         } else {
             askModel(null)
         }
+    }
+
+    function startDelegation(address) {
+        phase = "delegated"
+        browserTeam.start(goal, address, runInstructions, previousTurns(), runSources)
+    }
+
+    function contextPageMatches(entry) {
+        const page = shell.tabPage(entry.id)
+        return page && page.revision === entry.revision && String(page.url) === entry.url
+    }
+
+    function inspectVisiblePages() {
+        const entries = visiblePagesToRead
+        const pages = entries.map(entry => shell.tabPage(entry.id))
+        const changed = qsTr("A visible page changed before it could be included.")
+        if (!entries.every(contextPageMatches)) {
+            stopWith(changed)
+            return
+        }
+        status = qsTr("Reading visible pages…")
+        if (pages.some(page => page.loading)) {
+            if (++loadChecks <= 32)
+                settle.restart()
+            else
+                stopWith(qsTr("The page is taking too long to load."))
+            return
+        }
+        const failed = pages.find(page => page.failure)
+        if (failed) {
+            stopWith(failed.failure)
+            return
+        }
+
+        const ticket = generation
+        const script = workspace.researchScript(false, false)
+        const excerpts = []
+        let remaining = entries.length
+        responseDeadline.restart()
+        pages.forEach((page, index) => {
+            page.runJavaScript(script, 1, data => {
+                if (ticket !== generation || phase !== "context")
+                    return
+                if (!data?.page || !entries.every(contextPageMatches)) {
+                    stopWith(changed)
+                    return
+                }
+                excerpts[index] = {
+                    name: data.title || data.page,
+                    page: data.page,
+                    text: data.text.slice(0, index === 0 && mode !== "delegate" ? 8500 : 4000)
+                }
+                if (--remaining === 0)
+                    useVisiblePages(entries, excerpts)
+            })
+        })
+    }
+
+    function useVisiblePages(entries, excerpts) {
+        responseDeadline.stop()
+        if (mode === "delegate") {
+            runSources = [...runSources, ...excerpts]
+            startDelegation(excerpts[0].page)
+            return
+        }
+        taskTab = entries[0].id
+        pageRevision = entries[0].revision
+        runSources = [...runSources, ...excerpts.slice(1)]
+        askModel({ url: excerpts[0].page, text: excerpts[0].text })
     }
 
     Timer {
@@ -598,7 +672,11 @@ Rectangle {
             pane.sourceMessage = qsTr("The selected tab did not respond.")
         }
     }
-    Timer { id: settle; interval: 350; onTriggered: pane.inspect() }
+    Timer {
+        id: settle
+        interval: 350
+        onTriggered: pane.phase === "context" ? pane.inspectVisiblePages() : pane.inspect()
+    }
     Timer {
         id: responseDeadline
         interval: 12000
@@ -931,7 +1009,9 @@ Rectangle {
         CheckBox {
             id: includePage
             objectName: "includePageContext"
-            text: qsTr("Include current page in Ask and Research")
+            checked: !shell.privateWindow
+            text: shell.splitVisible && !shell.libraryVisible
+                ? qsTr("Include both visible pages") : qsTr("Include the visible page")
         }
 
         RowLayout {

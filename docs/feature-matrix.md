@@ -104,6 +104,8 @@ Use the public Strawberry 1.1 workflows and the source register as the release b
 
 At an interruption, save the active checkpoint, latest test result, exact next step, and any reported retry time. Resume from that state after the usage window resets.
 
+**Laptop pause checkpoint.** Waypoint 0.9.4 at `67b28d5` is the installed fallback. Its native suite passed. Preserve the newer split-view context and PDF attachment edits in the working tree. On return, check for newer commits, rerun `bin/test`, then rerun the live split-view workflow. The last observed live run stopped at the delegated plan approval check while the UI still showed “Reading visible pages…”. Verify PDF attachment through the native picker before installing the next build. Cross-device sync remains deferred.
+
 **Routine verification at `751d25c`.** The native test suite passed. A separate local fixture using the same scheduler opened with both a one-time run and an hourly run overdue. It saved one report for each and saved no duplicates when opened again. The fixture also verified that failed and cancelled jobs appear in history without saving a report. Live scheduled runs, routine event triggers, and a clean-install UI pass still need evidence.
 
 **Meeting verification in Waypoint 0.8.0.** The Linux suite passed for link recognition, synthetic two-source capture with pause and resume on FFmpeg 9.1, audio import, cancellation, and linked report deletion. A separate live test imported the upstream speech sample, transcribed it with the installed whisper.cpp model, and saved notes using signed-in Codex. The live personal microphone, online calls, calendar prompts, and person-level diarization remain unverified.

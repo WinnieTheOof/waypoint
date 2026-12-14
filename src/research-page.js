@@ -1,4 +1,4 @@
-((selectionOnly) => {
+((selectionOnly, includeLinks) => {
     const page = new URL(location.href);
     page.username = page.password = page.search = page.hash = "";
     const title = document.title.slice(0, 200);
@@ -8,6 +8,9 @@
     const section = document.querySelector("main, [role=main], #main-content") || document.body;
     if (!section)
         return null;
+    const text = section.innerText.slice(0, 13000);
+    if (!includeLinks)
+        return { title, page: page.href, text };
     const links = [];
     const visited = new Set();
     for (const element of section.querySelectorAll("a[href]")) {
@@ -30,5 +33,5 @@
         if (links.length >= 70)
             break;
     }
-    return { title, page: page.href, text: section.innerText.slice(0, 13000), links };
+    return { title, page: page.href, text, links };
 })
