@@ -108,6 +108,11 @@ Rectangle {
             prompt.forceActiveFocus()
     }
 
+    function exportResult(pdf) {
+        const path = workspace.exportReport(goal, resultText, pdf)
+        status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
+    }
+
     function previousTurns() {
         const context = []
         for (let i = conversation.length - 2; i >= Math.max(0, conversation.length - 6); i -= 2) {
@@ -658,10 +663,12 @@ Rectangle {
                     MenuItem {
                         text: qsTr("Export result to Downloads")
                         enabled: !pane.running && Boolean(pane.resultText)
-                        onTriggered: {
-                            const path = workspace.exportReport(pane.goal, pane.resultText)
-                            pane.status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
-                        }
+                        onTriggered: pane.exportResult(false)
+                    }
+                    MenuItem {
+                        text: qsTr("Export PDF")
+                        enabled: !pane.running && Boolean(pane.resultText)
+                        onTriggered: pane.exportResult(true)
                     }
                     MenuItem {
                         text: qsTr("Schedule as research")
@@ -730,10 +737,11 @@ Rectangle {
             visible: !pane.running && Boolean(pane.resultText)
             Button { text: qsTr("Copy result"); onClicked: workspace.copy(pane.resultText) }
             Button {
+                objectName: "saveReport"
                 visible: !shell.privateWindow
                 text: qsTr("Save report")
                 onClicked: {
-                    workspace.saveReport(pane.goal, pane.resultText)
+                    workspace.saveReport(pane.goal, pane.resultText, pane.chatId)
                     pane.status = qsTr("Saved to Reports.")
                 }
             }

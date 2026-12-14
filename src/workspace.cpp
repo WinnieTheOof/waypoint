@@ -1,6 +1,7 @@
 #include "workspace.h"
 
 #include "backend.h"
+#include "reportexport.h"
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
@@ -10,7 +11,6 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QStandardPaths>
-#include <QSaveFile>
 #include <QUuid>
 #include <QUrlQuery>
 #include <algorithm>
@@ -206,10 +206,10 @@ void Workspace::recordRun(const QString &goal, const QString &mode, const QStrin
     }, 60);
 }
 
-void Workspace::saveReport(const QString &title, const QString &body) {
+void Workspace::saveReport(const QString &title, const QString &body, const QString &chatId) {
     if (body.trimmed().isEmpty())
         return;
-    remember("reports", {{"title", title.left(200)}, {"body", body.left(64000)},
+    remember("reports", {{"title", title.left(200)}, {"body", body.left(64000)}, {"chatId", chatId},
                          {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}}, 30);
 }
 
@@ -245,19 +245,14 @@ QString Workspace::pageScript(const QVariantMap &action, const QString &snapshot
         .arg(QString::fromUtf8(script.readAll()), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact)));
 }
 
-QString Workspace::exportReport(const QString &title, const QString &body) const {
+QString Workspace::exportReport(const QString &title, const QString &body, bool pdf) const {
     const auto directory = downloadDirectory();
     if (directory.isEmpty() || body.trimmed().isEmpty() || !QDir().mkpath(directory))
         return {};
     const auto fileName = "waypoint-" + QDateTime::currentDateTime().toString("yyyyMMdd")
-        + "-" + QUuid::createUuid().toString(QUuid::Id128).left(12) + ".md";
+        + "-" + QUuid::createUuid().toString(QUuid::Id128).left(12) + (pdf ? ".pdf" : ".md");
     const auto path = QDir(directory).filePath(fileName);
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    const auto markdown = ("# " + title.simplified().left(200) + "\n\n" + body + "\n").toUtf8();
-    if (!file.open(QIODevice::WriteOnly) || file.write(markdown) != markdown.size() || !file.commit())
-        return {};
-    return path;
+    return ReportExport::write(path, title, body, pdf) ? path : QString();
 }
 
 void Workspace::copy(const QString &text) const {

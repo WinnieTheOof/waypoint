@@ -23,6 +23,8 @@ Use `waypoint --profile work` for a separate local profile, or `waypoint --priva
 - Use the companion menu to save the current prompt as a workflow. Open it later from **Library → Workflows**, review it, and choose **Run workflow**.
 - **Save report** adds the result to **Library → Reports**. Use **Export result to Downloads** in the companion menu for a Markdown file. The library also holds local bookmarks, browsing history, and recent tasks. In **Task history**, open a run to review the request and outcome or load its instructions to run again. Private windows skip task recording.
 
+Open a saved report to copy it, export Markdown or PDF to Downloads, or continue the conversation that produced it. The report search includes the body. The companion menu can also export the latest reply directly. PDFs render report text, headings, lists, and tables locally.
+
 ## Find and continue chats
 
 Use **New chat** in the companion to start a thread. Waypoint saves finished exchanges and drafts in the current Linux profile and reopens the most recent selection. It includes up to three recent exchanges as context when you send a follow-up. Tab and transcript attachments can be selected again after reopening a thread. In private windows, chat and drafts stay in memory.

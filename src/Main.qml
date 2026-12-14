@@ -27,8 +27,7 @@ ApplicationWindow {
     property int viewEpoch: 0
     property var closedTabs: []
     property string libraryMode: "bookmarks"
-    property string selectedReport: ""
-    property var selectedRun: null
+    property var selectedReport: null
     property var permissionRequest: null
     property var pendingDownload: null
     property string downloadStatus: ""
@@ -41,8 +40,7 @@ ApplicationWindow {
 
     function openMeetings() {
         libraryMode = "meetings"
-        selectedReport = ""
-        selectedRun = null
+        selectedReport = null
         librarySection.currentIndex = librarySection.indexOfValue("meetings")
         libraryVisible = true
     }
@@ -51,8 +49,7 @@ ApplicationWindow {
         if (privateWindow)
             return
         libraryMode = "chats"
-        selectedReport = ""
-        selectedRun = null
+        selectedReport = null
         librarySection.currentIndex = librarySection.indexOfValue("chats")
         libraryVisible = true
     }
@@ -89,16 +86,30 @@ ApplicationWindow {
         if (privateWindow)
             return
         libraryMode = "routines"
-        selectedReport = ""
-        selectedRun = null
+        selectedReport = null
         librarySection.currentIndex = librarySection.indexOfValue("routines")
         libraryVisible = true
         routinesPane.openDraft(question)
     }
 
-    function matchesLibrary(items, query) {
+    function openReportChat() {
+        const chat = chatHistory.chat(selectedReport?.chatId || "")
+        if (chat.archived)
+            downloadStatus = qsTr("Restore the conversation from Archived chats to continue it.")
+        else if (chat.id)
+            resumeChat(chat.id)
+        else
+            downloadStatus = qsTr("The conversation for this report was deleted.")
+    }
+
+    function exportSelectedReport(pdf) {
+        const path = workspace.exportReport(selectedReport.title, selectedReport.body, pdf)
+        downloadStatus = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
+    }
+
+    function matchesLibrary(items, query, includeBody) {
         const word = query.trim().toLowerCase()
-        return word ? items.filter(entry => [entry.title, entry.url, entry.goal].some(value =>
+        return word ? items.filter(entry => [entry.title, entry.url, entry.goal, includeBody ? entry.body : ""].some(value =>
             String(value || "").toLowerCase().includes(word))) : items
     }
 
@@ -580,6 +591,7 @@ ApplicationWindow {
                     spacing: 8
                     ComboBox {
                         id: librarySection
+                        objectName: "librarySection"
                         model: [
                             { label: qsTr("Bookmarks"), key: "bookmarks" },
                             { label: qsTr("History"), key: "history" },
@@ -593,8 +605,7 @@ ApplicationWindow {
                         valueRole: "key"
                         onActivated: {
                             win.libraryMode = currentValue
-                            win.selectedReport = ""
-                            win.selectedRun = null
+                            win.selectedReport = null
                             libraryFilter.clear()
                         }
                     }
@@ -622,12 +633,14 @@ ApplicationWindow {
                     }
                     TextField {
                         id: libraryFilter
+                        objectName: "libraryFilter"
                         visible: !win.selectedReport && !["routines", "meetings", "chats"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }
                     ListView {
                         id: libraryList
+                        objectName: "libraryList"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: libraryFilter.visible
@@ -635,52 +648,86 @@ ApplicationWindow {
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history
                             : win.libraryMode === "workflows" ? workspace.workflows
-                            : win.libraryMode === "runs" ? workspace.runs : workspace.reports, libraryFilter.text)
+                            : win.libraryMode === "runs" ? workspace.runs : workspace.reports,
+                            libraryFilter.text, win.libraryMode === "reports")
                         delegate: ItemDelegate {
                             required property var modelData
+                            objectName: "libraryRow"
                             width: libraryList.width
                             text: modelData.title
                             onClicked: {
                                 if (modelData.url)
                                     win.openTab(modelData.url, true, null)
-                                else if (win.libraryMode === "runs") {
-                                    win.selectedRun = modelData
-                                    win.selectedReport = modelData.goal + "\n\n" + modelData.body
-                                } else if (modelData.goal) {
+                                else if (win.libraryMode === "runs")
+                                    win.selectedReport = modelData
+                                else if (modelData.goal) {
                                     win.companionVisible = true
                                     if (companion.loadWorkflow(modelData))
                                         win.libraryVisible = false
                                 } else
-                                    win.selectedReport = modelData.body
+                                    win.selectedReport = modelData
                             }
                         }
                         Label { anchors.centerIn: parent; visible: libraryList.count === 0; text: qsTr("Nothing saved here yet.") }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: win.libraryMode === "reports" && Boolean(win.selectedReport)
+                        text: win.selectedReport?.title || ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 20
+                        font.weight: Font.DemiBold
                     }
                     ScrollView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: Boolean(win.selectedReport)
-                        TextArea { readOnly: true; textFormat: TextEdit.PlainText; text: win.selectedReport; wrapMode: TextEdit.Wrap }
+                        TextArea {
+                            readOnly: true
+                            selectByMouse: true
+                            textFormat: TextEdit.PlainText
+                            text: !win.selectedReport ? "" : (win.selectedReport.goal ? win.selectedReport.goal + "\n\n" : "")
+                                + win.selectedReport.body
+                            wrapMode: TextEdit.Wrap
+                        }
                     }
-                    RowLayout {
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
                         visible: Boolean(win.selectedReport)
-                        Button { text: qsTr("Copy report"); onClicked: workspace.copy(win.selectedReport) }
                         Button {
-                            visible: Boolean(win.selectedRun)
+                            text: qsTr("Copy report")
+                            onClicked: workspace.copy((win.selectedReport.goal ? win.selectedReport.goal + "\n\n" : "")
+                                + win.selectedReport.body)
+                        }
+                        Button {
+                            visible: win.libraryMode === "runs"
                             text: qsTr("Review and rerun")
                             onClicked: {
                                 win.companionVisible = true
-                                if (companion.loadWorkflow(win.selectedRun))
+                                if (companion.loadWorkflow(win.selectedReport))
                                     win.libraryVisible = false
                             }
                         }
                         Button {
-                            text: qsTr("Back to library")
-                            onClicked: {
-                                win.selectedReport = ""
-                                win.selectedRun = null
+                            visible: win.libraryMode === "reports"
+                            text: qsTr("Export")
+                            onClicked: reportFormats.open()
+                            Menu {
+                                id: reportFormats
+                                MenuItem { text: qsTr("Markdown"); onTriggered: win.exportSelectedReport(false) }
+                                MenuItem { text: qsTr("PDF"); onTriggered: win.exportSelectedReport(true) }
                             }
                         }
+                        Button {
+                            objectName: "continueReportChat"
+                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId)
+                            enabled: !companion.running
+                            text: qsTr("Continue chat")
+                            onClicked: win.openReportChat()
+                        }
+                        Button { text: qsTr("Back to library"); onClicked: win.selectedReport = null }
                     }
                 }
             }

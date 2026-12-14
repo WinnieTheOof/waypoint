@@ -47,9 +47,9 @@ public:
     Q_INVOKABLE void recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result);
     void saveMeetingReport(const QString &meetingId, const QString &title, const QString &body);
     void removeMeetingReport(const QString &meetingId);
-    Q_INVOKABLE void saveReport(const QString &title, const QString &body);
+    Q_INVOKABLE void saveReport(const QString &title, const QString &body, const QString &chatId = {});
     Q_INVOKABLE QString pageScript(const QVariantMap &action = {}, const QString &snapshot = {}) const;
-    Q_INVOKABLE QString exportReport(const QString &title, const QString &body) const;
+    Q_INVOKABLE QString exportReport(const QString &title, const QString &body, bool pdf = false) const;
     Q_INVOKABLE void copy(const QString &text) const;
 signals:
     void changed();

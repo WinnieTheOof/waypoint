@@ -20,6 +20,7 @@
 #include "backend.h"
 #include "chathistory.h"
 #include "meetings.h"
+#include "reportexport.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "theme.h"
@@ -313,6 +314,41 @@ private slots:
         ChatHistory reopened(path, true);
         QCOMPARE(reopened.search({}, false).size(), 1);
         QVERIFY(reopened.chat(first).isEmpty());
+    }
+
+    void reportsExportMarkdownAndPaginatedPdf() {
+        QTemporaryDir directory;
+        const auto markdown = directory.filePath("report.md");
+        const auto pdf = directory.filePath("report.pdf");
+        const QString title = "Cooler comparison";
+        const QString body = QString("## Evidence\n\n- Alpha costs 79 EUR.\n- Beta costs 99 EUR.\n\n")
+            + QString("The measured case clearance is 320 mm.\n\n").repeated(72) + "Concluding line for export.";
+        QVERIFY(ReportExport::write(markdown, title, body, false));
+        QFile textFile(markdown);
+        QVERIFY(textFile.open(QIODevice::ReadOnly));
+        QVERIFY(textFile.readAll().startsWith("# Cooler comparison\n\n## Evidence"));
+        QVERIFY(ReportExport::write(pdf, title, body, true));
+        QFile pdfFile(pdf);
+        QVERIFY(pdfFile.open(QIODevice::ReadOnly));
+        const auto bytes = pdfFile.readAll();
+        QVERIFY(bytes.startsWith("%PDF-"));
+        QVERIFY(bytes.endsWith("%%EOF\n"));
+        QVERIFY(bytes.count("/Type /Page\n") > 1);
+        QVERIFY(!ReportExport::write(directory.filePath("empty.pdf"), title, " ", true));
+        QVERIFY(!QFile::exists(directory.filePath("empty.pdf")));
+        QVERIFY(!ReportExport::write(directory.filePath("missing/report.pdf"), title, body, true));
+
+        const auto extractor = QStandardPaths::findExecutable("pdftotext");
+        if (!extractor.isEmpty()) {
+            QProcess process;
+            process.start(extractor, {pdf, "-"});
+            QVERIFY(process.waitForFinished(5000));
+            QCOMPARE(process.exitCode(), 0);
+            const auto text = process.readAllStandardOutput();
+            QVERIFY(text.contains("Cooler comparison"));
+            QVERIFY(text.contains("Alpha costs 79 EUR."));
+            QVERIFY(text.contains("Concluding line for export."));
+        }
     }
 
     void scheduledResearchSavesOneReportAndRestoresState() {
@@ -971,6 +1007,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Alpha cost 79 EUR."), 12000);
         QCOMPARE(chatHistory.chat(savedChat).value("turns").toList().size(), 4);
         QVERIFY(prompt->property("text").toString().isEmpty());
+        auto *saveReport = item(companion, "saveReport");
+        QVERIFY(saveReport && saveReport->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(saveReport, "click"));
+        QCOMPARE(workspace.reports().first().toMap().value("chatId").toString(), savedChat);
         QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
         prompt->setProperty("text", "Check chat separation");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
@@ -1011,6 +1051,26 @@ private slots:
         clickFirstChat(list);
         QTRY_VERIFY(resume->isVisible());
         clickItem(resume);
+        QTRY_COMPARE(companion->property("chatId").toString(), savedChat);
+        QVERIFY(!window->property("libraryVisible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        QVERIFY(QMetaObject::invokeMethod(window, "openChats"));
+        auto *section = item(window->contentItem(), "librarySection");
+        auto *libraryFilter = item(window->contentItem(), "libraryFilter");
+        auto *reportList = item(window->contentItem(), "libraryList");
+        auto *continueChat = item(window->contentItem(), "continueReportChat");
+        QVERIFY(section && libraryFilter && reportList && continueChat);
+        section->setProperty("currentIndex", 2);
+        QVERIFY(QMetaObject::invokeMethod(section, "activated", Q_ARG(int, 2)));
+        QTRY_VERIFY(libraryFilter->isVisible());
+        libraryFilter->setProperty("text", "cost 79 eur");
+        QTRY_COMPARE(reportList->property("count").toInt(), 1);
+        QQuickItem *reportRow = nullptr;
+        QTRY_VERIFY((reportRow = item(reportList, "libraryRow")) && reportRow->width() > 0 && reportRow->height() > 0
+                    && reportList->height() >= reportRow->height());
+        clickItem(reportRow);
+        QTRY_VERIFY(continueChat->isVisible() && continueChat->isEnabled() && continueChat->x() > 0);
+        clickItem(continueChat);
         QTRY_COMPARE(companion->property("chatId").toString(), savedChat);
         QVERIFY(!window->property("libraryVisible").toBool());
         if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_CHAT")) {
