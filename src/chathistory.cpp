@@ -1,0 +1,173 @@
+#include "chathistory.h"
+
+#include <QDateTime>
+#include <QUuid>
+#include <algorithm>
+
+namespace {
+QString threadKey(const QString &id) {
+    return "threads/" + id;
+}
+
+bool validId(const QString &id) {
+    const auto uuid = QUuid::fromString(id);
+    return !uuid.isNull() && id == uuid.toString(QUuid::WithoutBraces);
+}
+}
+
+ChatHistory::ChatHistory(const QString &path, bool enabled, QObject *parent)
+    : QObject(parent), settings(path, QSettings::IniFormat), enabled(enabled) {}
+
+QString ChatHistory::selected() const {
+    return enabled ? settings.value("selected").toString() : QString();
+}
+
+QVariantMap ChatHistory::chat(const QString &id) const {
+    if (!enabled || !validId(id))
+        return {};
+    return settings.value(threadKey(id)).toMap();
+}
+
+QVariantList ChatHistory::search(const QString &query, bool archived) const {
+    QVariantList matches;
+    if (!enabled)
+        return matches;
+
+    const auto text = query.trimmed();
+    for (const auto &key : settings.allKeys()) {
+        if (!key.startsWith("threads/"))
+            continue;
+        const auto entry = settings.value(key).toMap();
+        if (entry.value("archived").toBool() != archived)
+            continue;
+        const auto title = entry.value("title").toString();
+        const auto draft = entry.value("draft").toString();
+        if (!text.isEmpty() && !title.contains(text, Qt::CaseInsensitive) && !draft.contains(text, Qt::CaseInsensitive)) {
+            const auto turns = entry.value("turns").toList();
+            if (std::none_of(turns.cbegin(), turns.cend(), [&text](const QVariant &turn) {
+                    return turn.toMap().value("text").toString().contains(text, Qt::CaseInsensitive);
+                }))
+                continue;
+        }
+        matches.append(QVariantMap{
+            {"id", entry.value("id")}, {"title", title}, {"pinned", entry.value("pinned").toBool()},
+            {"updated", entry.value("updated")}
+        });
+    }
+    std::sort(matches.begin(), matches.end(), [](const QVariant &left, const QVariant &right) {
+        const auto a = left.toMap();
+        const auto b = right.toMap();
+        if (a.value("pinned") != b.value("pinned"))
+            return a.value("pinned").toBool();
+        if (a.value("updated") != b.value("updated"))
+            return a.value("updated").toLongLong() > b.value("updated").toLongLong();
+        return a.value("id").toString() < b.value("id").toString();
+    });
+    return matches;
+}
+
+QVariantMap ChatHistory::editableChat(const QString &id, const QString &firstText) const {
+    if (!enabled)
+        return {};
+    if (id.isEmpty())
+        return {{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"title", firstText.simplified().left(100)},
+                {"turns", QVariantList{}}, {"draft", QString()}, {"archived", false}, {"pinned", false}};
+    const auto entry = chat(id);
+    return entry.value("archived").toBool() ? QVariantMap{} : entry;
+}
+
+bool ChatHistory::select(const QString &id) {
+    if (!enabled)
+        return false;
+    if (!id.isEmpty()) {
+        const auto entry = chat(id);
+        if (entry.isEmpty() || entry.value("archived").toBool())
+            return false;
+    }
+    if (selected() == id)
+        return true;
+    settings.setValue("selected", id);
+    return sync();
+}
+
+QString ChatHistory::saveDraft(const QString &id, const QString &draft) {
+    if (id.isEmpty() && draft.trimmed().isEmpty())
+        return {};
+    auto entry = editableChat(id, draft);
+    if (entry.isEmpty())
+        return {};
+    if (entry.value("draft").toString() == draft)
+        return id;
+    entry["draft"] = draft.left(4000);
+    if (!entry.value("named").toBool() && entry.value("turns").toList().isEmpty() && !draft.trimmed().isEmpty())
+        entry["title"] = draft.simplified().left(100);
+    return save(entry) ? entry.value("id").toString() : QString();
+}
+
+QString ChatHistory::appendExchange(const QString &id, const QString &question, const QString &answer) {
+    if (question.trimmed().isEmpty() || answer.trimmed().isEmpty())
+        return {};
+    auto entry = editableChat(id, question);
+    if (entry.isEmpty())
+        return {};
+    auto turns = entry.value("turns").toList();
+    if (turns.isEmpty() && !entry.value("named").toBool())
+        entry["title"] = question.simplified().left(100);
+    turns.append(QVariantMap{{"role", "user"}, {"text", question.left(4000)}});
+    turns.append(QVariantMap{{"role", "assistant"}, {"text", answer.left(32000)}});
+    entry["turns"] = turns;
+    entry["draft"] = QString();
+    return save(entry) ? entry.value("id").toString() : QString();
+}
+
+bool ChatHistory::rename(const QString &id, const QString &title) {
+    auto entry = chat(id);
+    const auto name = title.simplified().left(100);
+    if (entry.isEmpty() || name.isEmpty())
+        return false;
+    entry["title"] = name;
+    entry["named"] = true;
+    return save(entry);
+}
+
+bool ChatHistory::setArchived(const QString &id, bool archived) {
+    auto entry = chat(id);
+    if (entry.isEmpty())
+        return false;
+    if (archived && selected() == id)
+        settings.remove("selected");
+    entry["archived"] = archived;
+    return save(entry);
+}
+
+bool ChatHistory::setPinned(const QString &id, bool pinned) {
+    auto entry = chat(id);
+    if (entry.isEmpty())
+        return false;
+    entry["pinned"] = pinned;
+    return save(entry);
+}
+
+bool ChatHistory::remove(const QString &id) {
+    if (chat(id).isEmpty())
+        return false;
+    if (selected() == id)
+        settings.remove("selected");
+    settings.remove(threadKey(id));
+    return sync();
+}
+
+bool ChatHistory::save(const QVariantMap &entry) {
+    auto updated = entry;
+    updated["updated"] = QDateTime::currentMSecsSinceEpoch();
+    settings.setValue(threadKey(entry.value("id").toString()), updated);
+    return sync();
+}
+
+bool ChatHistory::sync() {
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return false;
+    emit changed();
+    return true;
+}

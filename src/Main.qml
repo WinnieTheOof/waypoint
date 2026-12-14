@@ -47,6 +47,23 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function openChats() {
+        if (privateWindow)
+            return
+        libraryMode = "chats"
+        selectedReport = ""
+        selectedRun = null
+        librarySection.currentIndex = librarySection.indexOfValue("chats")
+        libraryVisible = true
+    }
+
+    function resumeChat(id) {
+        if (companion.openChat(id)) {
+            companionVisible = true
+            libraryVisible = false
+        }
+    }
+
     function dictateToCompanion() {
         if (privateWindow)
             return
@@ -250,6 +267,7 @@ ApplicationWindow {
             openMeetings()
             return
         }
+        companion.persistDraft()
         companion.cancel()
         meetings.cancelWork()
     }
@@ -257,6 +275,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+L"; onActivated: { addressField.forceActiveFocus(); addressField.selectAll() } }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: tabs.count > 1; onActivated: win.toggleSplit() }
     Shortcut { sequence: "Ctrl+J"; onActivated: win.companionVisible = !win.companionVisible }
+    Shortcut { sequence: "Ctrl+Shift+J"; enabled: !win.privateWindow; onActivated: win.openChats() }
     Shortcut { sequence: "Ctrl+Shift+M"; onActivated: win.openMeetings() }
     Shortcut { sequence: "Ctrl+T"; onActivated: win.openTab("", true, null) }
     Shortcut { sequence: "Ctrl+W"; onActivated: win.closeTab(win.activeIndex) }
@@ -569,7 +588,7 @@ ApplicationWindow {
                             { label: qsTr("Task history"), key: "runs" },
                             { label: qsTr("Routines"), key: "routines" },
                             { label: qsTr("Meetings"), key: "meetings" }
-                        ]
+                        ].concat(win.privateWindow ? [] : [{ label: qsTr("Chats"), key: "chats" }])
                         textRole: "label"
                         valueRole: "key"
                         onActivated: {
@@ -594,9 +613,16 @@ ApplicationWindow {
                         shell: win
                         visible: win.libraryMode === "meetings"
                     }
+                    ChatsPane {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        shell: win
+                        agent: companion
+                        visible: win.libraryMode === "chats"
+                    }
                     TextField {
                         id: libraryFilter
-                        visible: !win.selectedReport && win.libraryMode !== "routines" && win.libraryMode !== "meetings"
+                        visible: !win.selectedReport && !["routines", "meetings", "chats"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }
@@ -604,7 +630,7 @@ ApplicationWindow {
                         id: libraryList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: !win.selectedReport && win.libraryMode !== "routines" && win.libraryMode !== "meetings"
+                        visible: libraryFilter.visible
                         clip: true
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history

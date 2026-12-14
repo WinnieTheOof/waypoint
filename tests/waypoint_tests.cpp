@@ -18,6 +18,7 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "chathistory.h"
 #include "meetings.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
@@ -262,6 +263,56 @@ private slots:
         QVERIFY(restored.isBookmarked(page));
         restored.toggleBookmark(page, {});
         QVERIFY(!restored.isBookmarked(page));
+    }
+
+    void chatsRestoreSearchArchiveAndIsolateProfiles() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("chats.ini");
+        QString first;
+        QString second;
+        {
+            ChatHistory history(path, true);
+            first = history.saveDraft({}, "Catalog draft");
+            QVERIFY(!first.isEmpty());
+            QVERIFY(history.select(first));
+            QCOMPARE(history.appendExchange(first, "Compare coolers", "The 240 mm model costs 79 EUR."), first);
+            second = history.appendExchange({}, "Compare monitors", "The OLED model is available.");
+            QVERIFY(!second.isEmpty() && first != second);
+            QVERIFY(history.setPinned(first, true));
+            QVERIFY(history.rename(first, "Build shortlist"));
+            QCOMPARE(history.saveDraft(first, "Check case clearance"), first);
+        }
+        ChatHistory restored(path, true);
+        QCOMPARE(restored.selected(), first);
+        QCOMPARE(restored.chat(first).value("draft").toString(), QString("Check case clearance"));
+        QCOMPARE(restored.chat(first).value("turns").toList().size(), 2);
+        QCOMPARE(restored.search({}, false).first().toMap().value("id").toString(), first);
+        QCOMPARE(restored.search("SHORTLIST", false).size(), 1);
+        QCOMPARE(restored.search("79 eur", false).size(), 1);
+        QCOMPARE(restored.search("case clearance", false).size(), 1);
+        QCOMPARE(restored.search("OLED", false).first().toMap().value("id").toString(), second);
+        QVERIFY(restored.setArchived(first, true));
+        QVERIFY(restored.selected().isEmpty());
+        QVERIFY(!restored.select(first));
+        QVERIFY(restored.appendExchange(first, "Ignored", "Archived").isEmpty());
+        QVERIFY(restored.search("79 EUR", false).isEmpty());
+        QCOMPARE(restored.search("79 EUR", true).size(), 1);
+        QVERIFY(restored.setArchived(first, false));
+        QVERIFY(restored.select(first));
+        QVERIFY(restored.remove(first));
+        QVERIFY(restored.selected().isEmpty());
+        QVERIFY(restored.chat(first).isEmpty());
+        QVERIFY(restored.chat("../selected").isEmpty());
+        ChatHistory otherProfile(directory.filePath("other.ini"), true);
+        QVERIFY(otherProfile.chat(second).isEmpty());
+        ChatHistory privateWindow(path, false);
+        QVERIFY(privateWindow.chat(second).isEmpty());
+        QVERIFY(privateWindow.search({}, false).isEmpty());
+        QVERIFY(privateWindow.saveDraft({}, "Private draft").isEmpty());
+        QVERIFY(!privateWindow.remove(second));
+        ChatHistory reopened(path, true);
+        QCOMPARE(reopened.search({}, false).size(), 1);
+        QVERIFY(reopened.chat(first).isEmpty());
     }
 
     void scheduledResearchSavesOneReportAndRestoresState() {
@@ -709,6 +760,15 @@ private slots:
         ResearchGroup researchGroup;
 
         Workspace workspace(dir.filePath("workspace.ini"));
+        const auto chatsPath = dir.filePath("chats.ini");
+        QString savedChat;
+        {
+            ChatHistory earlierSession(chatsPath, true);
+            savedChat = earlierSession.appendExchange({}, "Compare fixture products", "Alpha is 79 EUR.");
+            QVERIFY(earlierSession.select(savedChat));
+            QCOMPARE(earlierSession.saveDraft(savedChat, "What did Alpha cost?"), savedChat);
+        }
+        ChatHistory chatHistory(chatsPath, true);
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
         Meetings meetings(workspace, dir.filePath("meetings"), true);
         QQmlApplicationEngine engine;
@@ -722,6 +782,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
         engine.rootContext()->setContextProperty("workspace", &workspace);
+        engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
         engine.rootContext()->setContextProperty("routineScheduler", &routines);
         engine.rootContext()->setContextProperty("meetings", &meetings);
         engine.rootContext()->setContextProperty("privateSession", false);
@@ -790,6 +851,15 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if input['question'] in ('What did Alpha cost?', 'Check chat separation'):\n"
+            "    if input['question'] == 'What did Alpha cost?':\n"
+            "        assert json.loads(input['previous_turns'])[-1]['text'] == 'Alpha is 79 EUR.'\n"
+            "        answer = 'Alpha cost 79 EUR.'\n"
+            "    else:\n"
+            "        assert not input['previous_turns']\n"
+            "        answer = 'New chat is separate.'\n"
+            "    output.write_text(json.dumps(dict(answer=answer)))\n"
+            "    sys.exit(0)\n"
             "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
             "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
             "    sys.exit(0)\n"
@@ -870,6 +940,66 @@ private slots:
         auto *prompt = item(window->contentItem(), "prompt");
         QVERIFY(companion);
         QVERIFY(prompt);
+        QCOMPARE(companion->property("chatId").toString(), savedChat);
+        QCOMPARE(prompt->property("text").toString(), QString("What did Alpha cost?"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Alpha cost 79 EUR."), 12000);
+        QCOMPARE(chatHistory.chat(savedChat).value("turns").toList().size(), 4);
+        QVERIFY(prompt->property("text").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        prompt->setProperty("text", "Check chat separation");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("New chat is separate."), 12000);
+        QVERIFY(companion->property("chatId").toString() != savedChat);
+
+        auto clickItem = [window](QQuickItem *control) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              control->mapToScene(QPointF(control->width() / 2, control->height() / 2)).toPoint());
+        };
+        auto clickFirstChat = [clickItem](QQuickItem *list) {
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = item(list, "chatRow")) && row->width() > 0 && row->height() > 0
+                        && list->height() >= row->height());
+            clickItem(row);
+        };
+        QTest::keyClick(window, Qt::Key_J, Qt::ControlModifier | Qt::ShiftModifier);
+        auto *filter = item(window->contentItem(), "chatFilter");
+        auto *list = item(window->contentItem(), "chatList");
+        auto *archive = item(window->contentItem(), "archiveChat");
+        auto *archived = item(window->contentItem(), "archivedChats");
+        auto *resume = item(window->contentItem(), "resumeChat");
+        QVERIFY(filter && list && archive && archived && resume);
+        QTRY_VERIFY(filter->isVisible());
+        filter->setProperty("text", "cost 79 eur");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        clickFirstChat(list);
+        QTRY_VERIFY(archive->isVisible());
+        clickItem(archive);
+        QTRY_COMPARE(list->property("count").toInt(), 0);
+        clickItem(archived);
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        clickFirstChat(list);
+        QTRY_VERIFY(archive->isVisible());
+        clickItem(archive);
+        clickItem(archived);
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        clickFirstChat(list);
+        QTRY_VERIFY(resume->isVisible());
+        clickItem(resume);
+        QTRY_COMPARE(companion->property("chatId").toString(), savedChat);
+        QVERIFY(!window->property("libraryVisible").toBool());
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_CHAT")) {
+            qputenv("PATH", savedPath);
+            prompt->setProperty("text", "What did the previous conversation report as Alpha's price? Reply with the amount and currency.");
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 45000);
+            const auto followUp = companion->property("resultText").toString();
+            QVERIFY2(followUp.contains("79") && (followUp.contains("EUR", Qt::CaseInsensitive) || followUp.contains("€")),
+                     qPrintable(companion->property("status").toString() + " " + followUp));
+            QCOMPARE(chatHistory.chat(savedChat).value("turns").toList().size(), 6);
+            qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        }
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
         prompt->setProperty("text", "Open the form, save marigold and return");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("operate"))));
         for (int step = 0; step < 5; ++step) {

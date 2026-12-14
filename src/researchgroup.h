@@ -13,7 +13,7 @@ public:
     bool busy() const { return running || primary.busy() || independent.busy(); }
     int completedCount() const { return int(primaryDone) + int(independentDone); }
 
-    Q_INVOKABLE void start(const QString &question);
+    Q_INVOKABLE void start(const QString &question, const QString &previousTurns = {}, const QString &instructions = {});
     Q_INVOKABLE void stop();
 
 signals:

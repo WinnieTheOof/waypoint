@@ -28,10 +28,95 @@ Rectangle {
     property int sourceGeneration: 0
     property int sourceTab: -1
     property var conversation: []
+    property string chatId: ""
+    property string chatTitle: ""
+    property bool loadingChat: false
     property var nextAction: null
     property var snapshot: null
     readonly property bool running: phase !== "idle"
     readonly property int actionLimit: 12
+    readonly property string workflowGoal: prompt.text.trim() || goal
+
+    function persistDraft() {
+        draftTimer.stop()
+        if (shell.privateWindow || (!chatId && !prompt.text.trim()))
+            return
+        const id = chatHistory.saveDraft(chatId, prompt.text)
+        if (!id) {
+            status = qsTr("Could not save this chat to the profile.")
+            return
+        }
+        if (id !== chatId) {
+            chatId = id
+            chatHistory.select(id)
+            chatTitle = chatHistory.chat(id).title
+        }
+    }
+
+    function openChat(id, saveCurrent = true) {
+        if (running || (shell.privateWindow && id))
+            return false
+        if (id && chatId === id)
+            return true
+        if (saveCurrent && draftTimer.running)
+            persistDraft()
+        draftTimer.stop()
+        if (!shell.privateWindow && !chatHistory.select(id))
+            return false
+
+        const entry = id ? chatHistory.chat(id) : {}
+        chatId = id
+        chatTitle = entry.title || ""
+        conversation = entry.turns || []
+        goal = conversation[conversation.length - 2]?.text || ""
+        resultText = conversation[conversation.length - 1]?.text || ""
+        status = ""
+        trace = []
+        suggestedUrl = ""
+        suggestedFind = ""
+        workflowMode = ""
+        sourceGeneration++
+        sourceDeadline.stop()
+        sourceTab = -1
+        sourceMessage = ""
+        attachedPages = []
+        includePage.checked = false
+        loadingChat = true
+        prompt.text = entry.draft || ""
+        loadingChat = false
+        return true
+    }
+
+    function startNewChat() {
+        if (openChat(""))
+            prompt.forceActiveFocus()
+    }
+
+    function previousTurns() {
+        const context = []
+        for (let i = conversation.length - 2; i >= Math.max(0, conversation.length - 6); i -= 2) {
+            const pair = [{ role: "user", text: conversation[i].text.slice(0, 1600) },
+                { role: "assistant", text: conversation[i + 1].text.slice(0, 2100) }]
+            if (JSON.stringify([...pair, ...context]).length > 12000)
+                break
+            context.unshift(...pair)
+        }
+        return context.length ? JSON.stringify(context) : ""
+    }
+
+    Component.onCompleted: {
+        if (!shell.privateWindow && chatHistory.selected)
+            openChat(chatHistory.selected)
+    }
+
+    Timer { id: draftTimer; interval: 450; onTriggered: pane.persistDraft() }
+    Connections {
+        target: chatHistory
+        function onChanged() {
+            if (pane.chatId)
+                pane.chatTitle = chatHistory.chat(pane.chatId).title || ""
+        }
+    }
 
     function loadWorkflow(entry) {
         if (running)
@@ -108,6 +193,8 @@ Rectangle {
         const text = prompt.text.trim()
         if (!text || running || backend.busy || researchGroup.busy || browserTeam.busy)
             return
+        if (draftTimer.running)
+            persistDraft()
         generation++
         workflowMode = ""
         mode = selectedMode
@@ -123,7 +210,7 @@ Rectangle {
         snapshot = null
         if (mode === "delegate") {
             phase = "delegated"
-            browserTeam.start(goal, shell.page ? String(shell.page.url) : "", runInstructions)
+            browserTeam.start(goal, shell.page ? String(shell.page.url) : "", runInstructions, previousTurns())
         } else if ((mode === "operate" || includePage.checked) && shell.page) {
             loadChecks = 0
             inspect()
@@ -210,7 +297,7 @@ Rectangle {
             phase = "research"
             snapshot = data
             status = qsTr("Researching primary and independent sources…")
-            researchGroup.start(goal)
+            researchGroup.start(goal, previousTurns(), runInstructions)
             return
         }
         phase = "thinking"
@@ -225,7 +312,7 @@ Rectangle {
             page: data?.url || "",
             content: data && mode !== "operate" ? data.text : "",
             sources: sourcePayload(),
-            previous_turns: mode === "operate" ? "" : JSON.stringify(conversation.slice(-6)),
+            previous_turns: previousTurns(),
             user_instructions: pane.runInstructions
         })
     }
@@ -323,8 +410,19 @@ Rectangle {
             trace = browserTeam.progress.map(entry => entry.name + " · " + entry.status)
         recordRun("finished", answer)
         resultText = answer
-        conversation = [...conversation, { role: "user", text: goal }, { role: "assistant", text: answer }].slice(-30)
+        conversation = [...conversation, { role: "user", text: goal }, { role: "assistant", text: answer }]
+        const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer)
+        if (id) {
+            chatId = id
+            chatHistory.select(id)
+            chatTitle = chatHistory.chat(id).title
+        }
+        loadingChat = true
+        prompt.clear()
+        loadingChat = false
         stopWith("")
+        if (!shell.privateWindow && !id)
+            status = qsTr("Could not save this chat to the profile.")
     }
 
     BrowseTeam {
@@ -380,6 +478,7 @@ Rectangle {
                 sources: [...reports, ...pane.sourcePayload()],
                 page: pane.snapshot?.url || "",
                 content: pane.snapshot?.text || "",
+                previous_turns: pane.previousTurns(),
                 user_instructions: pane.runInstructions
             })
         }
@@ -427,11 +526,22 @@ Rectangle {
                 font.weight: Font.DemiBold
             }
             ToolButton {
+                text: "+"
+                Accessible.name: qsTr("New chat")
+                enabled: !pane.running
+                onClicked: pane.startNewChat()
+            }
+            ToolButton {
                 text: "⋯"
                 Accessible.name: qsTr("Companion menu")
                 onClicked: companionMenu.open()
                 Menu {
                     id: companionMenu
+                    MenuItem {
+                        text: qsTr("Chat history")
+                        visible: !shell.privateWindow
+                        onTriggered: shell.openChats()
+                    }
                     MenuItem { text: qsTr("Instructions"); onTriggered: instructionsDialog.open() }
                     MenuItem {
                         text: qsTr("Dictate")
@@ -458,12 +568,12 @@ Rectangle {
                     }
                     MenuItem {
                         text: qsTr("Schedule as research")
-                        enabled: !pane.running && Boolean(prompt.text.trim()) && !shell.privateWindow
-                        onTriggered: shell.scheduleResearch(prompt.text)
+                        enabled: !pane.running && Boolean(pane.workflowGoal) && !shell.privateWindow
+                        onTriggered: shell.scheduleResearch(pane.workflowGoal)
                     }
                     MenuItem {
                         text: qsTr("Save workflow")
-                        enabled: !pane.running && Boolean(prompt.text.trim()) && !shell.privateWindow
+                        enabled: !pane.running && Boolean(pane.workflowGoal) && !shell.privateWindow
                         onTriggered: workflowDialog.open()
                     }
                 }
@@ -472,32 +582,51 @@ Rectangle {
         }
 
         Label {
-            visible: pane.running
+            visible: Boolean(text)
             Layout.fillWidth: true
-            text: pane.goal
+            text: pane.running ? pane.goal : pane.chatTitle
             textFormat: Text.PlainText
             elide: Text.ElideRight
             font.weight: Font.Medium
         }
 
         ScrollView {
+            id: transcriptScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
             clip: true
             TextArea {
+                objectName: "chatTranscript"
                 readOnly: true
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 background: null
-                text: pane.phase === "delegated" ? browserTeam.phase === "approval"
-                    ? browserTeam.summary + "\n\n" + browserTeam.assignments.map(entry =>
-                        entry.name + "\n" + entry.objective + "\n" + entry.url).join("\n\n")
-                    : browserTeam.progress.map(entry => entry.name + " · " + entry.status).join("\n")
-                    : (pane.trace.length ? pane.trace.map((s, i) => (i + 1) + ". " + s).join("\n") + "\n\n" : "")
-                    + (pane.resultText || (pane.running ? "" : qsTr("Ask a question, research a topic, or give the companion a task on the current page.")))
+                text: {
+                    const turns = pane.conversation.map(turn =>
+                        (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
+                    if (pane.phase === "delegated") {
+                        if (browserTeam.phase === "approval") {
+                            turns.push(browserTeam.summary, ...browserTeam.assignments.map(entry =>
+                                entry.name + "\n" + entry.objective + "\n" + entry.url))
+                        } else {
+                            turns.push(...browserTeam.progress.map(entry => entry.name + " · " + entry.status))
+                        }
+                    } else {
+                        turns.push(...pane.trace.map((step, index) => (index + 1) + ". " + step))
+                        if (pane.running && pane.resultText)
+                            turns.push(pane.resultText)
+                    }
+                    return turns.join("\n\n") || (pane.running ? ""
+                        : qsTr("Ask a question, research a topic, or give the companion a task on the current page."))
+                }
             }
+            onContentHeightChanged: Qt.callLater(() => {
+                const flickable = transcriptScroll.contentItem
+                if (flickable)
+                    flickable.contentY = Math.max(0, transcriptScroll.contentHeight - transcriptScroll.availableHeight)
+            })
         }
 
         RowLayout {
@@ -586,7 +715,12 @@ Rectangle {
             placeholderText: qsTr("What should the companion do?")
             wrapMode: TextEdit.Wrap
             textFormat: TextEdit.PlainText
-            onTextChanged: if (length > 4000) remove(4000, length)
+            onTextChanged: {
+                if (length > 4000)
+                    remove(4000, length)
+                if (!pane.loadingChat && !shell.privateWindow)
+                    draftTimer.restart()
+            }
         }
 
         CheckBox {
@@ -637,12 +771,12 @@ Rectangle {
         title: qsTr("Save workflow")
         standardButtons: Dialog.Save | Dialog.Cancel
         onOpened: {
-            workflowName.text = prompt.text.trim().split("\n")[0].slice(0, 100)
+            workflowName.text = pane.workflowGoal.split("\n")[0].slice(0, 100)
             workflowName.selectAll()
             workflowName.forceActiveFocus()
         }
         onAccepted: {
-            workspace.saveWorkflow(workflowName.text || prompt.text, prompt.text,
+            workspace.saveWorkflow(workflowName.text || pane.workflowGoal, pane.workflowGoal,
                 ["operate", "ask", "research", "delegate"][workflowType.currentIndex])
             pane.status = qsTr("Saved to Workflows.")
         }

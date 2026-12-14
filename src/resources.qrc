@@ -7,6 +7,7 @@
         <file alias="BrowseWorker.qml">BrowseWorker.qml</file>
         <file alias="research-page.js">research-page.js</file>
         <file alias="AgentPane.qml">AgentPane.qml</file>
+        <file alias="ChatsPane.qml">ChatsPane.qml</file>
         <file alias="page-agent.js">../chromium/page-agent.js</file>
         <file alias="Main.qml">Main.qml</file>
         <file alias="waypoint.svg">../share/waypoint.svg</file>

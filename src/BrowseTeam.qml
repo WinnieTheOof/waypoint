@@ -7,6 +7,7 @@ Item {
     visible: false
     property string phase: "idle"
     property string instructions: ""
+    property string previousTurns: ""
     property string goal: ""
     property string summary: ""
     property string status: ""
@@ -16,12 +17,13 @@ Item {
     signal completed(string answer)
     signal failed(string message)
 
-    function start(question, startingPage, userInstructions) {
+    function start(question, startingPage, userInstructions, context) {
         if (busy)
             return
         phase = "planning"
         goal = question
         instructions = userInstructions
+        previousTurns = context
         summary = ""
         progress = []
         assignments = []
@@ -30,6 +32,7 @@ Item {
             question: goal,
             browser_role: "plan",
             user_instructions: instructions,
+            previous_turns: previousTurns,
             page: startingPage || ""
         })
     }
@@ -88,6 +91,7 @@ Item {
                 + "actually visited. Separate confirmed findings from unknowns and identify failed research.\n\n"
                 + goal,
             user_instructions: instructions,
+            previous_turns: previousTurns,
             sources: JSON.stringify(findings)
         })
     }

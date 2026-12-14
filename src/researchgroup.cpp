@@ -15,7 +15,7 @@ ResearchGroup::ResearchGroup(QObject *parent) : QObject(parent) {
     });
 }
 
-void ResearchGroup::start(const QString &question) {
+void ResearchGroup::start(const QString &question, const QString &previousTurns, const QString &instructions) {
     if (busy() || question.trimmed().isEmpty())
         return;
     running = true;
@@ -24,11 +24,15 @@ void ResearchGroup::start(const QString &question) {
     primary.askWithContext({
         {"question", "Find first-party evidence and original sources for this research task. "
                      "Report direct links and information unavailable to the public.\n\n" + question},
+        {"previous_turns", previousTurns},
+        {"user_instructions", instructions},
         {"research", true}
     });
     independent.askWithContext({
         {"question", "Check independent sources for this research task. Look for discrepancies, "
                      "coverage gaps and relevant alternatives. Give direct links.\n\n" + question},
+        {"previous_turns", previousTurns},
+        {"user_instructions", instructions},
         {"research", true}
     });
 }
