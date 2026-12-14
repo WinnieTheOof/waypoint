@@ -1,0 +1,516 @@
+#include "meetings.h"
+
+#include "workspace.h"
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QUuid>
+#include <utility>
+#include <algorithm>
+
+namespace {
+bool writeFile(const QString &path, const QByteArray &contents) {
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() && file.commit();
+}
+
+QString privateSpeechPath(const QString &name) {
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath("speech/" + name);
+}
+
+bool hasAudio(const QString &path) {
+    // All Waypoint recordings are PCM wave files. A header alone is not a recording.
+    return QFileInfo(path).size() > 128;
+}
+}
+
+Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObject *parent)
+    : QObject(parent), workspace(store), root(directory),
+      settings(QDir(directory).filePath("meetings.ini"), QSettings::IniFormat), enabled(active) {
+    clock.setInterval(1000);
+    stopTimeout.setSingleShot(true);
+    stopTimeout.setInterval(4500);
+    connect(&clock, &QTimer::timeout, this, &Meetings::elapsedChanged);
+    connect(&stopTimeout, &QTimer::timeout, &process, &QProcess::terminate);
+    connect(&process, &QProcess::finished, this, &Meetings::mediaFinished);
+    connect(&process, &QProcess::started, this, [this] {
+        if (phase == "starting") {
+            segmentClock.start();
+            clock.start();
+            setPhase("recording", tr("Recording audio locally."));
+        } else if (phase == "stopping") {
+            process.write("q\n");
+        }
+    });
+    connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            stopTimeout.stop();
+            clock.stop();
+            if (captureActive() && !parts.isEmpty()) {
+                setPhase("paused", tr("Could not resume FFmpeg. Save the recorded sections or try again."));
+                return;
+            }
+            updateRecord("state", "interrupted");
+            setPhase("idle", tr("Could not start %1. Check that it is installed.").arg(process.program()));
+        }
+    });
+    connect(&enumerate, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        if (status != QProcess::NormalExit || code != 0) {
+            message = tr("Could not list audio devices. Check the PipeWire or PulseAudio session.");
+            emit changed();
+            return;
+        }
+        audioDevices.clear();
+        const auto sources = QJsonDocument::fromJson(enumerate.readAllStandardOutput()).array();
+        for (const auto &source : sources) {
+            const auto row = source.toObject();
+            const auto name = row.value("name").toString();
+            if (!name.isEmpty())
+                audioDevices.append(QVariantMap{
+                    {"name", name}, {"description", row.value("description").toString(name)},
+                    {"monitor", name.endsWith(".monitor") || row.value("monitor_of_sink").isString()}
+                });
+        }
+        emit changed();
+    });
+    connect(&enumerate, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            message = tr("Could not start pactl to list audio devices.");
+            emit changed();
+        }
+    });
+
+    connect(&summaryBackend, &Backend::completed, this, [this] {
+        if (phase != "summarizing")
+            return;
+        if (!summaryBackend.succeeded()) {
+            setPhase("idle", summaryBackend.answer());
+            return;
+        }
+        if (!summaryParts.isEmpty() || summaryNotes.size() > 0) {
+            if (summaryNotes.size() > 0 && summaryParts.isEmpty() && pendingStop == "synthesis") {
+                summaryParts.clear();
+                summaryNotes = {};
+            } else {
+                summaryNotes.append(summaryBackend.answer().left(1600));
+                continueSummary();
+                return;
+            }
+        }
+        const auto answer = summaryBackend.answer();
+        updateRecord("summary", answer);
+        workspace.saveReport(records[indexOf(selected)].toMap().value("title").toString(), answer);
+        setPhase("idle", tr("Meeting notes saved to Reports."));
+    });
+
+    if (enabled) {
+        records = settings.value("records").toList();
+        bool repaired = false;
+        for (auto &entry : records) {
+            auto record = entry.toMap();
+            if (record.value("state") == "capturing") {
+                record["state"] = hasAudio(QDir(directoryFor(record.value("id").toString())).filePath("audio.wav"))
+                    ? "saved" : "interrupted";
+                entry = record;
+                repaired = true;
+            }
+        }
+        if (repaired)
+            saveRecords();
+    }
+}
+
+QString Meetings::modelPath() const {
+    const auto bundled = privateSpeechPath("model.bin");
+    return settings.value("model", QFileInfo::exists(bundled) ? bundled : QString()).toString();
+}
+
+void Meetings::setModelPath(const QString &path) {
+    if (!enabled)
+        return;
+    settings.setValue("model", path.trimmed());
+    emit changed();
+}
+
+bool Meetings::captureActive() const {
+    return phase == "starting" || phase == "recording" || phase == "paused" ||
+        phase == "stopping" || phase == "saving";
+}
+
+int Meetings::elapsed() const {
+    return elapsedSeconds + (phase == "recording" && segmentClock.isValid() ? int(segmentClock.elapsed() / 1000) : 0);
+}
+
+qsizetype Meetings::indexOf(const QString &id) const {
+    for (qsizetype index = 0; index < records.size(); ++index)
+        if (!id.isEmpty() && records[index].toMap().value("id") == id)
+            return index;
+    return -1;
+}
+
+QString Meetings::directoryFor(const QString &id) const {
+    return QDir(root).filePath(id);
+}
+
+void Meetings::setPhase(const QString &next, const QString &status) {
+    phase = next;
+    message = status;
+    emit changed();
+    emit elapsedChanged();
+}
+
+bool Meetings::createRecord(const QString &title) {
+    if (!enabled || phase != "idle" || process.state() != QProcess::NotRunning || summaryBackend.busy())
+        return false;
+    const auto id = QUuid::createUuid().toString(QUuid::Id128);
+    if (!QDir().mkpath(directoryFor(id))) {
+        setPhase("idle", tr("Could not create the meeting directory."));
+        return false;
+    }
+    selected = id;
+    elapsedSeconds = 0;
+    parts.clear();
+    records.prepend(QVariantMap{
+        {"id", id}, {"title", title.trimmed().isEmpty() ? tr("Meeting") : title.simplified().left(160)},
+        {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}, {"state", "capturing"}
+    });
+    saveRecords();
+    return true;
+}
+
+void Meetings::updateRecord(const QString &key, const QVariant &value) {
+    const auto index = indexOf(selected);
+    if (index < 0)
+        return;
+    auto record = records[index].toMap();
+    record.insert(key, value);
+    records[index] = record;
+    saveRecords();
+}
+
+void Meetings::saveRecords() {
+    settings.setValue("records", records);
+    settings.sync();
+    emit changed();
+}
+
+void Meetings::refreshDevices() {
+    if (!enabled || enumerate.state() != QProcess::NotRunning)
+        return;
+    enumerate.start("pactl", {"-f", "json", "list", "sources"});
+}
+
+void Meetings::start(const QString &title, const QString &microphone, const QString &monitor) {
+    if (!enabled || phase != "idle")
+        return;
+    QStringList sources;
+    for (const auto &choice : {microphone, monitor}) {
+        if (choice.isEmpty() || sources.contains(choice))
+            continue;
+        const auto found = std::find_if(audioDevices.begin(), audioDevices.end(), [&](const QVariant &entry) {
+            return entry.toMap().value("name").toString() == choice;
+        });
+        if (found == audioDevices.end()) {
+            setPhase("idle", tr("Refresh the audio devices and select an available source."));
+            return;
+        }
+        sources.append(choice);
+    }
+    if (sources.isEmpty()) {
+        setPhase("idle", tr("Choose a microphone or desktop audio device."));
+        return;
+    }
+    if (createRecord(title)) {
+        captureSources = sources;
+        updateRecord("channels", captureSources.size());
+        startPart();
+    }
+}
+
+void Meetings::startPart() {
+    partFile = QString("part-%1.wav").arg(parts.size(), 4, 10, QLatin1Char('0'));
+    QStringList arguments{"-hide_banner", "-loglevel", "error", "-y", "-stdin"};
+    for (const auto &source : captureSources)
+        arguments << "-thread_queue_size" << "512" << "-f" << "pulse" << "-i" << source;
+    if (captureSources.size() == 2)
+        arguments << "-filter_complex"
+                  << "[0:a]aresample=16000,aformat=channel_layouts=mono[mic];"
+                     "[1:a]aresample=16000,aformat=channel_layouts=mono[desktop];"
+                     "[mic][desktop]amerge=inputs=2[mix]"
+                  << "-map" << "[mix]";
+    arguments << "-vn" << "-ac" << QString::number(captureSources.size()) << "-ar" << "16000"
+              << "-c:a" << "pcm_s16le" << partFile;
+    pendingStop.clear();
+    setPhase("starting", tr("Opening the audio devices…"));
+    startMedia("ffmpeg", arguments);
+}
+
+void Meetings::pause() {
+    if (phase == "recording")
+        stopPart("pause");
+}
+
+void Meetings::resume() {
+    if (phase == "paused")
+        startPart();
+}
+
+void Meetings::finishRecording() {
+    if (phase == "recording" || phase == "starting")
+        stopPart("finish");
+    else if (phase == "paused")
+        combineParts();
+}
+
+void Meetings::stopPart(const QString &next) {
+    pendingStop = next;
+    setPhase("stopping", tr("Closing the audio segment…"));
+    if (process.state() == QProcess::Running)
+        process.write("q\n");
+    stopTimeout.start();
+}
+
+void Meetings::combineParts() {
+    if (parts.isEmpty()) {
+        updateRecord("state", "interrupted");
+        setPhase("idle", tr("No audio was captured."));
+        return;
+    }
+    QByteArray list;
+    for (const auto &part : parts)
+        list += "file '" + part.toUtf8() + "'\n";
+    if (!writeFile(QDir(directoryFor(selected)).filePath("parts.txt"), list)) {
+        setPhase("paused", tr("Could not save the combined audio. The recorded sections are still available."));
+        return;
+    }
+    setPhase("saving", tr("Saving the recording…"));
+    startMedia("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1",
+                          "-i", "parts.txt", "-c", "copy", "audio.wav"});
+}
+
+void Meetings::importPath(const QString &path, const QString &title) {
+    importAudio(path.startsWith("file:") ? QUrl(path) : QUrl::fromLocalFile(path.trimmed()), title);
+}
+
+void Meetings::recover(const QString &id) {
+    if (!enabled || phase != "idle" || indexOf(id) < 0)
+        return;
+    const auto directory = QDir(directoryFor(id));
+    QStringList available;
+    for (const auto &name : directory.entryList({"part-*.wav"}, QDir::Files, QDir::Name))
+        if (QRegularExpression("^part-[0-9]+[.]wav$").match(name).hasMatch() && hasAudio(directory.filePath(name)))
+            available.append(name);
+    if (available.isEmpty()) {
+        setPhase("idle", tr("No recorded sections were found."));
+        return;
+    }
+    selected = id;
+    parts = available;
+    combineParts();
+}
+
+void Meetings::importAudio(const QUrl &file, const QString &title) {
+    if (!enabled || phase != "idle")
+        return;
+    const QFileInfo original(file.toLocalFile());
+    if (!file.isLocalFile() || !original.isFile() || !original.isReadable()) {
+        setPhase("idle", tr("Choose a readable local audio file."));
+        return;
+    }
+    if (!createRecord(title.trimmed().isEmpty() ? original.completeBaseName() : title))
+        return;
+    setPhase("importing", tr("Importing audio…"));
+    startMedia("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-nostdin", "-protocol_whitelist", "file,pipe",
+                          "-i", original.absoluteFilePath(), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                          "audio.wav"});
+}
+
+void Meetings::startMedia(const QString &program, const QStringList &arguments) {
+    cancelled = false;
+    process.setWorkingDirectory(directoryFor(selected));
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.start(program, arguments);
+}
+
+void Meetings::mediaFinished(int code, QProcess::ExitStatus exit) {
+    stopTimeout.stop();
+    const auto directory = QDir(directoryFor(selected));
+    const auto details = QString::fromLocal8Bit(process.readAllStandardError()).trimmed().right(500);
+    const bool success = exit == QProcess::NormalExit && code == 0;
+    if (phase == "recording" || phase == "stopping" || phase == "starting") {
+        clock.stop();
+        if (segmentClock.isValid())
+            elapsedSeconds += int(segmentClock.restart() / 1000);
+        segmentClock.invalidate();
+        if (hasAudio(directory.filePath(partFile)))
+            parts.append(partFile);
+        if (pendingStop == "finish")
+            combineParts();
+        else if (pendingStop == "pause" || !parts.isEmpty())
+            setPhase("paused", pendingStop == "pause" ? tr("Recording paused.")
+                : tr("Capture ended. The recorded sections can still be saved."));
+        else {
+            updateRecord("state", "interrupted");
+            setPhase("idle", details.isEmpty() ? tr("No audio was captured. Check the selected devices.") : details);
+        }
+        return;
+    }
+
+    if (phase == "saving" || phase == "importing") {
+        if (!success || !hasAudio(directory.filePath("audio.wav"))) {
+            if (phase == "saving")
+                setPhase("paused", tr("Could not combine the recording. The recorded sections are still available."));
+            else {
+                updateRecord("state", "interrupted");
+                setPhase("idle", cancelled ? tr("Audio import stopped.") : tr("Could not import the audio file."));
+            }
+            return;
+        }
+        updateRecord("state", "saved");
+        for (const auto &part : std::as_const(parts))
+            QFile::remove(directory.filePath(part));
+        QFile::remove(directory.filePath("parts.txt"));
+        parts.clear();
+        setPhase("idle", tr("Audio saved locally."));
+        return;
+    }
+
+    if (phase == "transcribing") {
+        QFile result(directory.filePath("draft-transcript.txt"));
+        if (!success || !result.open(QIODevice::ReadOnly)) {
+            setPhase("idle", cancelled ? tr("Transcription stopped.")
+                : tr("Local transcription failed. %1").arg(details));
+            return;
+        }
+        auto text = QString::fromUtf8(result.read(2000000)).trimmed();
+        result.close();
+        QFile::remove(result.fileName());
+        if (records.value(indexOf(selected)).toMap().value("channels").toInt() == 2) {
+            text.replace("(speaker 0)", tr("Microphone: "));
+            text.replace("(speaker 1)", tr("Desktop audio: "));
+            text.replace("(speaker ?)", tr("Mixed audio: "));
+        }
+        if (text.isEmpty() || !writeFile(directory.filePath("transcript.txt"), text.toUtf8())) {
+            setPhase("idle", tr("The speech engine returned no usable transcript."));
+            return;
+        }
+        updateRecord("state", "transcribed");
+        setPhase("idle", tr("Transcript ready."));
+    }
+}
+
+void Meetings::transcribe(const QString &id, const QString &language, const QString &terms) {
+    const auto directory = QDir(directoryFor(id));
+    if (!enabled || phase != "idle" || indexOf(id) < 0 || !hasAudio(directory.filePath("audio.wav")))
+        return;
+    const auto model = QFileInfo(modelPath());
+    if (!model.isFile() || !model.isReadable()) {
+        setPhase("idle", tr("Choose a readable whisper.cpp model file first."));
+        return;
+    }
+    const auto bundled = privateSpeechPath("whisper-cli");
+    const auto engine = qEnvironmentVariable("WAYPOINT_WHISPER_CLI",
+        QFileInfo(bundled).isExecutable() ? bundled : QStringLiteral("whisper-cli"));
+    if (QStandardPaths::findExecutable(engine).isEmpty()) {
+        setPhase("idle", tr("Install whisper-cli or set WAYPOINT_WHISPER_CLI to its executable."));
+        return;
+    }
+    const auto chosenLanguage = QRegularExpression("^(auto|[a-z]{2,3})$").match(language).hasMatch()
+        ? language : QStringLiteral("auto");
+    selected = id;
+    QFile::remove(directory.filePath("draft-transcript.txt"));
+    QStringList arguments{"-m", model.absoluteFilePath(), "-f", "audio.wav", "-l", chosenLanguage,
+                          "-otxt", "-of", "draft-transcript", "-np"};
+    if (records[indexOf(id)].toMap().value("channels").toInt() == 2)
+        arguments << "--diarize";
+    if (!terms.trimmed().isEmpty())
+        arguments << "--prompt" << terms.left(400);
+    setPhase("transcribing", tr("Transcribing locally…"));
+    startMedia(engine, arguments);
+}
+
+QString Meetings::transcript(const QString &id) const {
+    if (indexOf(id) < 0)
+        return {};
+    QFile file(QDir(directoryFor(id)).filePath("transcript.txt"));
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(2000000)) : QString();
+}
+
+void Meetings::play(const QString &id) const {
+    if (indexOf(id) >= 0) {
+        const auto path = QDir(directoryFor(id)).filePath("audio.wav");
+        if (hasAudio(path))
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    }
+}
+
+void Meetings::summarize(const QString &id) {
+    if (!enabled || phase != "idle" || summaryBackend.busy())
+        return;
+    const auto text = transcript(id);
+    if (text.isEmpty())
+        return;
+    if (text.size() > 260000) {
+        setPhase("idle", tr("This transcript is too large for one summary. Use an excerpt in the companion."));
+        return;
+    }
+    selected = id;
+    summaryParts.clear();
+    summaryNotes = {};
+    pendingStop.clear();
+    setPhase("summarizing", tr("Preparing meeting notes with Codex…"));
+    if (text.size() <= 12000) {
+        summaryBackend.askWithContext({
+            {"question", "Write meeting notes with a short summary, decisions, open questions and action items. "
+                         "Include owners or deadlines only if stated. Use only the transcript."},
+            {"content", text}
+        });
+        return;
+    }
+    qsizetype offset = 0;
+    while (offset < text.size()) {
+        auto length = std::min<qsizetype>(11000, text.size() - offset);
+        if (offset + length < text.size()) {
+            const auto newline = text.lastIndexOf('\n', offset + length);
+            if (newline > offset + 5000)
+                length = newline - offset + 1;
+        }
+        summaryParts.append(text.mid(offset, length));
+        offset += length;
+    }
+    continueSummary();
+}
+
+void Meetings::continueSummary() {
+    if (!summaryParts.isEmpty()) {
+        summaryBackend.askWithContext({
+            {"question", "Extract key decisions, action items, explicitly stated owners and dates, and open "
+                         "questions from this part of a meeting transcript. Keep under 250 words."},
+            {"content", summaryParts.takeFirst()}
+        });
+        return;
+    }
+    pendingStop = "synthesis";
+    summaryBackend.askWithContext({
+        {"question", "Combine these ordered notes from one meeting into a summary, decisions, "
+                     "open questions and action items. Do not invent owners or deadlines."},
+        {"sources", summaryNotes}
+    });
+}
+
+void Meetings::cancelWork() {
+    if (phase == "summarizing") {
+        setPhase("idle", tr("Meeting summary stopped."));
+        summaryBackend.stop();
+    } else if (phase == "importing" || phase == "transcribing") {
+        cancelled = true;
+        process.kill();
+    }
+}

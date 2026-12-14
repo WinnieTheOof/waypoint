@@ -74,6 +74,21 @@ Rectangle {
         })
     }
 
+    function attachMeeting(id, title, text) {
+        if (running) {
+            status = qsTr("Finish the current task before attaching a transcript.")
+            return
+        }
+        const key = "meeting:" + id
+        const others = attachedPages.filter(entry => entry.tabId !== key)
+        if (others.length >= 4) {
+            status = qsTr("Remove a source before attaching another.")
+            return
+        }
+        attachedPages = [...others, { tabId: key, title, page: "", text: text.slice(0, 12000) }]
+        status = text.length > 12000 ? qsTr("Attached the first part of the transcript.") : qsTr("Transcript attached.")
+    }
+
     function sourcePayload() {
         return attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
     }

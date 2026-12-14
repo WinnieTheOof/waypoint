@@ -1,0 +1,327 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: pane
+    required property var shell
+    property string selectedId: ""
+    readonly property var record: meetings.entries.find(entry => entry.id === selectedId)
+    readonly property bool idle: meetings.state === "idle"
+    readonly property string transcriptText: record?.state === "transcribed" ? meetings.transcript(record.id) : ""
+
+    spacing: 9
+
+    function openRecorder() {
+        meetings.refreshDevices()
+        recordDialog.open()
+    }
+
+    function meetingState(value) {
+        switch (value) {
+        case "transcribed": return qsTr("Transcript ready")
+        case "interrupted": return qsTr("Recording interrupted")
+        case "capturing": return qsTr("Recording")
+        default: return qsTr("Audio saved")
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        Label {
+            text: qsTr("Meetings")
+            font.pixelSize: 19
+            font.weight: Font.DemiBold
+            Layout.fillWidth: true
+        }
+        Button {
+            text: qsTr("Record")
+            visible: !shell.privateWindow
+            enabled: pane.idle
+            onClicked: pane.openRecorder()
+        }
+        Button {
+            text: qsTr("Import audio")
+            visible: !shell.privateWindow
+            enabled: pane.idle
+            onClicked: importDialog.open()
+        }
+        ToolButton {
+            text: qsTr("Speech settings")
+            visible: !shell.privateWindow
+            enabled: pane.idle
+            onClicked: modelDialog.open()
+        }
+    }
+
+    Label {
+        Layout.fillWidth: true
+        visible: Boolean(text)
+        text: shell.privateWindow ? qsTr("Use a regular browser profile to keep meeting recordings.")
+            : meetings.notice
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+    }
+
+    RowLayout {
+        visible: meetings.captureActive || ["importing", "transcribing", "summarizing"].includes(meetings.state)
+        Layout.fillWidth: true
+        Label {
+            visible: meetings.captureActive
+            text: qsTr("%1:%2").arg(Math.floor(meetings.elapsed / 60)).arg(("0" + meetings.elapsed % 60).slice(-2))
+            font.bold: true
+        }
+        Button { visible: meetings.state === "recording"; text: qsTr("Pause recording"); onClicked: meetings.pause() }
+        Button { visible: meetings.state === "paused"; text: qsTr("Resume recording"); onClicked: meetings.resume() }
+        Button {
+            visible: ["starting", "recording", "paused"].includes(meetings.state)
+            text: qsTr("Stop and save")
+            onClicked: meetings.finishRecording()
+        }
+        Button {
+            visible: !meetings.captureActive
+            text: qsTr("Cancel work")
+            onClicked: meetings.cancelWork()
+        }
+    }
+
+    ListView {
+        id: meetingList
+        Layout.fillWidth: true
+        Layout.fillHeight: !pane.record
+        Layout.preferredHeight: pane.record ? 119 : 220
+        clip: true
+        model: meetings.entries
+        delegate: ItemDelegate {
+            required property var modelData
+            width: meetingList.width
+            highlighted: modelData.id === pane.selectedId
+            text: qsTr("%1 · %2").arg(modelData.title).arg(pane.meetingState(modelData.state))
+            onClicked: pane.selectedId = modelData.id
+        }
+        Label {
+            anchors.centerIn: parent
+            visible: meetingList.count === 0 && !shell.privateWindow
+            text: qsTr("Record a meeting or import existing audio.")
+        }
+    }
+
+    Connections {
+        target: meetings
+        function onChanged() {
+            if (meetings.activeId && (!pane.selectedId || meetings.captureActive || meetings.state === "importing"))
+                pane.selectedId = meetings.activeId
+        }
+    }
+
+    RowLayout {
+        visible: Boolean(pane.record)
+        Layout.fillWidth: true
+        Button {
+            visible: pane.record?.state === "interrupted"
+            text: qsTr("Recover audio")
+            enabled: pane.idle
+            onClicked: meetings.recover(pane.selectedId)
+        }
+        Button {
+            visible: ["saved", "transcribed"].includes(pane.record?.state)
+            text: qsTr("Play")
+            onClicked: meetings.play(pane.selectedId)
+        }
+        Button {
+            visible: ["saved", "transcribed"].includes(pane.record?.state)
+            text: qsTr("Transcribe")
+            enabled: pane.idle
+            onClicked: transcribeDialog.open()
+        }
+        Button {
+            visible: Boolean(pane.transcriptText)
+            text: qsTr("Make notes")
+            enabled: pane.idle
+            onClicked: meetings.summarize(pane.selectedId)
+        }
+        Button {
+            visible: Boolean(pane.transcriptText)
+            text: qsTr("Attach transcript")
+            onClicked: shell.useMeetingTranscript(pane.selectedId, pane.record.title, pane.transcriptText)
+        }
+    }
+    TabBar {
+        id: detailMode
+        visible: Boolean(pane.transcriptText)
+        Layout.fillWidth: true
+        TabButton { text: qsTr("Transcript") }
+        TabButton { text: qsTr("Notes"); enabled: Boolean(pane.record?.summary) }
+    }
+    ScrollView {
+        visible: Boolean(pane.record)
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        contentWidth: availableWidth
+        clip: true
+        TextArea {
+            readOnly: true
+            selectByMouse: true
+            textFormat: TextEdit.PlainText
+            wrapMode: TextEdit.Wrap
+            text: detailMode.currentIndex === 1 && pane.record?.summary ? pane.record.summary : pane.transcriptText
+        }
+    }
+
+    Item {
+        visible: false
+        Layout.preferredHeight: 0
+
+        Dialog {
+            id: recordDialog
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            width: Math.min(440, shell.width - 30)
+            modal: true
+            title: qsTr("Record meeting")
+            standardButtons: Dialog.Cancel
+            ColumnLayout {
+                width: parent.width
+                TextField {
+                    id: titleField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Meeting title")
+                    maximumLength: 160
+                }
+                Label { text: qsTr("Microphone") }
+                ComboBox {
+                    id: mic
+                    Layout.fillWidth: true
+                    model: [{ name: "", description: qsTr("No microphone") }].concat(meetings.devices.filter(device => !device.monitor))
+                    textRole: "description"
+                    valueRole: "name"
+                }
+                Label { text: qsTr("Desktop audio output") }
+                ComboBox {
+                    id: monitor
+                    Layout.fillWidth: true
+                    model: [{ name: "", description: qsTr("No desktop audio") }].concat(meetings.devices.filter(device => device.monitor))
+                    textRole: "description"
+                    valueRole: "name"
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("The selected desktop output can include audio from other apps. Recording starts when you choose Start recording.")
+                }
+                Button {
+                    text: qsTr("Start recording")
+                    enabled: Boolean(mic.currentValue || monitor.currentValue) && pane.idle
+                    onClicked: {
+                        meetings.start(titleField.text, mic.currentValue, monitor.currentValue)
+                        recordDialog.close()
+                    }
+                }
+            }
+        }
+
+        Dialog {
+            id: importDialog
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            width: Math.min(440, shell.width - 30)
+            modal: true
+            title: qsTr("Import audio")
+            standardButtons: Dialog.Cancel
+            ColumnLayout {
+                width: parent.width
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Drop a local audio file here or enter its path.")
+                    wrapMode: Text.Wrap
+                }
+                DropArea {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 65
+                    Rectangle {
+                        anchors.fill: parent
+                        color: parent.containsDrag ? shell.edge : shell.surface
+                        border.color: shell.edge
+                        Label { anchors.centerIn: parent; text: qsTr("Drop audio here") }
+                    }
+                    onDropped: function(drop) {
+                        if (drop.hasUrls) {
+                            meetings.importAudio(drop.urls[0], "")
+                            importDialog.close()
+                            drop.acceptProposedAction()
+                        }
+                    }
+                }
+                TextField {
+                    id: audioPath
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Local audio file path")
+                    selectByMouse: true
+                }
+                Button {
+                    text: qsTr("Import")
+                    enabled: Boolean(audioPath.text.trim())
+                    onClicked: { meetings.importPath(audioPath.text, ""); importDialog.close() }
+                }
+            }
+        }
+
+        Dialog {
+            id: modelDialog
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            width: Math.min(440, shell.width - 30)
+            modal: true
+            title: qsTr("Speech settings")
+            standardButtons: Dialog.Save | Dialog.Cancel
+            onOpened: modelField.text = meetings.modelPath
+            onAccepted: meetings.modelPath = modelField.text
+            ColumnLayout {
+                width: parent.width
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Select a local whisper.cpp model for offline transcription.")
+                }
+                TextField {
+                    id: modelField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Model file path")
+                    selectByMouse: true
+                }
+            }
+        }
+
+        Dialog {
+            id: transcribeDialog
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            width: Math.min(440, shell.width - 30)
+            modal: true
+            title: qsTr("Transcribe audio")
+            standardButtons: Dialog.Cancel
+            ColumnLayout {
+                width: parent.width
+                Label { text: qsTr("Spoken language") }
+                ComboBox {
+                    id: language
+                    Layout.fillWidth: true
+                    model: [{ label: qsTr("Detect automatically"), key: "auto" }, { label: qsTr("Finnish"), key: "fi" },
+                        { label: qsTr("English"), key: "en" }, { label: qsTr("Swedish"), key: "sv" }]
+                    textRole: "label"
+                    valueRole: "key"
+                }
+                TextField {
+                    id: preferred
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Names or preferred terms")
+                    maximumLength: 400
+                }
+                Button {
+                    text: qsTr("Start transcription")
+                    onClicked: { meetings.transcribe(pane.selectedId, language.currentValue, preferred.text); transcribeDialog.close() }
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file alias="BrowserTab.qml">BrowserTab.qml</file>
+        <file alias="MeetingsPane.qml">MeetingsPane.qml</file>
         <file alias="RoutinesPane.qml">RoutinesPane.qml</file>
         <file alias="BrowseTeam.qml">BrowseTeam.qml</file>
         <file alias="BrowseWorker.qml">BrowseWorker.qml</file>

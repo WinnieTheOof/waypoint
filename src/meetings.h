@@ -1,0 +1,90 @@
+#pragma once
+
+#include "backend.h"
+#include <QElapsedTimer>
+#include <QProcess>
+#include <QSettings>
+#include <QTimer>
+#include <QUrl>
+
+class Workspace;
+
+class Meetings : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
+    Q_PROPERTY(QVariantList devices READ devices NOTIFY changed)
+    Q_PROPERTY(QString state READ state NOTIFY changed)
+    Q_PROPERTY(QString notice READ notice NOTIFY changed)
+    Q_PROPERTY(QString modelPath READ modelPath WRITE setModelPath NOTIFY changed)
+    Q_PROPERTY(QString activeId READ activeId NOTIFY changed)
+    Q_PROPERTY(bool captureActive READ captureActive NOTIFY changed)
+    Q_PROPERTY(int elapsed READ elapsed NOTIFY elapsedChanged)
+
+public:
+    Meetings(Workspace &workspace, const QString &directory, bool enabled, QObject *parent = nullptr);
+    QVariantList entries() const { return records; }
+    QVariantList devices() const { return audioDevices; }
+    QString state() const { return phase; }
+    QString notice() const { return message; }
+    QString modelPath() const;
+    void setModelPath(const QString &path);
+    QString activeId() const { return selected; }
+    bool captureActive() const;
+    int elapsed() const;
+
+    Q_INVOKABLE void refreshDevices();
+    Q_INVOKABLE void start(const QString &title, const QString &microphone, const QString &monitor);
+    Q_INVOKABLE void pause();
+    Q_INVOKABLE void resume();
+    Q_INVOKABLE void finishRecording();
+    Q_INVOKABLE void importAudio(const QUrl &file, const QString &title);
+    Q_INVOKABLE void importPath(const QString &path, const QString &title);
+    Q_INVOKABLE void recover(const QString &id);
+    Q_INVOKABLE void transcribe(const QString &id, const QString &language, const QString &terms);
+    Q_INVOKABLE QString transcript(const QString &id) const;
+    Q_INVOKABLE void play(const QString &id) const;
+    Q_INVOKABLE void summarize(const QString &id);
+    Q_INVOKABLE void cancelWork();
+
+signals:
+    void changed();
+    void elapsedChanged();
+
+private:
+    Workspace &workspace;
+    QString root;
+    QSettings settings;
+    QProcess process;
+    QProcess enumerate;
+    Backend summaryBackend;
+    QTimer clock;
+    QTimer stopTimeout;
+    QElapsedTimer segmentClock;
+    QVariantList records;
+    QVariantList audioDevices;
+    QString selected;
+    QString phase = "idle";
+    QString message;
+    QStringList captureSources;
+    QStringList parts;
+    QString partFile;
+    QString pendingStop;
+    int elapsedSeconds = 0;
+    bool enabled;
+    bool cancelled = false;
+    QStringList summaryParts;
+    QJsonArray summaryNotes;
+
+    qsizetype indexOf(const QString &id) const;
+    QString directoryFor(const QString &id) const;
+    bool createRecord(const QString &title);
+    void updateRecord(const QString &key, const QVariant &value);
+    void saveRecords();
+    void setPhase(const QString &next, const QString &status);
+    void startPart();
+    void stopPart(const QString &next);
+    void combineParts();
+    void mediaFinished(int code, QProcess::ExitStatus exit);
+    void startMedia(const QString &program, const QStringList &arguments);
+    void continueSummary();
+};

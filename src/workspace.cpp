@@ -128,6 +128,20 @@ QString Workspace::researchScript() const {
     return script.open(QIODevice::ReadOnly) ? QString::fromUtf8(script.readAll()) : QString();
 }
 
+bool Workspace::isMeetingPage(const QUrl &url) const {
+    if (url.scheme() != "https" || !isWebUrl(url))
+        return false;
+    const auto host = url.host();
+    const auto path = url.path();
+    if (host == "meet.google.com")
+        return QRegularExpression(R"(^/[a-z]{3}-[a-z]{4}-[a-z]{3}/?$)").match(path).hasMatch();
+    if (host == "zoom.us" || host.endsWith(".zoom.us"))
+        return QRegularExpression(R"(^/(j|wc/join)/[0-9]+)").match(path).hasMatch();
+    if (host == "teams.microsoft.com" || host == "teams.live.com")
+        return path.startsWith("/l/meetup-join/") || path.startsWith("/meet/");
+    return false;
+}
+
 bool Workspace::isWebUrl(const QUrl &url) const {
     return url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
         && (url.scheme() == "https" || url.scheme() == "http");

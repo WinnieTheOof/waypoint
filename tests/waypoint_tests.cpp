@@ -18,6 +18,7 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "meetings.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "theme.h"
@@ -310,6 +311,154 @@ private slots:
         QCOMPARE(reopened.routines().first().toMap().value("next"), recurring.value("next"));
     }
 
+    void recognizesMeetingLinks() {
+        QTemporaryDir directory;
+        Workspace workspace(directory.filePath("workspace.ini"));
+        QVERIFY(workspace.isMeetingPage(QUrl("https://meet.google.com/abc-defg-hij")));
+        QVERIFY(workspace.isMeetingPage(QUrl("https://company.zoom.us/j/1234")));
+        QVERIFY(workspace.isMeetingPage(QUrl("https://teams.microsoft.com/l/meetup-join/fixture")));
+        QVERIFY(!workspace.isMeetingPage(QUrl("https://notzoom.us/j/1234")));
+        QVERIFY(!workspace.isMeetingPage(QUrl("https://meet.google.com/landing")));
+    }
+
+    void meetingCapturePausesResumesAndCombinesAudio() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+        QVERIFY(!ffmpeg.isEmpty());
+        const auto pulse = directory.filePath("pactl");
+        QVERIFY(write(pulse, "#!/bin/sh\nprintf '%s' '[{\"name\":\"fixture-mic\",\"description\":\"Test microphone\"},"
+                             "{\"name\":\"fixture-output.monitor\",\"description\":\"Test output\"}]'\n"));
+        QVERIFY(QFile::setPermissions(pulse, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto capture = directory.filePath("ffmpeg");
+        QVERIFY(write(capture, QByteArray("#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "args = sys.argv[1:]\n"
+            "for index in range(len(args) - 3):\n"
+            "    if args[index:index+3] == ['-f', 'pulse', '-i']:\n"
+            "        args[index+1] = 'lavfi'\n"
+            "        args[index+3] = 'sine=frequency=600'\n"
+            "if 'lavfi' in args:\n"
+            "    args.insert(0, '-re')\n"
+            "binary = ") + QJsonDocument(QJsonArray{ffmpeg}).toJson(QJsonDocument::Compact).mid(1).chopped(1)
+            + "\nos.execv(binary, [binary] + args)\n"));
+        QVERIFY(QFile::setPermissions(capture, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto savedPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([&] { qputenv("PATH", savedPath); });
+        qputenv("PATH", directory.path().toUtf8() + ":" + savedPath);
+
+        Workspace workspace(directory.filePath("workspace.ini"));
+        const auto data = directory.filePath("meetings");
+        Meetings meetings(workspace, data, true);
+        meetings.refreshDevices();
+        QTRY_COMPARE(meetings.devices().size(), 2);
+        meetings.start("Synthetic capture", "fixture-mic", "fixture-output.monitor");
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        QTest::qWait(350);
+        meetings.pause();
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("paused"), 6500);
+        const auto first = QDir(data).filePath(meetings.activeId() + "/part-0000.wav");
+        QVERIFY(QFileInfo(first).size() > 128);
+        const auto savedSize = QFileInfo(first).size();
+        QTest::qWait(150);
+        QCOMPARE(QFileInfo(first).size(), savedSize);
+        meetings.resume();
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        QTest::qWait(350);
+        meetings.finishRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
+        QCOMPARE(meetings.entries().first().toMap().value("state").toString(), QString("saved"));
+        const auto finalAudio = QDir(data).filePath(meetings.activeId() + "/audio.wav");
+        QVERIFY(QFileInfo(finalAudio).size() > savedSize);
+        QFile wave(finalAudio);
+        QVERIFY(wave.open(QIODevice::ReadOnly));
+        const auto header = wave.read(32);
+        QCOMPARE(header.mid(0, 4), QByteArray("RIFF"));
+        QCOMPARE(static_cast<unsigned char>(header.at(22)), 2);
+        QVERIFY(!QFileInfo::exists(first));
+    }
+
+    void meetingsImportTranscribeAndSaveNotes() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto audio = directory.filePath("fixture.wav");
+        const auto realAudio = qEnvironmentVariable("WAYPOINT_SPEECH_FIXTURE");
+        const bool realSpeech = !realAudio.isEmpty();
+        if (!realSpeech) {
+            QProcess generator;
+            generator.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                      "sine=frequency=600:duration=1", "-ac", "1", audio});
+            QVERIFY(generator.waitForFinished(7000));
+            QCOMPARE(generator.exitCode(), 0);
+        }
+
+        const auto speech = directory.filePath("whisper-cli");
+        const auto model = realSpeech ? qEnvironmentVariable("WAYPOINT_SPEECH_MODEL") : directory.filePath("model.bin");
+        QVERIFY(!model.isEmpty());
+        if (!realSpeech) {
+            QVERIFY(write(model, "fake model"));
+            QVERIFY(write(speech,
+                "#!/usr/bin/env python3\n"
+                "import sys, wave\n"
+                "from pathlib import Path\n"
+                "with wave.open('audio.wav') as audio:\n"
+                "    assert audio.getframerate() == 16000 and audio.getnchannels() == 1\n"
+                "assert sys.argv[sys.argv.index('-l') + 1] == 'en'\n"
+                "assert sys.argv[sys.argv.index('--prompt') + 1] == 'Project Juniper'\n"
+                "Path('draft-transcript.txt').write_text('Project Juniper is ready. Sam owns the next review.')\n"));
+            QVERIFY(QFile::setPermissions(speech, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        }
+
+        const auto codex = directory.filePath("codex");
+        QVERIFY(write(codex,
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "request = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
+            "assert request['page_text'].strip()\n"
+            "Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text(json.dumps(dict(answer='Fixture meeting notes.')))\n"));
+        QVERIFY(QFile::setPermissions(codex, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto savedPath = qgetenv("PATH");
+        const bool engineWasSet = qEnvironmentVariableIsSet("WAYPOINT_WHISPER_CLI");
+        const auto oldEngine = qgetenv("WAYPOINT_WHISPER_CLI");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", savedPath);
+            if (engineWasSet)
+                qputenv("WAYPOINT_WHISPER_CLI", oldEngine);
+            else
+                qunsetenv("WAYPOINT_WHISPER_CLI");
+        });
+        qputenv("PATH", directory.path().toUtf8() + ":" + savedPath);
+        if (!realSpeech)
+            qputenv("WAYPOINT_WHISPER_CLI", speech.toUtf8());
+
+        Workspace workspace(directory.filePath("workspace.ini"));
+        const auto data = directory.filePath("meetings");
+        QString id;
+        {
+            Meetings meetings(workspace, data, true);
+            meetings.setModelPath(model);
+            meetings.importAudio(QUrl::fromLocalFile(realSpeech ? realAudio : audio), "Verification meeting");
+            QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
+            QVERIFY2(!meetings.entries().isEmpty(), qPrintable(meetings.notice()));
+            id = meetings.activeId();
+            QCOMPARE(meetings.entries().first().toMap().value("state").toString(), QString("saved"));
+            meetings.transcribe(id, "en", realSpeech ? QString() : QString("Project Juniper"));
+            QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 35000);
+            auto words = meetings.transcript(id);
+            if (realSpeech)
+                QVERIFY2(words.contains("country", Qt::CaseInsensitive), qPrintable(meetings.notice() + " " + words));
+            else
+                QVERIFY2(words.contains("Sam owns"), qPrintable(meetings.notice()));
+            meetings.summarize(id);
+            QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, 7000);
+            QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Fixture meeting notes."));
+        }
+        Meetings reopened(workspace, data, true);
+        QVERIFY(!reopened.transcript(id).isEmpty());
+        QCOMPARE(reopened.entries().first().toMap().value("summary").toString(), QString("Fixture meeting notes."));
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -508,6 +657,7 @@ private slots:
 
         Workspace workspace(dir.filePath("workspace.ini"));
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
+        Meetings meetings(workspace, dir.filePath("meetings"), false);
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -520,6 +670,7 @@ private slots:
         engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
         engine.rootContext()->setContextProperty("workspace", &workspace);
         engine.rootContext()->setContextProperty("routineScheduler", &routines);
+        engine.rootContext()->setContextProperty("meetings", &meetings);
         engine.rootContext()->setContextProperty("privateSession", true);
         engine.rootContext()->setContextProperty("profileName", "test");
         engine.rootContext()->setContextProperty("startupPages", QStringList());

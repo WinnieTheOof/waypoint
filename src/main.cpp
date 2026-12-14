@@ -19,6 +19,7 @@
 #include "backend.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
+#include "meetings.h"
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
@@ -76,6 +77,7 @@ int main(int argc, char *argv[]) {
     ResearchGroup researchGroup;
     Workspace workspace(profileDirectory + "/workspace.ini");
     RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
+    Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -85,6 +87,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
     engine.rootContext()->setContextProperty("workspace", &workspace);
     engine.rootContext()->setContextProperty("routineScheduler", &routines);
+    engine.rootContext()->setContextProperty("meetings", &meetings);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
     engine.rootContext()->setContextProperty("profileName", profileName);
     engine.rootContext()->setContextProperty("startupPages", arguments.positionalArguments());

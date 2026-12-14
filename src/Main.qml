@@ -39,10 +39,25 @@ ApplicationWindow {
     readonly property color surface: theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
     readonly property color edge: Qt.alpha(theme.foreground, 0.16)
 
+    function openMeetings() {
+        libraryMode = "meetings"
+        selectedReport = ""
+        selectedRun = null
+        librarySection.currentIndex = librarySection.indexOfValue("meetings")
+        libraryVisible = true
+    }
+
+    function useMeetingTranscript(id, title, text) {
+        companionVisible = true
+        companion.attachMeeting(id, title, text)
+    }
+
     function scheduleResearch(question) {
         if (privateWindow)
             return
         libraryMode = "routines"
+        selectedReport = ""
+        selectedRun = null
         librarySection.currentIndex = librarySection.indexOfValue("routines")
         libraryVisible = true
         routinesPane.openDraft(question)
@@ -213,7 +228,15 @@ ApplicationWindow {
         if (!tabs.count)
             openTab("", true, null)
     }
-    onClosing: companion.cancel()
+    onClosing: function(event) {
+        if (meetings.captureActive) {
+            event.accepted = false
+            openMeetings()
+            return
+        }
+        companion.cancel()
+        meetings.cancelWork()
+    }
 
     Shortcut { sequence: "Ctrl+L"; onActivated: { addressField.forceActiveFocus(); addressField.selectAll() } }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: tabs.count > 1; onActivated: win.toggleSplit() }
@@ -349,6 +372,11 @@ ApplicationWindow {
                         highlighted: win.splitVisible
                         onClicked: win.toggleSplit()
                     }
+                    ToolButton {
+                        visible: meetings.captureActive
+                        text: "● " + qsTr("Meeting")
+                        onClicked: win.openMeetings()
+                    }
                     ToolButton { text: "+"; Accessible.name: qsTr("New tab"); onClicked: win.openTab("", true, null) }
                 }
             }
@@ -390,6 +418,26 @@ ApplicationWindow {
                 }
                 ToolButton { text: qsTr("Library"); onClicked: win.libraryVisible = !win.libraryVisible }
                 ToolButton { text: qsTr("Companion"); highlighted: win.companionVisible; onClicked: win.companionVisible = !win.companionVisible }
+            }
+
+            RowLayout {
+                visible: !win.privateWindow && !win.libraryVisible && meetings.state === "idle" &&
+                    Boolean(win.page && workspace.isMeetingPage(win.page.url))
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Meeting page")
+                    elide: Text.ElideRight
+                }
+                Button {
+                    text: qsTr("Set up recording")
+                    onClicked: {
+                        win.openMeetings()
+                        meetingsPane.openRecorder()
+                    }
+                }
             }
 
             RowLayout {
@@ -502,7 +550,8 @@ ApplicationWindow {
                             { label: qsTr("Reports"), key: "reports" },
                             { label: qsTr("Workflows"), key: "workflows" },
                             { label: qsTr("Task history"), key: "runs" },
-                            { label: qsTr("Routines"), key: "routines" }
+                            { label: qsTr("Routines"), key: "routines" },
+                            { label: qsTr("Meetings"), key: "meetings" }
                         ]
                         textRole: "label"
                         valueRole: "key"
@@ -520,9 +569,16 @@ ApplicationWindow {
                         privateWindow: win.privateWindow
                         visible: win.libraryMode === "routines"
                     }
+                    MeetingsPane {
+                        id: meetingsPane
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        shell: win
+                        visible: win.libraryMode === "meetings"
+                    }
                     TextField {
                         id: libraryFilter
-                        visible: !win.selectedReport && win.libraryMode !== "routines"
+                        visible: !win.selectedReport && win.libraryMode !== "routines" && win.libraryMode !== "meetings"
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }
@@ -530,7 +586,7 @@ ApplicationWindow {
                         id: libraryList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: !win.selectedReport && win.libraryMode !== "routines"
+                        visible: !win.selectedReport && win.libraryMode !== "routines" && win.libraryMode !== "meetings"
                         clip: true
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history
