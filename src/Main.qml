@@ -69,6 +69,13 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function openTaskHistory() {
+        libraryMode = "runs"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("runs")
+        libraryVisible = true
+    }
+
     function resumeChat(id) {
         if (companion.openChat(id)) {
             companionVisible = true
@@ -192,6 +199,15 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: workspace
+        function onSavedDelegationsChanged() {
+            const id = win.selectedReport?.planId
+            if (id)
+                win.selectedReport = workspace.savedDelegations.find(entry => entry.planId === id) || null
+        }
+    }
+
     function useMeetingTranscript(id, title, text) {
         companionVisible = true
         companion.attachMeeting(id, title, text)
@@ -215,6 +231,18 @@ ApplicationWindow {
             resumeChat(chat.id)
         else
             downloadStatus = qsTr("The conversation for this report was deleted.")
+    }
+
+    function openSavedPlan() {
+        const chat = chatHistory.chat(selectedReport?.chatId || "")
+        if (chat.archived) {
+            downloadStatus = qsTr("Restore the conversation from Archived chats to continue it.")
+            return
+        }
+        if (companion.reviewSavedPlan(selectedReport.planId)) {
+            companionVisible = true
+            libraryVisible = false
+        }
     }
 
     function exportSelectedReport(pdf) {
@@ -818,6 +846,14 @@ ApplicationWindow {
                 }
                 ToolButton { text: "+"; Accessible.name: qsTr("New tab"); onClicked: win.openTab("", true, null) }
                 ToolButton {
+                    objectName: "taskHistoryButton"
+                    visible: !win.privateWindow
+                    text: qsTr("Tasks")
+                    highlighted: companion.running
+                    Accessible.name: qsTr("Open task history")
+                    onClicked: win.openTaskHistory()
+                }
+                ToolButton {
                     objectName: "chatWorkspace"
                     text: qsTr("Chat")
                     Accessible.name: qsTr("Toggle chat workspace")
@@ -1136,13 +1172,16 @@ ApplicationWindow {
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history
                             : win.libraryMode === "workflows" ? workspace.workflows
-                            : win.libraryMode === "runs" ? workspace.runs : workspace.reports,
+                            : win.libraryMode === "runs" ? (win.privateWindow ? workspace.runs
+                                : workspace.savedDelegations.concat(workspace.runs)) : workspace.reports,
                             libraryFilter.text, win.libraryMode === "reports")
                         delegate: ItemDelegate {
                             required property var modelData
-                            objectName: "libraryRow"
+                            objectName: modelData.planId ? "savedPlanRow" : "libraryRow"
                             width: libraryList.width
-                            text: modelData.title
+                            text: !modelData.planId ? modelData.title
+                                : companion.running && modelData.planId === companion.delegationId
+                                ? qsTr("Active plan · %1").arg(modelData.title) : qsTr("Saved plan · %1").arg(modelData.title)
                             onClicked: {
                                 if (modelData.url)
                                     win.openTab(modelData.url, true, null)
@@ -1185,17 +1224,39 @@ ApplicationWindow {
                         spacing: 6
                         visible: Boolean(win.selectedReport)
                         Button {
-                            text: qsTr("Copy report")
+                            text: win.selectedReport?.planId ? qsTr("Copy plan") : qsTr("Copy report")
                             onClicked: workspace.copy((win.selectedReport.goal ? win.selectedReport.goal + "\n\n" : "")
                                 + win.selectedReport.body)
                         }
                         Button {
-                            visible: win.libraryMode === "runs"
+                            visible: win.libraryMode === "runs" && !win.selectedReport?.planId
                             text: qsTr("Review and rerun")
                             onClicked: {
                                 win.companionVisible = true
                                 if (companion.loadWorkflow(win.selectedReport))
                                     win.libraryVisible = false
+                            }
+                        }
+                        Button {
+                            objectName: "reviewPlanFromHistory"
+                            visible: Boolean(win.selectedReport?.planId)
+                            enabled: companion.ready && companion.sourcesReady
+                            text: qsTr("Review saved plan")
+                            onClicked: win.openSavedPlan()
+                        }
+                        Button {
+                            objectName: "exportSavedPlan"
+                            visible: Boolean(win.selectedReport?.planId)
+                            text: qsTr("Export plan")
+                            onClicked: win.exportSelectedReport(false)
+                        }
+                        Button {
+                            visible: Boolean(win.selectedReport?.planId)
+                            enabled: !companion.running || win.selectedReport?.planId !== companion.delegationId
+                            text: qsTr("Discard saved plan")
+                            onClicked: {
+                                workspace.forgetDelegations(win.selectedReport.planId)
+                                win.selectedReport = null
                             }
                         }
                         Button {
@@ -1210,7 +1271,7 @@ ApplicationWindow {
                         }
                         Button {
                             objectName: "continueReportChat"
-                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId)
+                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId) && !win.selectedReport?.planId
                             enabled: !companion.running
                             text: qsTr("Continue chat")
                             onClicked: win.openReportChat()

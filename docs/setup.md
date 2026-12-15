@@ -27,6 +27,14 @@ Use `waypoint --profile work` for a separate local profile, or `waypoint --priva
 
 Open a saved report to copy it, export Markdown or PDF to Downloads, or continue the conversation that produced it. The report search includes the body. The companion menu can also export the latest reply directly. PDFs render report text, headings, lists, and tables locally.
 
+## Pause and resume delegated work
+
+Once Waypoint returns a delegated plan, **Tasks** in the toolbar shows its assignments and saved findings. Use **Pause workers** in the companion to stop the run and keep its progress. After reopening Waypoint, choose the saved plan under **Tasks**, then **Review saved plan** and **Start workers**. You can also review a saved plan directly from the conversation.
+
+Waypoint reuses completed workers’ findings and resumes unfinished workers from saved pages when possible. A worker whose next URL included a query starts again at its approved starting page. Workers use a guest session unless you enable **Use this profile’s site sign-ins** for the resumed run.
+
+Use **Export plan** in Task history to keep a Markdown copy. Waypoint removes the recovery entry after all workers finish and the answer is saved in the chat. Private windows skip saved-plan history.
+
 ## Find and continue chats
 
 Use **New chat** in the companion to start a thread. Waypoint saves finished exchanges and drafts in the current Linux profile and reopens the most recent selection. It includes up to three recent exchanges as context when you send a follow-up. Tab and transcript attachments can be selected again after reopening a thread. In private windows, chat and drafts stay in memory.

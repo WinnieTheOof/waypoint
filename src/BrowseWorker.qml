@@ -18,12 +18,20 @@ Item {
     property string report: ""
     readonly property var page: tabId < 0 ? null : shell.tabPage(tabId)
     readonly property bool finished: phase === "done" || phase === "failed"
+    signal checkpointReady(var checkpoint)
 
-    function start(useSiteSignIns) {
+    function start(useSiteSignIns, checkpoint) {
         if (phase !== "idle")
             return
+        if (checkpoint?.complete || checkpoint?.nextPage)
+            observations = checkpoint.observations || []
+        if (checkpoint?.complete && observations.length) {
+            complete(true)
+            return
+        }
         phase = "loading"
-        expectedUrl = assignment.url
+        expectedUrl = checkpoint?.nextPage || assignment.url
+        visitedUrls = observations.map(item => item.page)
         tabId = shell.openTab(expectedUrl, false, null, assignment.url, useSiteSignIns)
         if (tabId < 0) {
             fail(qsTr("Could not open a worker tab."))
@@ -98,9 +106,11 @@ Item {
         })
     }
 
-    function complete() {
+    function complete(restored = false) {
         report = observations.map(item => item.page + "\n" + item.findings).join("\n\n")
         status = qsTr("Finished · %n page(s)", "", observations.length)
+        if (!restored)
+            checkpointReady({ observations, complete: true, nextPage: "" })
         phase = "done"
     }
 
@@ -126,6 +136,11 @@ Item {
                 worker.complete()
                 return
             }
+            worker.checkpointReady({
+                observations: worker.observations,
+                complete: false,
+                nextPage: link.url === link.citation ? link.url : ""
+            })
             if (!worker.page) {
                 worker.fail(qsTr("The worker tab was closed."))
                 return

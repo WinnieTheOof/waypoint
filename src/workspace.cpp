@@ -36,6 +36,7 @@ QVariantList Workspace::bookmarks() const { return settings.value("bookmarks").t
 QVariantList Workspace::history() const { return settings.value("history").toList(); }
 QVariantList Workspace::workflows() const { return settings.value("workflows").toList(); }
 QVariantList Workspace::runs() const { return settings.value("runs").toList(); }
+QVariantList Workspace::savedDelegations() const { return settings.value("savedDelegations").toList(); }
 QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
 QStringList Workspace::session() const { return settings.value("session").toStringList(); }
 QVariantList Workspace::sessionTabs() const {
@@ -375,6 +376,86 @@ void Workspace::recordRun(const QString &goal, const QString &mode, const QStrin
         {"body", result.left(32000)},
         {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}
     }, 60);
+}
+
+QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
+    const auto goal = plan.value("goal").toString().trimmed().left(4000);
+    const auto chatId = plan.value("chatId").toString();
+    if (goal.isEmpty() || QUuid::fromString(chatId).isNull())
+        return {};
+
+    QVariantList assignments;
+    const auto workers = plan.value("assignments").toList();
+    for (const auto &value : workers) {
+        const auto worker = value.toMap();
+        const auto name = worker.value("name").toString().trimmed().left(80);
+        const auto objective = worker.value("objective").toString().trimmed().left(2400);
+        const auto start = worker.value("url").toString();
+        if (assignments.size() == 3)
+            break;
+        if (name.isEmpty() || objective.isEmpty() || start.size() > 2000 || !isWebUrl(QUrl(start)))
+            continue;
+
+        const auto checkpoint = worker.value("checkpoint").toMap();
+        QVariantList observations;
+        for (const auto &item : checkpoint.value("observations").toList()) {
+            if (observations.size() == 3)
+                break;
+            const auto observation = item.toMap();
+            const QUrl page(observation.value("page").toString());
+            const auto findings = observation.value("findings").toString().left(1300);
+            if (sameOrigin(QUrl(start), page) && !findings.isEmpty())
+                observations.append(QVariantMap{
+                    {"page", page.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment).toString()}, {"findings", findings}
+                });
+        }
+        const auto next = checkpoint.value("nextPage").toString();
+        const QUrl resumeUrl(next);
+        const bool canContinue = !observations.isEmpty() && observations.size() < 3 && next.size() <= 2000
+            && sameOrigin(QUrl(start), resumeUrl) && !resumeUrl.hasQuery() && !resumeUrl.hasFragment();
+        assignments.append(QVariantMap{{"name", name}, {"objective", objective}, {"url", start},
+            {"checkpoint", QVariantMap{{"observations", observations}, {"nextPage", canContinue ? next : QString()},
+                {"complete", !observations.isEmpty() && checkpoint.value("complete").toBool()}}}});
+    }
+    if (assignments.size() < 2)
+        return {};
+
+    QVariantList sources;
+    for (const auto &value : plan.value("sources").toList().mid(0, 6)) {
+        const auto source = value.toMap();
+        sources.append(QVariantMap{{"name", source.value("name").toString().left(200)},
+            {"page", source.value("page").toString().left(4000)}, {"text", source.value("text").toString().left(12000)}});
+    }
+
+    const auto planId = QUuid::fromString(id).isNull() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : id;
+    auto history = savedDelegations();
+    history.removeIf([&](const QVariant &entry) { return entry.toMap().value("planId").toString() == planId; });
+    history.prepend(QVariantMap{{"planId", planId}, {"chatId", chatId}, {"goal", goal},
+        {"title", goal.simplified().left(160)}, {"mode", "delegate"}, {"date", QDateTime::currentDateTime()},
+        {"body", plan.value("body").toString().left(42000)}, {"summary", plan.value("summary").toString().left(8000)},
+        {"instructions", plan.value("instructions").toString().left(4000)},
+        {"previousTurns", plan.value("previousTurns").toString().left(12000)},
+        {"sources", sources}, {"assignments", assignments}});
+    if (history.size() > 60)
+        history.resize(60);
+    settings.setValue("savedDelegations", history);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return {};
+    emit savedDelegationsChanged();
+    return planId;
+}
+
+void Workspace::forgetDelegations(const QString &id, bool byChat) {
+    if (id.isEmpty())
+        return;
+    auto history = savedDelegations();
+    const auto key = byChat ? "chatId" : "planId";
+    if (!history.removeIf([&](const QVariant &entry) { return entry.toMap().value(key).toString() == id; }))
+        return;
+    settings.setValue("savedDelegations", history);
+    settings.sync();
+    emit savedDelegationsChanged();
 }
 
 void Workspace::saveReport(const QString &title, const QString &body, const QString &chatId) {

@@ -1194,6 +1194,34 @@ private slots:
             "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
             "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
             "    sys.exit(0)\n"
+            "if question.startswith('Recover the catalog comparison at '):\n"
+            "    home = question.split()[-1]\n"
+            "    jobs = [dict(name=name, objective='Recovery ' + name, url=home) for name in ('Alpha', 'Beta')]\n"
+            "    output.write_text(json.dumps(dict(answer='Catalog recovery plan', assignments=jobs)))\n"
+            "    sys.exit(0)\n"
+            "if question.startswith('Recovery '):\n"
+            "    from time import monotonic, sleep\n"
+            "    root = Path(sys.argv[0]).parent\n"
+            "    state = input['browser_state']\n"
+            "    name = question.split()[-1]\n"
+            "    if name == 'Alpha':\n"
+            "        with (root / 'recovery-alpha-calls').open('a') as calls:\n"
+            "            calls.write('alpha\\n')\n"
+            "        answer, kind, target = 'Alpha evidence retained.', 'done', 0\n"
+            "    elif state['page'].endswith('/catalog'):\n"
+            "        link = next(link for link in state['links'] if 'Beta' in link['label'])\n"
+            "        answer, kind, target = 'Beta link found in the catalog.', 'navigate', link['id']\n"
+            "    else:\n"
+            "        assert state['page'].endswith('/beta') and '99 EUR' in state['text']\n"
+            "        assert len(state['observations']) == 1 and 'Beta link found' in state['observations'][0]['findings']\n"
+            "        (root / 'recovery-beta-waiting').touch()\n"
+            "        deadline = monotonic() + 15\n"
+            "        while not (root / 'resume-recovery').exists():\n"
+            "            assert monotonic() < deadline\n"
+            "            sleep(0.03)\n"
+            "        answer, kind, target = 'Beta costs 99 EUR.', 'done', 0\n"
+            "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=target, value=''))))\n"
+            "    sys.exit(0)\n"
             "if input['question'] in ('Delegate a catalog comparison', 'Compare member prices'):\n"
             "    signed_in = input['question'] == 'Compare member prices'\n"
             "    home = input['page_url'].rsplit('/', 1)[0] + ('/member-catalog' if signed_in else '/catalog')\n"
@@ -1235,6 +1263,11 @@ private slots:
             "if input['question'].startswith('Compare the supplied browser worker findings'):\n"
             "    reports = input['sources'][:2]\n"
             "    assert all(r['completed'] for r in reports)\n"
+            "    if 'Recover the catalog comparison at' in question:\n"
+            "        assert 'Alpha evidence retained.' in reports[0]['text']\n"
+            "        assert 'Beta link found' in reports[1]['text'] and 'Beta costs 99 EUR.' in reports[1]['text']\n"
+            "        output.write_text(json.dumps(dict(answer='Recovered both worker findings.')))\n"
+            "        sys.exit(0)\n"
             "    if input['question'].endswith('Compare member prices'):\n"
             "        assert '73 EUR' in reports[0]['text'] and '/member-alpha' in reports[0]['text']\n"
             "        assert '91 EUR' in reports[1]['text'] and '/member-beta' in reports[1]['text']\n"
@@ -1972,6 +2005,32 @@ private slots:
         auto *recordButton = item(meetingPane, "recordMeeting");
         QVERIFY(recordButton);
         QVERIFY(recordButton->isVisible() && recordButton->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        const auto catalog = QString("http://127.0.0.1:%1/catalog").arg(server.serverPort());
+        prompt->setProperty("text", "Recover the catalog comparison at " + catalog);
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+        QTRY_COMPARE_WITH_TIMEOUT(team->property("phase").toString(), QString("approval"), 12000);
+        QTRY_COMPARE(workspace.savedDelegations().size(), 1);
+        const auto recoveryId = workspace.savedDelegations().first().toMap().value("planId").toString();
+        const auto recoveryChat = workspace.savedDelegations().first().toMap().value("chatId").toString();
+        QVERIFY(!recoveryId.isEmpty() && !recoveryChat.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(siteSignIns, "click"));
+        QVERIFY(siteSignIns->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
+        const auto checkpoint = [&]() {
+            return workspace.savedDelegations().first().toMap().value("assignments").toList();
+        };
+        QTRY_VERIFY(checkpoint().at(0).toMap().value("checkpoint").toMap().value("complete").toBool());
+        QTRY_VERIFY(QFile::exists(dir.filePath("recovery-beta-waiting")));
+        const auto pendingWorker = checkpoint().at(1).toMap().value("checkpoint").toMap();
+        QVERIFY(!pendingWorker.value("complete").toBool());
+        QVERIFY(pendingWorker.value("nextPage").toString().endsWith("/beta"));
+        auto *pauseWorkers = item(companion, "stopCompanionTask");
+        QVERIFY(pauseWorkers && pauseWorkers->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(pauseWorkers, "click"));
+        QTRY_COMPARE(companion->property("phase").toString(), QString("idle"));
+        QCOMPARE(workspace.savedDelegations().first().toMap().value("planId").toString(), recoveryId);
+
         auto restartQueue = queueBeforeEdit;
         restartQueue.append(QVariantMap{
             {"text", "Run the recovered document request"}, {"mode", "ask"},
@@ -2035,8 +2094,49 @@ private slots:
         QTRY_VERIFY(resetFolder && resetFolder->isVisible());
         QVERIFY(QMetaObject::invokeMethod(resetFolder, "click"));
         QCOMPARE(restoredWorkspace.downloadDirectory(), QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
-
         QVERIFY(restoredWorkspace.setDownloadFolder(folderUrl));
+
+        QCOMPARE(restoredWorkspace.savedDelegations().size(), 1);
+        QCOMPARE(restoredWorkspace.savedDelegations().first().toMap().value("planId").toString(), recoveryId);
+        auto *tasksButton = item(restoredWindow->contentItem(), "taskHistoryButton");
+        auto *restoredList = item(restoredWindow->contentItem(), "libraryList");
+        QVERIFY(tasksButton && tasksButton->isVisible() && restoredList);
+        QVERIFY(QMetaObject::invokeMethod(tasksButton, "click"));
+        QQuickItem *savedPlanRow = nullptr;
+        QTRY_VERIFY((savedPlanRow = item(restoredList, "savedPlanRow")) && savedPlanRow->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(savedPlanRow, "click"));
+        auto *exportPlan = item(restoredWindow->contentItem(), "exportSavedPlan");
+        QTRY_VERIFY(exportPlan && exportPlan->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(exportPlan, "click"));
+        const auto exports = QDir(downloadDirectory).entryList({"waypoint-*.md"}, QDir::Files);
+        QCOMPARE(exports.size(), 1);
+        QFile savedMarkdown(QDir(downloadDirectory).filePath(exports.first()));
+        QVERIFY(savedMarkdown.open(QIODevice::ReadOnly));
+        const auto planText = savedMarkdown.readAll();
+        QVERIFY(planText.contains("Alpha evidence retained.") && planText.contains("Beta link found"));
+        auto *reviewPlan = item(restoredWindow->contentItem(), "reviewPlanFromHistory");
+        QTRY_VERIFY(reviewPlan && reviewPlan->isVisible() && reviewPlan->isEnabled());
+        const auto tabCountBeforeResume = restoredWindow->property("tabCount").toInt();
+        QVERIFY(QMetaObject::invokeMethod(reviewPlan, "click"));
+        QTRY_COMPARE(restoredCompanion->property("chatId").toString(), recoveryChat);
+        auto *restoredTeam = item(restoredCompanion, "browserTeam");
+        QVERIFY(restoredTeam);
+        QTRY_COMPARE(restoredTeam->property("phase").toString(), QString("approval"));
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), tabCountBeforeResume);
+        auto *newSignIns = item(restoredCompanion, "useWorkerSiteSignIns");
+        auto *resumeWorkers = item(restoredCompanion, "startBrowserWorkers");
+        QVERIFY(newSignIns && newSignIns->isVisible() && !newSignIns->property("checked").toBool());
+        QVERIFY(resumeWorkers && resumeWorkers->isVisible());
+        QVERIFY(write(dir.filePath("resume-recovery"), ""));
+        QVERIFY(QMetaObject::invokeMethod(resumeWorkers, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("resultText").toString(),
+                                  QString("Recovered both worker findings."), 12000);
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), tabCountBeforeResume + 1);
+        QFile alphaCalls(dir.filePath("recovery-alpha-calls"));
+        QVERIFY(alphaCalls.open(QIODevice::ReadOnly));
+        QCOMPARE(alphaCalls.readAll(), QByteArray("alpha\n"));
+        QTRY_VERIFY(restoredWorkspace.savedDelegations().isEmpty());
+
         TestFilePicker privatePicker;
         QQmlApplicationEngine privateEngine;
         configureWindow(privateEngine, restoredWorkspace, restoredChats, QDir(dir.path()).dirName() + "-private");

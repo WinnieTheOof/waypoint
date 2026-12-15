@@ -30,6 +30,8 @@ Rectangle {
     property var conversation: []
     property string chatId: ""
     property string chatTitle: ""
+    property string delegationId: ""
+    property string planSaveError: ""
     property bool loadingChat: false
     property var runSources: []
     property var visiblePagesToRead: []
@@ -43,6 +45,8 @@ Rectangle {
     readonly property bool sourcesReady: sourceTab < 0 && !documentAttachments.busy
     readonly property int actionLimit: 12
     readonly property string workflowGoal: prompt.text.trim() || goal
+    readonly property var savedPlan: !shell.privateWindow && chatId
+        ? workspace.savedDelegations.find(entry => entry.chatId === chatId) || null : null
 
     function persistDraft() {
         draftTimer.stop()
@@ -398,6 +402,7 @@ Rectangle {
 
     function startRequest(request) {
         generation++
+        delegationId = ""
         workflowMode = ""
         mode = request.mode
         goal = request.text
@@ -430,8 +435,53 @@ Rectangle {
     }
 
     function startDelegation(address) {
+        delegationId = ""
+        planSaveError = ""
         phase = "delegated"
         browserTeam.start(goal, address, runInstructions, previousTurns(), runSources)
+    }
+
+    function saveDelegatedPlan() {
+        if (shell.privateWindow || phase !== "delegated")
+            return
+        if (ensureSavedChat()) {
+            const id = workspace.saveDelegation(delegationId, {
+                chatId, goal, summary: browserTeam.summary,
+                instructions: browserTeam.instructions,
+                previousTurns: browserTeam.previousTurns,
+                sources: browserTeam.attachedSources,
+                body: browserTeam.planText(true),
+                assignments: browserTeam.assignments.map((entry, index) => ({
+                    name: entry.name, objective: entry.objective, url: entry.url,
+                    checkpoint: browserTeam.checkpoints[index] || {}
+                }))
+            })
+            if (id) {
+                delegationId = id
+                planSaveError = ""
+                return
+            }
+        }
+        planSaveError = qsTr("Could not save this plan for recovery.")
+    }
+
+    function reviewSavedPlan(id) {
+        if (!ready || shell.privateWindow || !sourcesReady)
+            return false
+        const plan = workspace.savedDelegations.find(entry => entry.planId === id)
+        if (!plan || !openChat(plan.chatId) || !browserTeam.restore(plan))
+            return false
+        sendingFollowups = false
+        delegationId = plan.planId
+        planSaveError = ""
+        goal = plan.goal
+        mode = "delegate"
+        trace = []
+        resultText = ""
+        suggestedUrl = ""
+        suggestedFind = ""
+        phase = "delegated"
+        return true
     }
 
     function contextPageMatches(entry) {
@@ -516,6 +566,9 @@ Rectangle {
         sendingFollowups = false
         if (!running)
             return
+        const paused = phase === "delegated" && Boolean(delegationId)
+        if (phase === "delegated")
+            trace = browserTeam.progress.map(entry => entry.name + " · " + entry.status)
         generation++
         settle.stop()
         responseDeadline.stop()
@@ -524,8 +577,8 @@ Rectangle {
         backend.stop()
         researchGroup.stop()
         browserTeam.cancel()
-        status = qsTr("Task stopped.")
-        recordRun("stopped", status)
+        status = paused ? qsTr("Workers paused. Review the saved plan to resume.") : qsTr("Task stopped.")
+        recordRun(paused ? "paused" : "stopped", status)
     }
 
     function stopWith(message) {
@@ -706,6 +759,8 @@ Rectangle {
             chatId = id
             chatHistory.select(id)
             chatTitle = chatHistory.chat(id).title
+            if (mode === "delegate" && browserTeam.allWorkersCompleted)
+                workspace.forgetDelegations(delegationId)
         }
         stopWith("")
         if (!shell.privateWindow && !id)
@@ -716,6 +771,7 @@ Rectangle {
         id: browserTeam
         objectName: "browserTeam"
         shell: pane.shell
+        onCheckpointChanged: pane.saveDelegatedPlan()
         onCompleted: function(answer) {
             if (pane.phase === "delegated")
                 pane.complete(answer)
@@ -902,8 +958,7 @@ Rectangle {
                         (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
                     if (pane.phase === "delegated") {
                         if (browserTeam.phase === "approval") {
-                            turns.push(browserTeam.summary, ...browserTeam.assignments.map(entry =>
-                                entry.name + "\n" + entry.objective + "\n" + entry.url))
+                            turns.push(browserTeam.planText())
                         } else {
                             turns.push(...browserTeam.progress.map(entry => entry.name + " · " + entry.status))
                         }
@@ -972,6 +1027,21 @@ Rectangle {
         }
 
         Label {
+            Layout.fillWidth: true
+            visible: pane.phase === "delegated" && Boolean(pane.planSaveError)
+            text: pane.planSaveError
+            wrapMode: Text.Wrap
+        }
+
+        Button {
+            objectName: "reviewSavedDelegation"
+            visible: !pane.running && Boolean(pane.savedPlan)
+            enabled: pane.ready && pane.sourcesReady
+            text: qsTr("Review saved plan")
+            onClicked: pane.reviewSavedPlan(pane.savedPlan.planId)
+        }
+
+        Label {
             visible: pane.phase === "approval"
             Layout.fillWidth: true
             wrapMode: Text.Wrap
@@ -999,7 +1069,11 @@ Rectangle {
                 text: qsTr("Start workers")
                 onClicked: browserTeam.acceptPlan()
             }
-            Button { text: qsTr("Stop task"); onClicked: pane.cancel() }
+            Button {
+                objectName: "stopCompanionTask"
+                text: pane.phase === "delegated" && Boolean(pane.delegationId) ? qsTr("Pause workers") : qsTr("Stop task")
+                onClicked: pane.cancel()
+            }
         }
 
         ComboBox {

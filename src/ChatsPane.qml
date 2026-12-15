@@ -40,6 +40,7 @@ ColumnLayout {
         }
         agent.forgetChat(confirmation.chatId)
         shell.releaseChatPages(confirmation.chatId)
+        workspace.forgetDelegations(confirmation.chatId, true)
         status = qsTr("Chat deleted.")
     }
 

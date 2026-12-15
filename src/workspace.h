@@ -11,6 +11,7 @@ class Workspace : public QObject {
     Q_PROPERTY(QVariantList history READ history NOTIFY changed)
     Q_PROPERTY(QVariantList workflows READ workflows NOTIFY changed)
     Q_PROPERTY(QVariantList runs READ runs NOTIFY changed)
+    Q_PROPERTY(QVariantList savedDelegations READ savedDelegations NOTIFY savedDelegationsChanged)
     Q_PROPERTY(QVariantList reports READ reports NOTIFY changed)
     Q_PROPERTY(QStringList session READ session WRITE saveSession NOTIFY changed)
     Q_PROPERTY(QVariantList sessionTabs READ sessionTabs WRITE saveSessionTabs NOTIFY changed)
@@ -28,6 +29,7 @@ public:
     QVariantList history() const;
     QVariantList reports() const;
     QVariantList runs() const;
+    QVariantList savedDelegations() const;
     QVariantList workflows() const;
     QStringList session() const;
     QVariantList sessionTabs() const;
@@ -56,6 +58,8 @@ public:
     Q_INVOKABLE void selectCompanion(const QString &name);
     Q_INVOKABLE void saveCompanion(const QString &name, const QString &instructions);
     Q_INVOKABLE void recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result);
+    Q_INVOKABLE QString saveDelegation(const QString &id, const QVariantMap &plan);
+    Q_INVOKABLE void forgetDelegations(const QString &id, bool byChat = false);
     void saveMeetingReport(const QString &meetingId, const QString &title, const QString &body);
     void removeMeetingReport(const QString &meetingId);
     Q_INVOKABLE void saveReport(const QString &title, const QString &body, const QString &chatId = {});
@@ -69,6 +73,7 @@ public:
     Q_INVOKABLE void copy(const QString &text) const;
 signals:
     void changed();
+    void savedDelegationsChanged();
     void downloadPreferencesChanged();
     void downloadHistoryChanged();
 private:

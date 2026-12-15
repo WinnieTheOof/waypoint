@@ -14,15 +14,15 @@ Item {
     property string status: ""
     property bool useSiteSignIns: false
     property var assignments: []
+    property var checkpoints: []
     property var progress: []
     readonly property bool busy: phase !== "idle" || coordinator.busy
+    readonly property bool allWorkersCompleted: checkpoints.length >= 2 && checkpoints.every(entry => entry?.complete)
     signal completed(string answer)
     signal failed(string message)
+    signal checkpointChanged()
 
-    function start(question, startingPage, userInstructions, context, sources) {
-        if (busy)
-            return
-        phase = "planning"
+    function setContext(question, userInstructions, context, sources) {
         goal = question
         instructions = userInstructions
         previousTurns = context
@@ -31,6 +31,14 @@ Item {
         summary = ""
         progress = []
         assignments = []
+        checkpoints = []
+    }
+
+    function start(question, startingPage, userInstructions, context, sources) {
+        if (busy)
+            return
+        setContext(question, userInstructions, context, sources)
+        phase = "planning"
         status = qsTr("Planning the delegated work…")
         coordinator.askWithContext({
             question: goal,
@@ -42,6 +50,36 @@ Item {
         })
     }
 
+    function restore(plan) {
+        if (busy || (plan.assignments || []).length < 2)
+            return false
+        setContext(plan.goal, plan.instructions, plan.previousTurns, plan.sources || [])
+        summary = plan.summary
+        checkpoints = plan.assignments.map(entry => entry.checkpoint)
+        assignments = plan.assignments
+        phase = "approval"
+        status = qsTr("Review the saved plan before resuming the workers.")
+        return true
+    }
+
+    function planText(markdown = false) {
+        const sections = assignments.map((assignment, index) => {
+            const checkpoint = checkpoints[index]
+            const findings = (checkpoint?.observations || []).map(item => item.page + "\n" + item.findings)
+            const state = checkpoint?.complete ? qsTr("Completed") : findings.length ? qsTr("In progress") : qsTr("Pending")
+            const heading = markdown ? "## " + assignment.name : assignment.name
+            return [heading, state, assignment.url, assignment.objective, ...findings].join("\n\n")
+        })
+        return [summary, ...sections].filter(Boolean).join("\n\n")
+    }
+
+    function saveCheckpoint(index, checkpoint) {
+        if (phase !== "working")
+            return
+        checkpoints = checkpoints.map((entry, position) => position === index ? checkpoint : entry)
+        checkpointChanged()
+    }
+
     function acceptPlan() {
         if (phase !== "approval")
             return
@@ -50,7 +88,7 @@ Item {
         status = signedIn ? qsTr("Workers are using this profile’s site sign-ins.")
                           : qsTr("Workers are browsing in separate tabs.")
         for (let i = 0; i < workers.count; i++)
-            (workers.itemAt(i) as BrowseWorker)?.start(signedIn)
+            (workers.itemAt(i) as BrowseWorker)?.start(signedIn, checkpoints[i])
         refreshProgress()
     }
 
@@ -129,9 +167,11 @@ Item {
                 objective: entry.objective.slice(0, 2400),
                 url: entry.url
             }))
+            team.checkpoints = team.assignments.map(() => null)
             team.summary = coordinator.answer
             team.phase = "approval"
             team.status = qsTr("Review the starting pages before the workers begin.")
+            team.checkpointChanged()
         }
     }
 
@@ -140,11 +180,13 @@ Item {
         model: team.assignments
         delegate: BrowseWorker {
             required property var modelData
+            required property int index
             shell: team.shell
             assignment: modelData
             onPhaseChanged: team.refreshProgress()
             onStatusChanged: team.refreshProgress()
             onTabIdChanged: team.refreshProgress()
+            onCheckpointReady: function(checkpoint) { team.saveCheckpoint(index, checkpoint) }
         }
     }
 }
