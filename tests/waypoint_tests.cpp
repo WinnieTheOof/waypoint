@@ -1065,7 +1065,7 @@ private slots:
                     }
                     else if (request.startsWith("GET /alpha "))
                         body = "<title>Alpha</title><main>Alpha: 79 EUR, 240 mm</main>";
-                    else if (request.startsWith("GET /beta "))
+                    else if (request.startsWith("GET /beta ") || request.startsWith("GET /beta?"))
                         body = "<title>Beta</title><main>Beta: 99 EUR, 360 mm</main>";
                     else if (request.startsWith("GET /selection "))
                         body = "<title>Selected product note</title><p id='sample'>Twenty-five millimeters.</p>"
@@ -1222,6 +1222,15 @@ private slots:
             "    sys.exit(0)\n"
             "state = input['browser_state']\n"
             "count = len(state['steps'])\n"
+            "if question == 'Open a second chat page':\n"
+            "    if count:\n"
+            "        assert state['page'].endswith('/start') and 'Workflow start' in state['text']\n"
+            "        result = dict(kind='done', target=0, value='')\n"
+            "    else:\n"
+            "        assert 'Beta' in state['text']\n"
+            "        result = dict(kind='navigate', target=0, value=state['page'].rsplit('/', 1)[0] + '/start?chat=fixture')\n"
+            "    output.write_text(json.dumps(dict(answer='Opened a chat page.', action=result)))\n"
+            "    sys.exit(0)\n"
             "target, value = 0, ''\n"
             "if count == 0:\n"
             "    assert 'Workflow start' in state['text']\n"
@@ -1761,6 +1770,94 @@ private slots:
         };
         QTRY_VERIFY(groupIsCollapsed());
 
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, QVariant(secondGroupTab))));
+        auto *chatWorkspace = item(window->contentItem(), "chatWorkspace");
+        auto *chatStrip = item(window->contentItem(), "chatPageStrip");
+        QVERIFY(chatWorkspace && chatStrip);
+        QVERIFY(QMetaObject::invokeMethod(chatWorkspace, "click"));
+        QTRY_COMPARE(window->property("chatLayout").toString(), QString("full"));
+        QTRY_VERIFY(chatStrip->isVisible() && chatStrip->width() > 0 && chatStrip->height() > 0
+                    && center(chatStrip).y() > center(strip).y());
+        QVERIFY(!activePage());
+        QTRY_VERIFY((chip = item(strip, QString("tab-%1").arg(secondGroupTab))) && chip->isVisible()
+                    && strip->contains(strip->mapFromScene(center(chip))));
+        drag(chip, chatStrip);
+        QTRY_COMPARE(window->property("chatLayout").toString(), QString("pages"));
+        QCOMPARE(activePage(), secondGroupView);
+        const auto pageChat = companion->property("chatId").toString();
+        QVERIFY(!pageChat.isEmpty());
+        QCOMPARE(window->property("activeOwner").toString(), pageChat);
+        QQuickItem *chatChip = nullptr;
+        QTRY_VERIFY((chatChip = item(chatStrip, QString("tab-%1").arg(secondGroupTab))) && chatChip->isVisible());
+        QVERIFY(!chip->isVisible());
+        const auto pageContextCount = [&]() {
+            QVariant context;
+            if (!QMetaObject::invokeMethod(window, "visiblePageContext", Q_RETURN_ARG(QVariant, context)))
+                return -1;
+            return int(context.value<QJSValue>().toVariant().toList().size());
+        };
+        QCOMPARE(pageContextCount(), 1);
+        QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(window->property("chatLayout").toString(), QString("wide"));
+        QTRY_VERIFY(!companion->isVisible());
+        QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
+        QTRY_COMPARE(window->property("chatLayout").toString(), QString("full"));
+        QCOMPARE(pageContextCount(), 0);
+        QVERIFY(includePage->property("checked").toBool());
+        prompt->setProperty("text", "Answer without visible pages");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Visible pages excluded."), 12000);
+        QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
+        QTRY_COMPARE(window->property("chatLayout").toString(), QString("pages"));
+        QCOMPARE(activePage(), secondGroupView);
+        prompt->setProperty("text", "Open a second chat page");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("operate"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("approval"), 12000);
+        QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 12000);
+        QCOMPARE(companion->property("resultText").toString(), QString("Opened a chat page."));
+        QCOMPARE(window->property("activeOwner").toString(), pageChat);
+        QVERIFY(activePage() && activePage() != secondGroupView);
+        QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(pageContextCount(), 2);
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_CHAT_PAGES")) {
+            qputenv("PATH", savedPath);
+            prompt->setProperty("text", "What price and size does the Beta fixture page list? "
+                                "What phrase is on the other visible page? Cite both URLs.");
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 45000);
+            const auto response = companion->property("resultText").toString();
+            QVERIFY2(response.contains("99") && response.contains("360")
+                     && response.contains("Workflow start", Qt::CaseInsensitive)
+                     && response.contains("/beta") && response.contains("/start"),
+                     qPrintable(companion->property("status").toString() + " " + response));
+            qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        }
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(activePage(), secondGroupView);
+
+        QTRY_VERIFY((chatChip = item(chatStrip, QString("tab-%1").arg(secondGroupTab))) && chatChip->isVisible());
+        drag(chatChip, strip);
+        QTRY_COMPARE(window->property("chatLayout").toString(), QString("side"));
+        QCOMPARE(activePage(), secondGroupView);
+        QCOMPARE(window->property("activeOwner").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(tabOptions, "click"));
+        QQuickItem *moveToChat = nullptr;
+        QTRY_VERIFY((moveToChat = item(window->contentItem(), "moveTabToChat")) && moveToChat->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(moveToChat, "click"));
+        QTRY_COMPARE(window->property("activeOwner").toString(), pageChat);
+        const auto ownedPage = secondGroupView->property("url").toUrl();
+        const auto session = workspace.sessionTabs();
+        QVERIFY(std::any_of(session.begin(), session.end(), [&](const QVariant &entry) {
+            const auto tab = entry.toMap();
+            return tab.value("url").toUrl() == ownedPage && tab.value("ownerChat").toString() == pageChat;
+        }));
+        QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(queueChat))));
+        QTRY_VERIFY(!chatStrip->isVisible() || !item(chatStrip, QString("tab-%1").arg(secondGroupTab))
+                    || !item(chatStrip, QString("tab-%1").arg(secondGroupTab))->isVisible());
+        QCOMPARE(pageContextCount(), 0);
+
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);
@@ -1806,6 +1903,15 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("resultText").toString(),
                                   QString("Recovered the fit note."), 12000);
         QCOMPARE(restoredChats.chat(queueChat).value("queue").toList().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "resumeChat", Q_ARG(QVariant, QVariant(pageChat))));
+        auto *restoredChatStrip = item(restoredWindow->contentItem(), "chatPageStrip");
+        QVERIFY(restoredChatStrip);
+        QTRY_VERIFY(restoredChatStrip->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "toggleChatPages"));
+        QTRY_COMPARE(restoredWindow->property("activeOwner").toString(), pageChat);
+        auto *restoredPage = restoredWindow->property("page").value<QObject *>();
+        QVERIFY(restoredPage);
+        QTRY_COMPARE(restoredPage->property("url").toUrl(), ownedPage);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

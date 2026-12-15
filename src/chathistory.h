@@ -15,6 +15,7 @@ public:
     Q_INVOKABLE QVariantMap chat(const QString &id) const;
     Q_INVOKABLE QVariantList search(const QString &query, bool archived) const;
     Q_INVOKABLE bool select(const QString &id);
+    Q_INVOKABLE QString createChat();
     Q_INVOKABLE QString saveDraft(const QString &id, const QString &draft);
     Q_INVOKABLE QString saveQueue(const QString &id, const QVariantList &queue, const QString &draft);
     Q_INVOKABLE QString appendExchange(const QString &id, const QString &question, const QString &answer,

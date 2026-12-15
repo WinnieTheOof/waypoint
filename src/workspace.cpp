@@ -82,11 +82,16 @@ void Workspace::saveSessionTabs(const QVariantList &tabs) {
             continue;
         const bool pinned = entry.value("pinned").toBool();
         QVariantMap restored{{"url", url}, {"pinned", pinned}};
+        const auto owner = entry.value("ownerChat").toString();
+        const auto ownerId = QUuid::fromString(owner);
+        const bool hasOwner = !pinned && !ownerId.isNull() && ownerId.toString(QUuid::WithoutBraces) == owner;
+        if (hasOwner)
+            restored["ownerChat"] = owner;
         const auto group = entry.value("group").toMap();
         const auto id = group.value("id").toInt();
         const auto name = group.value("name").toString().trimmed().left(40);
         const QColor color(group.value("color").toString());
-        if (!pinned && id > 0 && !name.isEmpty() && color.isValid()) {
+        if (!pinned && !hasOwner && id > 0 && !name.isEmpty() && color.isValid()) {
             if (!groups.contains(id))
                 groups.insert(id, {{"id", id}, {"name", name}, {"color", color.name()},
                                    {"collapsed", group.value("collapsed").toBool()}});

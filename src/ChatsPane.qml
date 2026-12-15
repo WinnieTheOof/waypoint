@@ -39,6 +39,7 @@ ColumnLayout {
             return
         }
         agent.forgetChat(confirmation.chatId)
+        shell.releaseChatPages(confirmation.chatId)
         status = qsTr("Chat deleted.")
     }
 

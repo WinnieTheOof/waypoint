@@ -113,6 +113,23 @@ Rectangle {
             prompt.forceActiveFocus()
     }
 
+    function ensureSavedChat() {
+        if (chatId)
+            return true
+        if (draftTimer.running)
+            persistDraft()
+        if (chatId)
+            return true
+        const id = chatHistory.createChat()
+        if (!id || !chatHistory.select(id)) {
+            status = qsTr("Could not save this chat to the profile.")
+            return false
+        }
+        chatId = id
+        chatTitle = chatHistory.chat(id).title
+        return true
+    }
+
     function exportResult(pdf) {
         const path = workspace.exportReport(goal, resultText, pdf)
         status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
@@ -272,7 +289,7 @@ Rectangle {
         return {
             text: prompt.text.trim(),
             mode: selectedMode,
-            tabId: shell.activeTabId,
+            tabId: shell.page ? shell.activeTabId : -1,
             pageUrl: shell.page ? String(shell.page.url) : "",
             revision: shell.page?.revision ?? -1,
             includePage: includePage.checked,
@@ -419,7 +436,7 @@ Rectangle {
 
     function contextPageMatches(entry) {
         const page = shell.tabPage(entry.id)
-        return page && page.revision === entry.revision && String(page.url) === entry.url
+        return shell.canUseTab(entry.id) && page && page.revision === entry.revision && String(page.url) === entry.url
     }
 
     function inspectVisiblePages() {
@@ -642,7 +659,7 @@ Rectangle {
                 stopWith(qsTr("The destination tab changed before approval."))
                 return
             }
-            const id = action.kind === "navigate" ? shell.openTab(step.address, true, null) : action.target
+            const id = action.kind === "navigate" ? shell.openCompanionPage(step.address) : action.target
             if (id < 0 || !shell.chooseTab(id)) {
                 stopWith(qsTr("The requested tab could not be opened."))
                 return
@@ -787,6 +804,8 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 16
+        anchors.leftMargin: Math.max(16, (pane.width - 900) / 2)
+        anchors.rightMargin: anchors.leftMargin
         spacing: 9
 
         RowLayout {
@@ -853,7 +872,7 @@ Rectangle {
                     }
                 }
             }
-            ToolButton { text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.companionVisible = false }
+            ToolButton { text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
         }
 
         Label {
@@ -924,7 +943,7 @@ Rectangle {
                 visible: Boolean(pane.suggestedUrl)
                 text: qsTr("Open suggested page")
                 onClicked: {
-                    if (shell.openTab(pane.suggestedUrl, true, null) >= 0)
+                    if (shell.openCompanionPage(pane.suggestedUrl) >= 0)
                         pane.suggestedUrl = ""
                 }
             }
@@ -1068,6 +1087,7 @@ Rectangle {
         CheckBox {
             id: includePage
             objectName: "includePageContext"
+            visible: shell.browserVisible && !shell.libraryVisible
             checked: !shell.privateWindow
             text: shell.splitVisible && !shell.libraryVisible
                 ? qsTr("Include both visible pages") : qsTr("Include the visible page")

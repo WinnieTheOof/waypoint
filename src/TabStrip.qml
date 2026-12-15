@@ -5,9 +5,12 @@ import QtQuick.Layouts
 ListView {
     id: strip
     required property var shell
+    property bool chatRow: false
+    property string ownerChat: ""
+    property Item transferTarget: null
     orientation: ListView.Horizontal
     clip: true
-    currentIndex: shell.activeIndex
+    currentIndex: shell.activeOwner === ownerChat && (!chatRow || ownerChat) ? shell.activeIndex : -1
     property int draggingTab: -1
     property var dropTarget: null
 
@@ -19,7 +22,10 @@ ListView {
     function updateDrag(point) {
         const hit = mapFromItem(null, point.x, point.y)
         if (!contains(hit)) {
-            dropTarget = null
+            const target = transferTarget
+            const crossesRows = target?.visible && target.contains(target.mapFromItem(null, point.x, point.y))
+            dropTarget = crossesRows && !shell.companionRunning && (chatRow || shell.canMoveToChat(draggingTab))
+                ? { transfer: true } : null
             return
         }
         const location = contentItem.mapFromItem(null, point.x, point.y)
@@ -31,7 +37,12 @@ ListView {
         const target = dropTarget
         const tab = draggingTab
         cancelDrag()
-        if (target?.groupId > 0)
+        if (target?.transfer) {
+            if (chatRow)
+                shell.returnToTabs(tab)
+            else
+                shell.moveToChat(tab)
+        } else if (target?.groupId > 0)
             shell.changeTabGroup(tab, target.groupId)
         else if (target)
             shell.dragTabTo(tab, target.tabId, target.after)
@@ -48,11 +59,13 @@ ListView {
         required property int tabId
         required property int groupId
         required property string heading
+        required property string ownerChat
         required property bool pinned
+        readonly property bool inStrip: ownerChat === strip.ownerChat && (!strip.chatRow || Boolean(ownerChat))
         readonly property var group: strip.shell.tabGroup(groupId)
-        readonly property bool startsGroup: Boolean(group) && index >= 0 && index < strip.model.count
+        readonly property bool startsGroup: inStrip && Boolean(group) && index >= 0 && index < strip.model.count
             && (index === 0 || strip.model.get(index - 1)?.groupId !== groupId)
-        readonly property bool showTab: !group?.collapsed
+        readonly property bool showTab: inStrip && !group?.collapsed
         readonly property int tabWidth: pinned ? 116 : 158
         readonly property real badgeWidth: Math.min(148, Math.max(52, groupName.advanceWidth + 18))
         width: (startsGroup ? badgeWidth + 4 : 0) + (showTab ? tabWidth + 4 : 0)

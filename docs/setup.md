@@ -62,6 +62,8 @@ Meeting audio, transcripts, and notes are stored in the Waypoint profile. Use **
 | Ctrl+Shift+J | Open chat history |
 | Ctrl+Shift+M | Open meetings |
 | Ctrl+Shift+S | Split the current and another open tab |
+| Ctrl+E | Show or hide the current chat’s pages |
+| Ctrl+Shift+E | Widen the current chat’s pages |
 
 Delegated workers follow links on the approved origin. Use **Operate** for form controls. Embedded frames, some custom widgets, and protected inputs may require manual interaction. Browser actions in Operate are individually approved, with a 12-step limit per task.
 
@@ -69,11 +71,17 @@ Right-click a tab or open **Tab options** to pin, unpin, or move a tab. Pinned p
 
 Choose **New tab group…** from **Tab options** to name a group and choose its color. Drag tabs onto the group label to add them. Drag onto an ungrouped tab to move a member out, or use **Remove tab from group**. Click the label to collapse or expand the group. Right-click it to edit the name or color or ungroup its tabs. Groups and their collapsed state are saved in the regular profile.
 
+Open **Chat** in the top toolbar for a full-window conversation. Drag an unpinned regular tab into **Chat pages**, or choose **Move tab to current chat** from the tab menu. Use **Add page** to start a new page in the conversation. To return a page, drag it back into the regular strip or choose **Return page to tabs**. Moving a page preserves the live tab, including its browsing history and in-page state. Waypoint restores chat page addresses with the conversation in the same profile.
+
+Select a chat page to view it beside the conversation. **Ctrl+E** hides or shows the chat’s pages. **Ctrl+Shift+E** gives the pages the full window or brings the companion back alongside them. Split view can show two pages from the same chat. Approved navigation in the chat workspace opens pages in that conversation. Only visible pages enter the automatic page context. Use **Sources** if you want to attach an excerpt explicitly.
+
 ## Verification
 
 Run `bin/test` for the native application tests, including a real Chromium-engine page and a deterministic Codex fixture. It exercises tab navigation, typing, selecting a dropdown option, clicking, observing the resulting change, switching tabs, split view, closed-tab reopening, parallel research synthesis, synthetic audio capture and dictation, meeting import, transcript and report deletion, a persisted routine that pauses, resumes and saves once, and two concurrent browser workers following live product-page links in separate tabs. The real Codex account was checked separately with a page-context request. The live delegated test also passed with two localhost item pages and the signed-in Codex CLI. Run the opt-in check with `WAYPOINT_LIVE_DELEGATION=1 QT_QPA_PLATFORM=offscreen build/waypoint_tests windowLoadsAndAnswersTheKeyboard`.
 
 The same native-window test covers chat restoration, search, archive and resume. Set `WAYPOINT_LIVE_CHAT=1` to check a follow-up in the restored thread through signed-in Codex, or `WAYPOINT_LIVE_SOURCES=1` to check an answer grounded in two local page attachments.
+
+Set `WAYPOINT_LIVE_CHAT_PAGES=1` to send two visible pages from the same chat to signed-in Codex and check the response against the local fixture pages.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

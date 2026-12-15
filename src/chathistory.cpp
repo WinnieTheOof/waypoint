@@ -90,6 +90,11 @@ bool ChatHistory::select(const QString &id) {
     return sync();
 }
 
+QString ChatHistory::createChat() {
+    const auto entry = editableChat({}, tr("Untitled chat"));
+    return !entry.isEmpty() && save(entry) ? entry.value("id").toString() : QString();
+}
+
 QString ChatHistory::saveDraft(const QString &id, const QString &draft) {
     if (id.isEmpty() && draft.trimmed().isEmpty())
         return {};

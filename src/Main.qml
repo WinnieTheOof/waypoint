@@ -22,7 +22,9 @@ ApplicationWindow {
     property bool libraryVisible: false
     property bool privateWindow: privateSession
     property int activeIndex: 0
+    property int lastRegularTab: -1
     property int splitTabId: -1
+    property string chatLayout: "side"
     property int nextTabId: 1
     property int nextGroupId: 1
     property var tabGroups: []
@@ -33,10 +35,14 @@ ApplicationWindow {
     property var permissionRequest: null
     property var pendingDownload: null
     property string downloadStatus: ""
-    readonly property var page: viewEpoch > 0 ? viewAt(activeIndex) : null
+    readonly property bool browserVisible: chatLayout !== "full" || !companionVisible || libraryVisible
+    readonly property bool companionRunning: companion.running
+    readonly property var page: viewEpoch > 0 && browserVisible && !libraryVisible ? viewAt(activeIndex) : null
     readonly property int tabCount: tabs.count
-    readonly property bool splitVisible: splitTabId >= 0 && splitTabId !== activeTabId && tabIndex(splitTabId) >= 0
+    readonly property bool splitVisible: browserVisible && splitTabId >= 0 && splitTabId !== activeTabId
+        && tabs.get(tabIndex(splitTabId))?.ownerChat === activeOwner
     readonly property int activeTabId: tabs.count ? (tabs.get(activeIndex)?.tabId ?? -1) : -1
+    readonly property string activeOwner: tabs.get(activeIndex)?.ownerChat || ""
     readonly property color surface: theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
     readonly property color edge: Qt.alpha(theme.foreground, 0.16)
 
@@ -61,6 +67,106 @@ ApplicationWindow {
             companionVisible = true
             libraryVisible = false
         }
+    }
+
+    function firstTabFor(owner) {
+        for (let index = 0; index < tabs.count; index++)
+            if (tabs.get(index).ownerChat === owner)
+                return index
+        return -1
+    }
+
+    function showRegularTab() {
+        const last = tabIndex(lastRegularTab)
+        const next = last >= 0 && !tabs.get(last).ownerChat ? last : firstTabFor("")
+        if (next >= 0) {
+            selectIndex(next)
+            return true
+        }
+        return openTab("", true, null) >= 0
+    }
+
+    function toggleCompanion() {
+        if (companionVisible && chatLayout !== "side") {
+            const wasLibrary = libraryVisible
+            if (!showRegularTab())
+                return
+            libraryVisible = wasLibrary
+        }
+        companionVisible = !companionVisible
+    }
+
+    function toggleChatWorkspace() {
+        if (companionVisible && chatLayout !== "side" && !libraryVisible) {
+            showRegularTab()
+            return
+        }
+        companionVisible = true
+        libraryVisible = false
+        chatLayout = "full"
+    }
+
+    function toggleChatPages() {
+        const index = companion.chatId ? firstTabFor(companion.chatId) : -1
+        if (index < 0)
+            return
+        if (chatLayout === "pages" || chatLayout === "wide") {
+            chatLayout = "full"
+        } else {
+            selectIndex(activeOwner === companion.chatId ? activeIndex : index)
+        }
+    }
+
+    function addChatPage() {
+        if (tabs.count < 30 && companion.ensureSavedChat())
+            openTab("", true, null, "", false, false, null, companion.chatId)
+    }
+
+    function openCompanionPage(address) {
+        const owner = chatLayout !== "side" ? companion.chatId : ""
+        return openTab(address, true, null, "", false, false, null, owner)
+    }
+
+    function toggleWidePages() {
+        chatLayout = chatLayout === "wide" ? "pages" : "wide"
+    }
+
+    function canMoveToChat(id) {
+        const row = tabs.get(tabIndex(id))
+        return Boolean(row) && !row.ownerChat && !row.pinned && !row.workerOrigin
+            && !privateWindow && !companion.running
+    }
+
+    function moveToChat(id) {
+        if (!canMoveToChat(id) || !companion.ensureSavedChat())
+            return
+        const index = tabIndex(id)
+        if (id === activeTabId || id === splitTabId)
+            splitTabId = -1
+        tabs.setProperty(index, "ownerChat", companion.chatId)
+        tabs.setProperty(index, "groupId", -1)
+        relocateTab(index, tabs.count - 1)
+        dropEmptyGroups()
+        chooseTab(id)
+        saveSession()
+    }
+
+    function returnToTabs(id) {
+        const index = tabIndex(id)
+        if (index < 0 || !tabs.get(index).ownerChat || companion.running)
+            return
+        if (id === activeTabId || id === splitTabId)
+            splitTabId = -1
+        tabs.setProperty(index, "ownerChat", "")
+        chooseTab(id)
+        saveSession()
+    }
+
+    function releaseChatPages(id) {
+        for (let index = 0; index < tabs.count; index++)
+            if (tabs.get(index).ownerChat === id)
+                tabs.setProperty(index, "ownerChat", "")
+        saveSession()
     }
 
     function dictateToCompanion() {
@@ -157,8 +263,13 @@ ApplicationWindow {
         const index = tabIndex(id)
         return viewAt(index)
     }
+    function canUseTab(id) {
+        const index = tabIndex(id)
+        const row = index >= 0 ? tabs.get(index) : null
+        return Boolean(row) && (!row.ownerChat || row.ownerChat === companion.chatId)
+    }
     function visiblePageContext() {
-        if (libraryVisible)
+        if (!browserVisible || libraryVisible)
             return []
         const ids = splitVisible ? [activeTabId, splitTabId] : [activeTabId]
         return ids.map(id => {
@@ -174,7 +285,7 @@ ApplicationWindow {
         for (let i = 0; i < tabs.count; i++) {
             const row = tabs.get(i)
             const view = viewAt(i)
-            if (view && workspace.isWebUrl(view.url)) {
+            if ((!row.ownerChat || row.ownerChat === companion.chatId) && view && workspace.isWebUrl(view.url)) {
                 const url = String(view.url).split(/[?#]/)[0]
                 result.push({ id: row.tabId, title: row.heading.slice(0, 100), page: url.slice(0, 450) })
             }
@@ -188,7 +299,7 @@ ApplicationWindow {
         }
         for (let offset = 1; offset < tabs.count; offset++) {
             const index = (activeIndex + offset) % tabs.count
-            if (viewAt(index)) {
+            if (tabs.get(index).ownerChat === activeOwner && viewAt(index)) {
                 splitTabId = tabs.get(index).tabId
                 libraryVisible = false
                 return
@@ -197,14 +308,29 @@ ApplicationWindow {
     }
 
     function selectIndex(index) {
-        const group = tabGroup(tabs.get(index)?.groupId)
+        const row = tabs.get(index)
+        if (!row)
+            return
+        if (row.ownerChat && row.ownerChat !== companion.chatId)
+            return
+        const group = tabGroup(row.groupId)
         if (group?.collapsed)
             updateTabGroup(group.id, { collapsed: false })
         const previous = activeTabId
-        if (tabs.get(index)?.tabId === splitTabId)
+        if (row.ownerChat !== activeOwner)
+            splitTabId = -1
+        else if (row.tabId === splitTabId)
             splitTabId = previous
         activeIndex = index
         libraryVisible = false
+        if (row.ownerChat) {
+            companionVisible = true
+            if (chatLayout !== "wide")
+                chatLayout = "pages"
+        } else {
+            lastRegularTab = row.tabId
+            chatLayout = "side"
+        }
     }
 
     function chooseTab(id) {
@@ -246,7 +372,7 @@ ApplicationWindow {
 
     function addTabGroup(tabId, name, color) {
         const index = tabIndex(tabId)
-        if (index < 0 || !name.trim() || tabs.get(index).pinned || tabs.get(index).workerOrigin)
+        if (index < 0 || !name.trim() || tabs.get(index).pinned || tabs.get(index).workerOrigin || tabs.get(index).ownerChat)
             return
         const id = nextGroupId++
         tabGroups = [...tabGroups, { id, name: name.trim(), color, collapsed: false }]
@@ -258,7 +384,7 @@ ApplicationWindow {
         if (index < 0)
             return
         const tab = tabs.get(index)
-        if (tab.pinned || tab.workerOrigin || tab.groupId === groupId || (groupId > 0 && !tabGroup(groupId)))
+        if (tab.pinned || tab.workerOrigin || tab.ownerChat || tab.groupId === groupId || (groupId > 0 && !tabGroup(groupId)))
             return
         const oldGroup = tab.groupId
         const peer = lastGroupIndex(groupId, index)
@@ -285,7 +411,8 @@ ApplicationWindow {
             return
         const source = tabs.get(from)
         const target = tabs.get(to)
-        if (source.pinned !== target.pinned || (source.workerOrigin && target.groupId > 0))
+        if (source.pinned !== target.pinned || source.ownerChat !== target.ownerChat
+                || (source.workerOrigin && target.groupId > 0))
             return
         tabs.setProperty(from, "groupId", target.groupId)
         relocateTab(from, to + (after ? 1 : 0) - (from < to ? 1 : 0))
@@ -296,7 +423,7 @@ ApplicationWindow {
     function nextVisibleTab() {
         for (let offset = 1; offset < tabs.count; offset++) {
             const index = (activeIndex + offset) % tabs.count
-            if (!tabGroup(tabs.get(index).groupId)?.collapsed) {
+            if (tabs.get(index).ownerChat === activeOwner && !tabGroup(tabs.get(index).groupId)?.collapsed) {
                 selectIndex(index)
                 return
             }
@@ -316,6 +443,7 @@ ApplicationWindow {
         return index >= 0 && index < tabs.count && adjacent >= 0 && adjacent < tabs.count
             && tabs.get(adjacent).pinned === tabs.get(index).pinned
             && tabs.get(adjacent).groupId === tabs.get(index).groupId
+            && tabs.get(adjacent).ownerChat === tabs.get(index).ownerChat
     }
 
     function moveTab(id, offset) {
@@ -331,7 +459,7 @@ ApplicationWindow {
         if (index < 0)
             return
         const tab = tabs.get(index)
-        if (tab.workerOrigin)
+        if (tab.workerOrigin || tab.ownerChat)
             return
         const pinned = !tab.pinned
         tabs.setProperty(index, "pinned", pinned)
@@ -358,7 +486,7 @@ ApplicationWindow {
         menu.open()
     }
 
-    function openTab(address, select, windowRequest, workerOrigin, useSiteSignIns, pinned = false, savedGroup = null) {
+    function openTab(address, select, windowRequest, workerOrigin, useSiteSignIns, pinned = false, savedGroup = null, ownerChat = "") {
         const value = address ? String(address) : ""
         if (value && !workspace.isWebUrl(value))
             return -1
@@ -377,7 +505,7 @@ ApplicationWindow {
             tabId: id, heading: "", initialUrl: value, initialized: Boolean(value || windowRequest),
             workerOrigin: workerOrigin ? String(workerOrigin) : "",
             workerUsesSignIns: Boolean(workerOrigin && useSiteSignIns && !privateWindow),
-            pinned, groupId
+            pinned, groupId, ownerChat
         })
         if (select)
             selectIndex(index)
@@ -403,13 +531,27 @@ ApplicationWindow {
         if (view && workspace.isWebUrl(view.url))
             if (!row.workerOrigin)
                 closedTabs = [...closedTabs.slice(-19), {
-                    url: String(view.url), pinned: row.pinned, group: tabGroup(row.groupId)
+                    url: String(view.url), pinned: row.pinned, group: tabGroup(row.groupId), ownerChat: row.ownerChat
                 }]
+        const owner = row.ownerChat
+        const selected = row.tabId === activeTabId
         if (tabs.count === 1)
             openTab("", false, null)
         const previousIndex = activeIndex
         tabs.remove(index)
         activeIndex = Math.max(0, Math.min(tabs.count - 1, previousIndex - (index < previousIndex ? 1 : 0)))
+        if (selected) {
+            const remaining = firstTabFor(owner)
+            if (tabs.get(activeIndex)?.ownerChat !== owner) {
+                if (remaining >= 0)
+                    selectIndex(remaining)
+                else {
+                    showRegularTab()
+                    if (owner)
+                        chatLayout = "full"
+                }
+            }
+        }
         dropEmptyGroups()
         saveSession()
     }
@@ -423,6 +565,8 @@ ApplicationWindow {
             const address = view && workspace.isWebUrl(view.url) ? view.url : tab.initialUrl
             if (!tab.workerOrigin && workspace.isWebUrl(address)) {
                 const entry = { url: String(address), pinned: tab.pinned }
+                if (tab.ownerChat)
+                    entry.ownerChat = tab.ownerChat
                 const group = tabGroup(tab.groupId)
                 if (group)
                     entry.group = group
@@ -450,12 +594,18 @@ ApplicationWindow {
     }
     Component.onCompleted: {
         const restored = privateWindow ? [] : workspace.sessionTabs
-        for (const tab of restored)
-            openTab(tab.url, false, null, "", false, tab.pinned, tab.group)
+        for (const tab of restored) {
+            const owner = tab.ownerChat && chatHistory.chat(tab.ownerChat).id ? tab.ownerChat : ""
+            openTab(tab.url, false, null, "", false, tab.pinned, tab.group, owner)
+        }
         for (const address of startupPages)
             openTab(workspace.destination(address), true, null)
         if (!tabs.count)
             openTab("", true, null)
+        if (!startupPages.length && firstTabFor("") >= 0)
+            activeIndex = firstTabFor("")
+        if (activeOwner)
+            chatLayout = "full"
     }
     onClosing: function(event) {
         if (meetings.captureActive) {
@@ -468,19 +618,45 @@ ApplicationWindow {
         meetings.cancelWork()
     }
 
-    Shortcut { sequence: "Ctrl+L"; onActivated: { addressField.forceActiveFocus(); addressField.selectAll() } }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: tabs.count > 1; onActivated: win.toggleSplit() }
-    Shortcut { sequence: "Ctrl+J"; onActivated: win.companionVisible = !win.companionVisible }
+    Shortcut {
+        sequence: "Ctrl+L"
+        onActivated: {
+            if (!win.browserVisible)
+                win.showRegularTab()
+            addressField.forceActiveFocus()
+            addressField.selectAll()
+        }
+    }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.browserVisible && tabs.count > 1; onActivated: win.toggleSplit() }
+    Shortcut { sequence: "Ctrl+J"; onActivated: win.toggleCompanion() }
+    Shortcut { sequence: "Ctrl+E"; enabled: chatTabsRow.visible; onActivated: win.toggleChatPages() }
+    Shortcut {
+        sequence: "Ctrl+Shift+E"
+        enabled: win.companionVisible && !win.libraryVisible && Boolean(win.activeOwner)
+            && win.activeOwner === companion.chatId
+        onActivated: win.toggleWidePages()
+    }
     Shortcut { sequence: "Ctrl+Shift+J"; enabled: !win.privateWindow; onActivated: win.openChats() }
     Shortcut { sequence: "Ctrl+Shift+M"; onActivated: win.openMeetings() }
     Shortcut { sequence: "Ctrl+T"; onActivated: win.openTab("", true, null) }
-    Shortcut { sequence: "Ctrl+W"; onActivated: win.closeTab(win.activeIndex) }
+    Shortcut {
+        sequence: "Ctrl+W"
+        onActivated: {
+            if (win.libraryVisible)
+                win.libraryVisible = false
+            else if (win.browserVisible)
+                win.closeTab(win.activeIndex)
+            else
+                win.toggleChatWorkspace()
+        }
+    }
     Shortcut {
         sequence: "Ctrl+Shift+T"
         enabled: win.closedTabs.length > 0
         onActivated: {
             const tab = win.closedTabs[win.closedTabs.length - 1]
-            if (win.openTab(tab.url, true, null, "", false, tab.pinned, tab.group) >= 0) {
+            const owner = tab.ownerChat === companion.chatId ? tab.ownerChat : ""
+            if (win.openTab(tab.url, true, null, "", false, tab.pinned, tab.group, owner) >= 0) {
                 win.closedTabs = win.closedTabs.slice(0, -1)
                 win.saveSession()
             }
@@ -491,7 +667,7 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+Left"; enabled: win.page?.canGoBack ?? false; onActivated: win.page.goBack() }
     Shortcut { sequence: "Alt+Right"; enabled: win.page?.canGoForward ?? false; onActivated: win.page.goForward() }
     Shortcut { sequence: "Ctrl+D"; enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
-    Shortcut { sequence: "Ctrl+Tab"; enabled: tabs.count > 1; onActivated: win.nextVisibleTab() }
+    Shortcut { sequence: "Ctrl+Tab"; enabled: win.browserVisible && tabs.count > 1; onActivated: win.nextVisibleTab() }
 
     Dialog {
         id: permissionDialog
@@ -538,11 +714,11 @@ ApplicationWindow {
         property int targetTab: -1
         readonly property int targetIndex: win.tabIndex(targetTab)
         readonly property var tab: targetIndex < 0 ? null : tabs.get(targetIndex)
-        readonly property bool canGroup: Boolean(tab) && !tab.pinned && !tab.workerOrigin
+        readonly property bool canGroup: Boolean(tab) && !tab.pinned && !tab.workerOrigin && !tab.ownerChat
         MenuItem {
             objectName: "pinTabMenuAction"
             text: tabOptionsMenu.tab?.pinned ? qsTr("Unpin tab") : qsTr("Pin tab")
-            enabled: Boolean(tabOptionsMenu.tab) && !tabOptionsMenu.tab.workerOrigin
+            enabled: Boolean(tabOptionsMenu.tab) && !tabOptionsMenu.tab.workerOrigin && !tabOptionsMenu.tab.ownerChat
             onTriggered: win.toggleTabPin(tabOptionsMenu.targetTab)
         }
         MenuItem {
@@ -572,6 +748,18 @@ ApplicationWindow {
             onTriggered: win.changeTabGroup(tabOptionsMenu.targetTab, -1)
         }
         MenuItem {
+            objectName: "moveTabToChat"
+            text: tabOptionsMenu.tab?.ownerChat ? qsTr("Return page to tabs") : qsTr("Move tab to current chat")
+            visible: !win.privateWindow
+            enabled: tabOptionsMenu.tab?.ownerChat ? !companion.running : win.canMoveToChat(tabOptionsMenu.targetTab)
+            onTriggered: {
+                if (tabOptionsMenu.tab?.ownerChat)
+                    win.returnToTabs(tabOptionsMenu.targetTab)
+                else
+                    win.moveToChat(tabOptionsMenu.targetTab)
+            }
+        }
+        MenuItem {
             text: qsTr("Close tab")
             enabled: tabOptionsMenu.targetIndex >= 0
             onTriggered: win.closeTab(tabOptionsMenu.targetIndex)
@@ -599,6 +787,117 @@ ApplicationWindow {
         shell: win
     }
 
+    header: ColumnLayout {
+        spacing: 0
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+        Rectangle {
+            color: chatTabsStrip.dropTarget?.transfer ? Qt.tint(win.surface, Qt.alpha(theme.accent, 0.21)) : win.surface
+            Layout.fillWidth: true
+            implicitHeight: 49
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 6
+                Label {
+                    text: "Waypoint"
+                    color: theme.accent
+                    font.bold: true
+                    font.pixelSize: 15
+                    Layout.rightMargin: 10
+                }
+                TabStrip {
+                    id: regularTabsStrip
+                    objectName: "tabStrip"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    shell: win
+                    model: tabs
+                    transferTarget: chatTabsStrip
+                }
+                ToolButton {
+                    id: tabOptions
+                    objectName: "tabOptions"
+                    text: "⋯"
+                    Accessible.name: qsTr("Tab options")
+                    enabled: win.browserVisible && win.activeTabId >= 0
+                    onClicked: win.openTabOptions(win.activeTabId, tabOptions)
+                }
+                ToolButton {
+                    text: qsTr("Split")
+                    enabled: win.browserVisible && tabs.count > 1
+                    highlighted: win.splitVisible
+                    onClicked: win.toggleSplit()
+                }
+                ToolButton {
+                    visible: meetings.captureActive
+                    text: "● " + qsTr("Meeting")
+                    onClicked: win.openMeetings()
+                }
+                ToolButton { text: "+"; Accessible.name: qsTr("New tab"); onClicked: win.openTab("", true, null) }
+                ToolButton {
+                    objectName: "chatWorkspace"
+                    text: qsTr("Chat")
+                    Accessible.name: qsTr("Toggle chat workspace")
+                    highlighted: win.chatLayout !== "side" && !win.libraryVisible
+                    onClicked: win.toggleChatWorkspace()
+                }
+            }
+        }
+
+        Rectangle {
+            id: chatTabsRow
+            Layout.fillWidth: true
+            implicitHeight: 43
+            visible: !win.privateWindow && win.companionVisible && !win.libraryVisible &&
+                (win.chatLayout !== "side" || (companion.chatId && win.firstTabFor(companion.chatId) >= 0))
+            color: regularTabsStrip.dropTarget?.transfer ? Qt.tint(win.surface, Qt.alpha(theme.accent, 0.21)) : win.surface
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 6
+                Label { text: qsTr("Chat pages"); color: theme.accent }
+                TabStrip {
+                    id: chatTabsStrip
+                    objectName: "chatPageStrip"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    shell: win
+                    model: tabs
+                    chatRow: true
+                    ownerChat: companion.chatId
+                    transferTarget: regularTabsStrip
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !companion.chatId || win.firstTabFor(companion.chatId) < 0
+                        text: qsTr("Drop a tab here or add a page")
+                        color: Qt.alpha(theme.foreground, 0.7)
+                    }
+                }
+                ToolButton {
+                    text: qsTr("Add page")
+                    enabled: !companion.running && tabs.count < 30
+                    onClicked: win.addChatPage()
+                }
+                ToolButton {
+                    text: win.chatLayout === "pages" || win.chatLayout === "wide" ? qsTr("Hide pages") : qsTr("Show pages")
+                    enabled: Boolean(companion.chatId) && win.firstTabFor(companion.chatId) >= 0
+                    onClicked: win.toggleChatPages()
+                }
+                ToolButton {
+                    visible: win.chatLayout === "pages" || win.chatLayout === "wide"
+                    text: "↔"
+                    Accessible.name: win.chatLayout === "wide" ? qsTr("Show companion beside pages") : qsTr("Widen chat pages")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: win.toggleWidePages()
+                }
+            }
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -607,53 +906,8 @@ ApplicationWindow {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: win.browserVisible
             spacing: 0
-
-            Rectangle {
-                color: win.surface
-                Layout.fillWidth: true
-                implicitHeight: 49
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 6
-                    Label {
-                        text: "Waypoint"
-                        color: theme.accent
-                        font.bold: true
-                        font.pixelSize: 15
-                        Layout.rightMargin: 10
-                    }
-                    TabStrip {
-                        objectName: "tabStrip"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        shell: win
-                        model: tabs
-                    }
-                    ToolButton {
-                        id: tabOptions
-                        objectName: "tabOptions"
-                        text: "⋯"
-                        Accessible.name: qsTr("Tab options")
-                        enabled: win.activeTabId >= 0
-                        onClicked: win.openTabOptions(win.activeTabId, tabOptions)
-                    }
-                    ToolButton {
-                        text: qsTr("Split")
-                        enabled: tabs.count > 1
-                        highlighted: win.splitVisible
-                        onClicked: win.toggleSplit()
-                    }
-                    ToolButton {
-                        visible: meetings.captureActive
-                        text: "● " + qsTr("Meeting")
-                        onClicked: win.openMeetings()
-                    }
-                    ToolButton { text: "+"; Accessible.name: qsTr("New tab"); onClicked: win.openTab("", true, null) }
-                }
-            }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -691,7 +945,7 @@ ApplicationWindow {
                     onClicked: workspace.toggleBookmark(win.page.url, win.page.title)
                 }
                 ToolButton { text: qsTr("Library"); onClicked: win.libraryVisible = !win.libraryVisible }
-                ToolButton { text: qsTr("Companion"); highlighted: win.companionVisible; onClicked: win.companionVisible = !win.companionVisible }
+                ToolButton { text: qsTr("Companion"); highlighted: win.companionVisible; onClicked: win.toggleCompanion() }
             }
 
             RowLayout {
@@ -776,7 +1030,10 @@ ApplicationWindow {
                                         win.saveSession()
                                     }
                                 }
-                                onNewTabRequested: function(request) { win.openTab("", true, request) }
+                                onNewTabRequested: function(request) {
+                                    const owner = tabs.get(win.tabIndex(tabLoader.tabId))?.ownerChat || ""
+                                    win.openTab("", !owner || owner === companion.chatId, request, "", false, false, null, owner)
+                                }
                                 onSitePermissionRequested: function(permission) {
                                     if (win.permissionRequest) {
                                         permission.deny()
@@ -975,9 +1232,14 @@ ApplicationWindow {
             id: companion
             objectName: "companion"
             shell: win
-            visible: win.companionVisible
+            visible: win.companionVisible && (win.chatLayout !== "wide" || win.libraryVisible)
+            Layout.fillWidth: !win.browserVisible
             Layout.fillHeight: true
-            Layout.preferredWidth: Math.min(420, win.width * 0.45)
+            Layout.preferredWidth: win.chatLayout === "pages" ? win.width / 2 : Math.min(420, win.width * 0.45)
+            onChatIdChanged: {
+                if (win.activeOwner && win.activeOwner !== chatId)
+                    win.chatLayout = "full"
+            }
         }
     }
 }
