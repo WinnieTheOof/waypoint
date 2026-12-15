@@ -10,6 +10,9 @@ Item {
     property string phase: "idle"
     property string instructions: ""
     property string previousTurns: ""
+    property bool useMemory: false
+    property string memoryOwner: ""
+    property string memoryContext: ""
     property var attachedSources: []
     property string goal: ""
     property string summary: ""
@@ -27,10 +30,13 @@ Item {
     signal failed(string message)
     signal checkpointChanged()
 
-    function setContext(question, userInstructions, context, sources) {
+    function setContext(question, userInstructions, context, sources, includeMemory, memoryCompanion) {
         goal = question
         instructions = userInstructions
         previousTurns = context
+        useMemory = Boolean(includeMemory) && !shell.privateWindow
+        memoryOwner = memoryCompanion || ""
+        memoryContext = useMemory ? workspace.memoryContext(memoryOwner) : ""
         attachedSources = sources
         useSiteSignIns = false
         summary = ""
@@ -39,16 +45,17 @@ Item {
         checkpoints = []
     }
 
-    function start(question, startingPage, userInstructions, context, sources) {
+    function start(question, startingPage, userInstructions, context, sources, includeMemory, memoryCompanion) {
         if (busy)
             return
-        setContext(question, userInstructions, context, sources)
+        setContext(question, userInstructions, context, sources, includeMemory, memoryCompanion)
         phase = "planning"
         status = qsTr("Planning the delegated work…")
         coordinator.askWithContext({
             question: goal,
             browser_role: "plan",
             user_instructions: instructions,
+            user_memory: memoryContext,
             previous_turns: previousTurns,
             sources: attachedSources,
             page: startingPage || ""
@@ -58,7 +65,7 @@ Item {
     function restore(plan) {
         if (busy || (plan.assignments || []).length < 2)
             return false
-        setContext(plan.goal, plan.instructions, plan.previousTurns, plan.sources || [])
+        setContext(plan.goal, plan.instructions, plan.previousTurns, plan.sources || [], plan.useMemory, plan.memoryOwner)
         summary = plan.summary
         checkpoints = plan.assignments.map(entry => entry.checkpoint)
         assignments = plan.assignments
@@ -164,6 +171,7 @@ Item {
                 + "actually visited. Separate confirmed findings from unknowns and identify failed research.\n\n"
                 + goal,
             user_instructions: instructions,
+            user_memory: memoryContext,
             previous_turns: previousTurns,
             result_table: true,
             table_source_urls: Array.from(visitedPages),

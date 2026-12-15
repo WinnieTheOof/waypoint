@@ -4,6 +4,7 @@
 #include "reportexport.h"
 #include "resulttable.h"
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -45,7 +46,65 @@ Workspace::Workspace(const QString &settingsPath, QObject *parent)
 
 QVariantList Workspace::bookmarks() const { return settings.value("bookmarks").toList(); }
 QVariantList Workspace::history() const { return settings.value("history").toList(); }
-QVariantList Workspace::workflows() const { return settings.value("workflows").toList(); }
+QVariantList Workspace::workflows() const {
+    auto skills = settings.value("workflows").toList();
+    for (auto &value : skills) {
+        auto skill = value.toMap();
+        if (skill.value("id").toString().isEmpty()) {
+            const auto title = skill.value("title").toString();
+            skill["id"] = "legacy-" + QString::fromLatin1(QCryptographicHash::hash(title.toUtf8(), QCryptographicHash::Sha256).toHex());
+        }
+        if (!skill.contains("scope"))
+            skill["scope"] = QString();
+        value = skill;
+    }
+    return skills;
+}
+
+QVariantMap Workspace::memories() const {
+    return settings.value("memories").toMap();
+}
+
+QString Workspace::memory(const QString &companion) const {
+    const auto stored = memories();
+    if (companion.isEmpty())
+        return stored.value("profile").toString();
+    return stored.value("companions").toMap().value(companion).toString();
+}
+
+QString Workspace::memoryContext(const QString &companion) const {
+    QStringList sections;
+    const auto profile = memory();
+    if (!profile.isEmpty())
+        sections.append("Profile memory\n" + profile);
+    const auto personal = companion.isEmpty() ? QString() : memory(companion);
+    if (!personal.isEmpty())
+        sections.append("Companion memory\n" + personal);
+    return sections.join("\n\n");
+}
+
+bool Workspace::saveMemory(const QString &companion, const QString &text) {
+    if (!companion.isEmpty() && !hasCompanion(companion))
+        return false;
+    auto stored = memories();
+    const auto content = text.trimmed().left(4000);
+    if (companion.isEmpty()) {
+        stored["profile"] = content;
+    } else {
+        auto named = stored.value("companions").toMap();
+        if (content.isEmpty())
+            named.remove(companion);
+        else
+            named[companion] = content;
+        stored["companions"] = named;
+    }
+    settings.setValue("memories", stored);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return false;
+    emit memoryChanged();
+    return true;
+}
 QVariantList Workspace::runs() const { return settings.value("runs").toList(); }
 QVariantList Workspace::savedDelegations() const { return settings.value("savedDelegations").toList(); }
 QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
@@ -230,15 +289,16 @@ void Workspace::saveInstructions(const QString &text) {
     emit changed();
 }
 
+bool Workspace::hasCompanion(const QString &name) const {
+    const auto entries = companions();
+    return std::any_of(entries.cbegin(), entries.cend(), [&name](const QVariant &entry) {
+        return entry.toMap().value("name").toString() == name;
+    });
+}
+
 void Workspace::selectCompanion(const QString &name) {
-    if (!name.isEmpty()) {
-        const auto entries = companions();
-        const auto found = std::find_if(entries.begin(), entries.end(), [&name](const QVariant &entry) {
-            return entry.toMap().value("name").toString() == name;
-        });
-        if (found == entries.end())
-            return;
-    }
+    if (!name.isEmpty() && !hasCompanion(name))
+        return;
     settings.setValue("selectedCompanion", name);
     emit changed();
 }
@@ -399,21 +459,45 @@ void Workspace::visit(const QUrl &url, const QString &title) {
         remember("history", pageEntry(url, title), 200);
 }
 
-void Workspace::saveWorkflow(const QString &title, const QString &goal, const QString &mode) {
-    if (goal.trimmed().isEmpty() || !QStringList{"operate", "ask", "research", "delegate"}.contains(mode))
-        return;
-    auto entries = workflows();
+bool Workspace::saveWorkflow(const QString &title, const QString &goal, const QString &mode,
+                             const QString &scope, const QString &id) {
     const auto name = title.trimmed().left(160);
-    for (qsizetype i = 0; i < entries.size(); ++i)
-        if (entries[i].toMap().value("title").toString() == name) {
-            entries.removeAt(i);
-            break;
-        }
-    entries.prepend(QVariantMap{{"title", name}, {"goal", goal.left(4000)}, {"mode", mode}});
-    if (entries.size() > 40)
-        entries.resize(40);
+    if (name.isEmpty() || goal.trimmed().isEmpty() || !QStringList{"operate", "ask", "research", "delegate"}.contains(mode)
+            || (!scope.isEmpty() && !hasCompanion(scope)))
+        return false;
+    auto entries = workflows();
+    const auto sameName = std::find_if(entries.begin(), entries.end(), [&](const QVariant &value) {
+        const auto skill = value.toMap();
+        return skill.value("title").toString() == name && skill.value("scope").toString() == scope;
+    });
+    const auto target = id.isEmpty() ? sameName : std::find_if(entries.begin(), entries.end(), [&](const QVariant &value) {
+        return value.toMap().value("id").toString() == id;
+    });
+    if ((!id.isEmpty() && target == entries.end()) || (sameName != entries.end() && sameName != target))
+        return false;
+    const auto key = target == entries.end() ? QUuid::createUuid().toString(QUuid::WithoutBraces)
+        : target->toMap().value("id").toString();
+    if (target != entries.end())
+        entries.erase(target);
+    entries.prepend(QVariantMap{{"id", key}, {"title", name}, {"goal", goal.left(4000)}, {"mode", mode}, {"scope", scope}});
     settings.setValue("workflows", entries);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return false;
     emit changed();
+    return true;
+}
+
+bool Workspace::removeWorkflow(const QString &id) {
+    auto entries = workflows();
+    if (id.isEmpty() || !entries.removeIf([&id](const QVariant &value) { return value.toMap().value("id").toString() == id; }))
+        return false;
+    settings.setValue("workflows", entries);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return false;
+    emit changed();
+    return true;
 }
 
 void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
@@ -502,6 +586,7 @@ QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
         {"body", plan.value("body").toString().left(42000)}, {"summary", plan.value("summary").toString().left(8000)},
         {"instructions", plan.value("instructions").toString().left(4000)},
         {"previousTurns", plan.value("previousTurns").toString().left(12000)},
+        {"useMemory", plan.value("useMemory").toBool()}, {"memoryOwner", plan.value("memoryOwner").toString().left(60)},
         {"sources", sources}, {"assignments", assignments}});
     if (history.size() > 60)
         history.resize(60);

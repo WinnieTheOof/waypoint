@@ -24,10 +24,17 @@ When a page asks for a permission, Waypoint shows the site and the capability. F
 - In **Attach sources**, choose **Choose files…** or drop UTF-8 text files and PDFs onto the drop area. The chooser uses the Linux desktop portal. Waypoint includes the filename and up to 4,000 characters from each document when you send the message. PDF extraction uses `pdftotext` from Poppler (`poppler` on Arch and `poppler-utils` on Debian). It reads the first 12 pages of PDFs up to 32 MB. Attach text-based PDFs for this workflow.
 - **Delegate across tabs** asks Codex to split a goal into two or three assignments. Review the starting addresses and select **Start workers**. Each worker opens a separate tab, reads up to three live pages on its approved site, and sends findings to a final comparison turn. Workers use a temporary guest profile by default. Choose **Use this profile’s site sign-ins** in the plan review to let this run read pages using your existing browser session. Select a worker in the companion to see its tab. This runs multiple Codex turns and uses the signed-in account’s allowance.
 - **Research** searches for first-party and independent sources in parallel, then combines what they found. It uses live public search. Visible-page text is included during final synthesis with the research reports.
-- Use the companion menu to save the current prompt as a workflow. Open it later from **Library → Workflows**, review it, and choose **Run workflow**.
 - **Save report** adds the result to **Library → Reports**. Use **Export result to Downloads** in the companion menu for a Markdown file. The library also holds local bookmarks, browsing history, and recent tasks. In **Task history**, open a run to review the request and outcome or load its instructions to run again. Private windows skip task recording.
 
 Open a saved report to copy it, export Markdown or PDF to Downloads, or continue the conversation that produced it. The report search includes the body. The companion menu can also export the latest reply directly. PDFs render report text, headings, lists, and tables locally.
+
+## Save memory and skills
+
+Open **Library → Memory** or go to `waypoint://settings/memory`. Use **All companions** for facts you want to reuse across a profile, or choose a named companion for its own notes. Edit or clear the text and choose **Save memory**. You can also select text in a companion reply and choose **Save selected text to memory** from the companion menu to review it in the editor.
+
+Clear **Use saved memory** to leave out the saved notes when you send a request. Separate profiles have separate memory. Private windows skip both saved memory and skills.
+
+Open **Library → Skills** or go to `waypoint://skills` to write a reusable prompt or make an editable copy of a starter. Use **Save as skill** from the companion menu to start with your draft or last request. Choose a mode and make the skill available to one named companion or all companions in the profile. Select **Use skill**, or type `/` and part of the name in the composer, to load the prompt. Review or edit it before choosing **Run workflow**. Earlier saved workflows appear in Skills.
 
 ## Open and export comparison results
 
@@ -111,6 +118,8 @@ Run `bin/test` for the native application tests, including a real Chromium-engin
 The same native-window test covers chat restoration, search, archive and resume. Set `WAYPOINT_LIVE_CHAT=1` to check a follow-up in the restored thread through signed-in Codex, or `WAYPOINT_LIVE_SOURCES=1` to check an answer grounded in two local page attachments.
 
 Set `WAYPOINT_LIVE_CHAT_PAGES=1` to send two visible pages from the same chat to signed-in Codex and check the response against the local fixture pages.
+
+Set `WAYPOINT_LIVE_MEMORY=1` to check a signed-in Codex reply against synthetic profile and companion notes after the browser reopens the profile.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

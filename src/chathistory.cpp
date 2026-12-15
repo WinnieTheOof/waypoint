@@ -134,6 +134,8 @@ QString ChatHistory::saveQueue(const QString &id, const QVariantList &queue, con
         }
         saved.append(QVariantMap{{"text", text}, {"mode", mode}, {"sources", sources}, {"reviewPage", reviewPage},
                                  {"includePage", request.value("includePage").toBool()},
+                                 {"useMemory", request.value("useMemory").toBool()},
+                                 {"memoryOwner", request.value("memoryOwner").toString().left(60)},
                                  {"instructions", request.value("instructions").toString().left(4000)}});
     }
 

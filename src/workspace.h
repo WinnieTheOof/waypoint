@@ -10,6 +10,7 @@ class Workspace : public QObject {
     Q_PROPERTY(QVariantList bookmarks READ bookmarks NOTIFY changed)
     Q_PROPERTY(QVariantList history READ history NOTIFY changed)
     Q_PROPERTY(QVariantList workflows READ workflows NOTIFY changed)
+    Q_PROPERTY(QVariantMap memories READ memories NOTIFY memoryChanged)
     Q_PROPERTY(QVariantList runs READ runs NOTIFY changed)
     Q_PROPERTY(QVariantList savedDelegations READ savedDelegations NOTIFY savedDelegationsChanged)
     Q_PROPERTY(QVariantList reports READ reports NOTIFY changed)
@@ -32,6 +33,7 @@ public:
     QVariantList runs() const;
     QVariantList savedDelegations() const;
     QVariantList workflows() const;
+    QVariantMap memories() const;
     QStringList session() const;
     QVariantList sessionTabs() const;
     QString instructions() const;
@@ -56,7 +58,12 @@ public:
     Q_INVOKABLE bool isBookmarked(const QUrl &url) const;
     Q_INVOKABLE void toggleBookmark(const QUrl &url, const QString &title);
     Q_INVOKABLE void visit(const QUrl &url, const QString &title);
-    Q_INVOKABLE void saveWorkflow(const QString &title, const QString &goal, const QString &mode);
+    Q_INVOKABLE bool saveWorkflow(const QString &title, const QString &goal, const QString &mode,
+                                  const QString &scope = {}, const QString &id = {});
+    Q_INVOKABLE bool removeWorkflow(const QString &id);
+    Q_INVOKABLE QString memory(const QString &companion = {}) const;
+    Q_INVOKABLE QString memoryContext(const QString &companion) const;
+    Q_INVOKABLE bool saveMemory(const QString &companion, const QString &text);
     Q_INVOKABLE void selectCompanion(const QString &name);
     Q_INVOKABLE void saveCompanion(const QString &name, const QString &instructions);
     Q_INVOKABLE void recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
@@ -84,11 +91,13 @@ public:
     Q_INVOKABLE void copy(const QString &text) const;
 signals:
     void changed();
+    void memoryChanged();
     void savedDelegationsChanged();
     void downloadPreferencesChanged();
     void downloadHistoryChanged();
     void sitePermissionsChanged();
 private:
     QSettings settings;
+    bool hasCompanion(const QString &name) const;
     void remember(const QString &key, const QVariantMap &entry, int maximum);
 };

@@ -57,6 +57,7 @@ Item {
         const id = workspace.saveDelegation(run.planId, {
             chatId: run.chatId, goal: run.goal, summary: run.summary, instructions: run.instructions,
             previousTurns: run.previousTurns, sources: run.attachedSources, body: run.planText(true),
+            useMemory: run.useMemory, memoryOwner: run.memoryOwner,
             assignments: run.assignments.map((entry, index) => ({
                 name: entry.name, objective: entry.objective, url: entry.url,
                 checkpoint: run.checkpoints[index] || {}

@@ -15,6 +15,9 @@ Rectangle {
     property int pageRevision: -1
     property int loadChecks: 0
     property string runInstructions: ""
+    property bool runUsesMemory: false
+    property string runMemoryOwner: ""
+    property string runMemory: ""
     property string goal: ""
     property string mode: "operate"
     property string status: ""
@@ -48,6 +51,18 @@ Rectangle {
     readonly property bool sourcesReady: sourceTab < 0 && !documentAttachments.busy
     readonly property int actionLimit: 12
     readonly property string workflowGoal: prompt.text.trim() || goal
+    readonly property bool memoryAvailable: Boolean(workspace.memories.profile ||
+        (workspace.selectedCompanion && (workspace.memories.companions || {})[workspace.selectedCompanion]))
+    readonly property var matchingSkills: {
+        const text = prompt.text.trim()
+        if (shell.privateWindow || running || !text.startsWith("/") || text.includes("\n"))
+            return []
+        const query = text.slice(1).toLowerCase()
+        const companion = workspace.selectedCompanion
+        return workspace.workflows.filter(entry => (!entry.scope || entry.scope === companion)
+                && entry.title.toLowerCase().includes(query))
+            .sort((left, right) => Number(Boolean(right.scope)) - Number(Boolean(left.scope)))
+    }
     readonly property var savedPlan: !shell.privateWindow && chatId
         ? workspace.savedDelegations.find(entry => entry.chatId === chatId) || null : null
 
@@ -106,6 +121,7 @@ Rectangle {
         sourceMessage = ""
         attachedPages = []
         includePage.checked = !shell.privateWindow
+        includeMemory.checked = !shell.privateWindow
         loadingChat = true
         prompt.text = entry.draft || ""
         loadingChat = false
@@ -175,7 +191,7 @@ Rectangle {
     }
 
     function loadWorkflow(entry) {
-        if (running)
+        if (running || (entry.scope && entry.scope !== workspace.selectedCompanion))
             return false
         prompt.text = entry.goal
         workflowMode = entry.mode
@@ -308,6 +324,8 @@ Rectangle {
             includePage: includePage.checked,
             visiblePages: includePage.checked && selectedMode !== "operate" ? shell.visiblePageContext() : [],
             instructions: workspace.instructions,
+            useMemory: !shell.privateWindow && memoryAvailable && includeMemory.checked,
+            memoryOwner: workspace.selectedCompanion,
             sources: attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
         }
     }
@@ -403,6 +421,7 @@ Rectangle {
         prompt.text = request.text
         workflowMode = request.mode
         includePage.checked = request.includePage
+        includeMemory.checked = Boolean(request.useMemory)
         attachedPages = request.sources.map((entry, position) => ({
             tabId: "queued:" + position, title: entry.name, page: entry.page, text: entry.text
         }))
@@ -415,6 +434,9 @@ Rectangle {
         mode = request.mode
         goal = request.text
         runInstructions = request.instructions
+        runUsesMemory = Boolean(request.useMemory) && !shell.privateWindow
+        runMemoryOwner = request.memoryOwner || ""
+        runMemory = runUsesMemory ? workspace.memoryContext(runMemoryOwner) : ""
         runSources = request.sources
         visiblePagesToRead = request.visiblePages
         taskTab = request.tabId
@@ -453,7 +475,7 @@ Rectangle {
             return
         }
         phase = "delegated"
-        run.start(goal, address, runInstructions, previousTurns(), runSources)
+        run.start(goal, address, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
     }
 
     function reviewSavedPlan(id) {
@@ -654,7 +676,8 @@ Rectangle {
             content: data && mode !== "operate" ? data.text : "",
             sources: runSources,
             previous_turns: previousTurns(),
-            user_instructions: pane.runInstructions
+            user_instructions: pane.runInstructions,
+            user_memory: pane.runMemory
         })
     }
 
@@ -832,7 +855,8 @@ Rectangle {
                 page: pane.snapshot?.url || "",
                 content: pane.snapshot?.text || "",
                 previous_turns: pane.previousTurns(),
-                user_instructions: pane.runInstructions
+                user_instructions: pane.runInstructions,
+                user_memory: pane.runMemory
             })
         }
     }
@@ -888,6 +912,7 @@ Rectangle {
                 onClicked: pane.startNewChat()
             }
             ToolButton {
+                objectName: "companionMenuButton"
                 text: "⋯"
                 Accessible.name: qsTr("Companion menu")
                 onClicked: companionMenu.open()
@@ -899,6 +924,23 @@ Rectangle {
                         onTriggered: shell.openChats()
                     }
                     MenuItem { text: qsTr("Instructions"); onTriggered: instructionsDialog.open() }
+                    MenuItem {
+                        text: qsTr("Memory")
+                        visible: !shell.privateWindow
+                        onTriggered: shell.openMemory()
+                    }
+                    MenuItem {
+                        objectName: "saveSelectedMemory"
+                        text: qsTr("Save selected text to memory")
+                        visible: !shell.privateWindow
+                        enabled: Boolean(transcript.selectedText.trim())
+                        onTriggered: shell.openMemory(transcript.selectedText)
+                    }
+                    MenuItem {
+                        text: qsTr("Skills")
+                        visible: !shell.privateWindow
+                        onTriggered: shell.openSkills()
+                    }
                     MenuItem {
                         text: qsTr("Dictate")
                         enabled: !pane.running && !shell.privateWindow && meetings.state === "idle"
@@ -929,9 +971,14 @@ Rectangle {
                         onTriggered: shell.scheduleResearch(pane.workflowGoal)
                     }
                     MenuItem {
-                        text: qsTr("Save workflow")
+                        objectName: "saveChatAsSkill"
+                        text: qsTr("Save as skill")
                         enabled: !pane.running && Boolean(pane.workflowGoal) && !shell.privateWindow
-                        onTriggered: workflowDialog.open()
+                        onTriggered: shell.openSkills({
+                            title: pane.workflowGoal.split("\n")[0].slice(0, 100),
+                            goal: pane.workflowGoal, mode: pane.workflowMode || pane.mode,
+                            scope: workspace.selectedCompanion
+                        })
                     }
                 }
             }
@@ -954,9 +1001,11 @@ Rectangle {
             contentWidth: availableWidth
             clip: true
             TextArea {
+                id: transcript
                 objectName: "chatTranscript"
                 readOnly: true
                 selectByMouse: true
+                persistentSelection: true
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 background: null
@@ -1187,6 +1236,16 @@ Rectangle {
             }
         }
 
+        ComboBox {
+            objectName: "slashSkills"
+            Layout.fillWidth: true
+            visible: pane.matchingSkills.length > 0
+            model: pane.matchingSkills
+            textRole: "title"
+            Accessible.name: qsTr("Matching skills")
+            onActivated: pane.loadWorkflow(pane.matchingSkills[currentIndex])
+        }
+
         CheckBox {
             id: includePage
             objectName: "includePageContext"
@@ -1194,6 +1253,14 @@ Rectangle {
             checked: !shell.privateWindow
             text: shell.splitVisible && !shell.libraryVisible
                 ? qsTr("Include both visible pages") : qsTr("Include the visible page")
+        }
+
+        CheckBox {
+            id: includeMemory
+            objectName: "includeSavedMemory"
+            visible: !shell.privateWindow && pane.memoryAvailable
+            checked: !shell.privateWindow
+            text: qsTr("Use saved memory")
         }
 
         RowLayout {
@@ -1220,6 +1287,7 @@ Rectangle {
         }
 
         Button {
+            objectName: "runLoadedSkill"
             visible: !pane.running && Boolean(pane.workflowMode)
             enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
             text: qsTr("Run workflow")
@@ -1235,40 +1303,6 @@ Rectangle {
             }
             Button { text: qsTr("Ask"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
             Button { text: qsTr("Research"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
-        }
-    }
-
-    Dialog {
-        id: workflowDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(430, shell.width - 30)
-        modal: true
-        title: qsTr("Save workflow")
-        standardButtons: Dialog.Save | Dialog.Cancel
-        onOpened: {
-            workflowName.text = pane.workflowGoal.split("\n")[0].slice(0, 100)
-            workflowName.selectAll()
-            workflowName.forceActiveFocus()
-        }
-        onAccepted: {
-            workspace.saveWorkflow(workflowName.text || pane.workflowGoal, pane.workflowGoal,
-                ["operate", "ask", "research", "delegate"][workflowType.currentIndex])
-            pane.status = qsTr("Saved to Workflows.")
-        }
-        ColumnLayout {
-            width: parent.width
-            TextField {
-                id: workflowName
-                Layout.fillWidth: true
-                maximumLength: 160
-                placeholderText: qsTr("Workflow name")
-            }
-            ComboBox {
-                id: workflowType
-                Layout.fillWidth: true
-                model: [qsTr("Operate"), qsTr("Ask"), qsTr("Research"), qsTr("Delegate across tabs")]
-            }
         }
     }
 

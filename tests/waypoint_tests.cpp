@@ -356,6 +356,44 @@ private slots:
         QVERIFY(!restored.isBookmarked(page));
     }
 
+    void memoryScopesAndLegacySkillsSurviveProfileChanges() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("workspace.ini");
+        {
+            QSettings legacy(path, QSettings::IniFormat);
+            legacy.setValue("workflows", QVariantList{QVariantMap{
+                {"title", "Compare models"}, {"goal", "Old checklist"}, {"mode", "delegate"}}});
+            legacy.sync();
+        }
+        Workspace workspace(path);
+        workspace.saveCompanion("Build adviser", "Work with local stores.");
+        workspace.saveCompanion("Writing", "Use short sentences.");
+        QVERIFY(workspace.saveMemory({}, "Ship to Finland."));
+        QVERIFY(workspace.saveMemory("Build adviser", "Socket AM5."));
+        QVERIFY(workspace.saveMemory("Writing", "Use Finnish."));
+        QVERIFY(!workspace.saveMemory("Unknown", "This should fail."));
+        QCOMPARE(workspace.memoryContext("Build adviser"), QString("Profile memory\nShip to Finland.\n\nCompanion memory\nSocket AM5."));
+        workspace.selectCompanion("Build adviser");
+        workspace.saveInstructions("Include shipping costs.");
+        const auto oldId = workspace.workflows().first().toMap().value("id").toString();
+        QVERIFY(!oldId.isEmpty());
+        QVERIFY(workspace.saveWorkflow("Compare local models", "Check physical fit.", "delegate", "Build adviser", oldId));
+        QVERIFY(workspace.saveWorkflow("Compare local models", "Check official specs.", "ask"));
+        Workspace restored(path);
+        QCOMPARE(restored.workflows().size(), 2);
+        QCOMPARE(restored.workflows().last().toMap().value("id").toString(), oldId);
+        QCOMPARE(restored.workflows().last().toMap().value("scope").toString(), QString("Build adviser"));
+        QCOMPARE(restored.instructions(), QString("Include shipping costs."));
+        QCOMPARE(restored.memory("Build adviser"), QString("Socket AM5."));
+        QVERIFY(restored.saveMemory("Build adviser", {}));
+        QCOMPARE(restored.memoryContext("Build adviser"), QString("Profile memory\nShip to Finland."));
+        QVERIFY(restored.removeWorkflow(oldId));
+        QCOMPARE(restored.workflows().size(), 1);
+        Workspace other(directory.filePath("other.ini"));
+        QVERIFY(other.memoryContext("Build adviser").isEmpty());
+        QVERIFY(other.workflows().isEmpty());
+    }
+
     void chatsRestoreSearchArchiveAndIsolateProfiles() {
         QTemporaryDir directory;
         const auto path = directory.filePath("chats.ini");
@@ -1223,6 +1261,17 @@ private slots:
             "               'Priority follow-up': 'Queued second', 'Older follow-up': 'Priority follow-up',\n"
             "               'Wait for navigation': 'Older follow-up'}\n"
             "question = input['question']\n"
+            "if question in ('Check scoped memory', 'Run my fit checklist', 'Check disabled memory'):\n"
+            "    memory = input['user_memory']\n"
+            "    if question == 'Check disabled memory':\n"
+            "        assert not memory\n"
+            "        answer = 'Memory was left out.'\n"
+            "    else:\n"
+            "        assert 'Ship to Finland.' in memory and 'Socket AM5.' in memory\n"
+            "        assert 'Writing-only fact' not in memory\n"
+            "        answer = 'Use AM5 and compare delivery to Finland.'\n"
+            "    output.write_text(json.dumps(dict(answer=answer)))\n"
+            "    sys.exit(0)\n"
             "if question in queue_cases:\n"
             "    from time import monotonic, sleep\n"
             "    previous = json.loads(input['previous_turns'] or '[]')\n"
@@ -1657,12 +1706,21 @@ private slots:
             while (teamPhase() != "idle" && liveTimer.elapsed() < 95000)
                 QTest::qWait(50);
             const auto liveResult = companion->property("resultText").toString();
-            QVERIFY2(liveResult.contains("73") && liveResult.contains("91")
-                     && liveResult.contains("/member-alpha") && liveResult.contains("/member-beta"),
-                     qPrintable(companion->property("status").toString() + " " + liveResult));
             const auto liveChat = chatHistory.chat(companion->property("chatId").toString());
-            const auto liveTable = liveChat.value("turns").toList().last().toMap().value("table").toMap();
-            QCOMPARE(liveTable.value("rows").toList().size(), 2);
+            const auto liveTurns = liveChat.value("turns").toList();
+            QVERIFY2(!liveTurns.isEmpty(), qPrintable(companion->property("status").toString()));
+            const auto liveTable = liveTurns.last().toMap().value("table").toMap();
+            const auto liveRows = liveTable.value("rows").toList();
+            const auto matchesItem = [&liveRows](const QString &path, const QString &price) {
+                return std::any_of(liveRows.cbegin(), liveRows.cend(), [&](const QVariant &entry) {
+                    const auto row = entry.toMap();
+                    return QUrl(row.value("url").toString()).path() == path
+                        && row.value("cells").toStringList().contains(price);
+                });
+            };
+            QVERIFY2(liveRows.size() == 2 && matchesItem("/member-alpha", "73") && matchesItem("/member-beta", "91"),
+                     qPrintable(companion->property("status").toString() + " " + liveResult
+                                + "\n" + workspace.tableText(liveTable)));
             qInfo("Signed-in Codex compared both authenticated product pages.");
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
@@ -2231,6 +2289,53 @@ private slots:
         QCOMPARE(activeRunCount(), 0);
         QCOMPARE(workspace.savedDelegations().first().toMap().value("planId").toString(), recoveryId);
 
+        workspace.saveCompanion("Build adviser", "Check product specifications.");
+        workspace.saveCompanion("Writing", "Draft short paragraphs.");
+        QVERIFY(workspace.saveMemory("Writing", "Writing-only fact"));
+        workspace.selectCompanion("Build adviser");
+        if (!window->property("companionVisible").toBool())
+            QVERIFY(QMetaObject::invokeMethod(window, "toggleCompanion"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        QVERIFY(QMetaObject::invokeMethod(window, "navigate", Q_ARG(QVariant, QVariant("waypoint://settings/memory"))));
+        auto *memoryPane = item(window->contentItem(), "memoryPane");
+        QVERIFY(memoryPane && memoryPane->isVisible());
+        auto *memoryScope = item(memoryPane, "memoryScope");
+        auto *memoryText = item(memoryPane, "memoryText");
+        auto *saveMemory = item(memoryPane, "saveMemory");
+        QVERIFY(memoryScope && memoryText && saveMemory);
+        memoryText->setProperty("text", "Ship to Finland.");
+        QVERIFY(QMetaObject::invokeMethod(saveMemory, "click"));
+        QCOMPARE(workspace.memory(), QString("Ship to Finland."));
+        memoryScope->setProperty("currentIndex", 2);
+        QCOMPARE(memoryScope->property("currentValue").toString(), QString("Build adviser"));
+        QVERIFY(QMetaObject::invokeMethod(memoryScope, "activated", Q_ARG(int, 2)));
+        memoryText->setProperty("text", "Socket AM5.");
+        QVERIFY(QMetaObject::invokeMethod(saveMemory, "click"));
+        QCOMPARE(workspace.memory("Build adviser"), QString("Socket AM5."));
+        auto *memoryToggle = item(companion, "includeSavedMemory");
+        QTRY_VERIFY(memoryToggle && memoryToggle->isVisible() && memoryToggle->property("checked").toBool());
+        prompt->setProperty("text", "Check scoped memory");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
+                                  QString("Use AM5 and compare delivery to Finland."), 12000);
+        auto *companionMenuButton = item(companion, "companionMenuButton");
+        QVERIFY(companionMenuButton);
+        QVERIFY(QMetaObject::invokeMethod(companionMenuButton, "click"));
+        QQuickItem *saveAsSkill = nullptr;
+        QTRY_VERIFY((saveAsSkill = item(window->contentItem(), "saveChatAsSkill")) && saveAsSkill->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(saveAsSkill, "click"));
+        QQuickItem *skillName = nullptr;
+        QTRY_VERIFY((skillName = item(window->contentItem(), "skillTitle")) && skillName->isVisible());
+        auto *skillInstructions = item(window->contentItem(), "skillInstructions");
+        auto *saveSkill = item(window->contentItem(), "saveSkill");
+        QVERIFY(skillInstructions && saveSkill);
+        QCOMPARE(skillInstructions->property("text").toString(), QString("Check scoped memory"));
+        skillName->setProperty("text", "Fit checklist");
+        skillInstructions->setProperty("text", "Run my fit checklist");
+        QVERIFY(QMetaObject::invokeMethod(saveSkill, "click"));
+        QTRY_COMPARE(workspace.workflows().size(), 1);
+        QCOMPARE(workspace.workflows().first().toMap().value("scope").toString(), QString("Build adviser"));
+
         auto restartQueue = queueBeforeEdit;
         restartQueue.append(QVariantMap{
             {"text", "Run the recovered document request"}, {"mode", "ask"},
@@ -2368,6 +2473,45 @@ private slots:
         auto *savedTableCard = item(restoredWindow->contentItem(), "libraryResultTable");
         QTRY_VERIFY(savedTableCard && savedTableCard->isVisible());
 
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://skills"))));
+        auto *restoredSkills = item(restoredWindow->contentItem(), "skillsPane");
+        QVERIFY(restoredSkills && restoredSkills->isVisible());
+        auto *restoredPrompt = item(restoredCompanion, "prompt");
+        auto *restoredToggle = item(restoredCompanion, "includeSavedMemory");
+        auto *slashSkills = item(restoredCompanion, "slashSkills");
+        QVERIFY(restoredPrompt && restoredToggle && slashSkills);
+        restoredWorkspace.selectCompanion("Writing");
+        restoredPrompt->setProperty("text", "/Fit");
+        QVERIFY(!slashSkills->isVisible());
+        restoredWorkspace.selectCompanion("Build adviser");
+        QTRY_VERIFY(slashSkills->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(slashSkills, "activated", Q_ARG(int, 0)));
+        QCOMPARE(restoredPrompt->property("text").toString(), QString("Run my fit checklist"));
+        restoredToggle->setProperty("checked", true);
+        auto *runSkill = item(restoredCompanion, "runLoadedSkill");
+        QVERIFY(runSkill && runSkill->isVisible() && runSkill->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(runSkill, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("resultText").toString(),
+                                  QString("Use AM5 and compare delivery to Finland."), 12000);
+        restoredToggle->setProperty("checked", false);
+        restoredPrompt->setProperty("text", "Check disabled memory");
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("resultText").toString(),
+                                  QString("Memory was left out."), 12000);
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_MEMORY")) {
+            qputenv("PATH", savedPath);
+            QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "startNewChat"));
+            restoredPrompt->setProperty("text", "Which socket and shipping destination do my saved notes specify? "
+                                        "Return only the two values. Use the supplied notes and do not guess.");
+            QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "start", Q_ARG(QVariant, QVariant("ask"))));
+            QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("phase").toString(), QString("idle"), 45000);
+            const auto response = restoredCompanion->property("resultText").toString();
+            QVERIFY2(response.contains("AM5") && response.contains("Finland") && !response.contains("Writing-only"),
+                     qPrintable(restoredCompanion->property("status").toString() + " " + response));
+            qInfo("Signed-in Codex answered from saved profile and companion memory.");
+            qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        }
+
         TestFilePicker privatePicker;
         QQmlApplicationEngine privateEngine;
         configureWindow(privateEngine, restoredWorkspace, restoredChats, QDir(dir.path()).dirName() + "-private");
@@ -2386,6 +2530,15 @@ private slots:
         QTRY_COMPARE(privateDownloads->property("privateHistory").value<QJSValue>().toVariant().toList().size(), 1);
         QVERIFY(QFile::exists(privateFile));
         QCOMPARE(restoredWorkspace.downloadHistory().size(), 3);
+        auto *privateCompanion = item(privateWindow->contentItem(), "companion");
+        QVERIFY(privateCompanion);
+        auto *privateMemory = item(privateCompanion, "includeSavedMemory");
+        auto *privatePrompt = item(privateCompanion, "prompt");
+        QVERIFY(privateMemory && !privateMemory->isVisible() && privatePrompt);
+        privatePrompt->setProperty("text", "Check disabled memory");
+        QVERIFY(QMetaObject::invokeMethod(privateCompanion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(privateCompanion->property("resultText").toString(),
+                                  QString("Memory was left out."), 12000);
 
         const QUrl permissionSite("https://example.com");
         const auto location = static_cast<int>(QWebEnginePermission::PermissionType::Geolocation);

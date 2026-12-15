@@ -46,6 +46,37 @@ ApplicationWindow {
     readonly property string activeOwner: tabs.get(activeIndex)?.ownerChat || ""
     readonly property color surface: theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
     readonly property color edge: Qt.alpha(theme.foreground, 0.16)
+    readonly property var knowledgeScopes: [{ name: "", label: qsTr("All companions") }]
+        .concat(workspace.companions.map(entry => ({ name: entry.name, label: entry.name })))
+
+    function openMemory(seed = "") {
+        if (privateWindow)
+            return
+        libraryMode = "memory"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("memory")
+        libraryVisible = true
+        memoryPane.open(seed)
+    }
+
+    function openSkills(draft = null) {
+        if (privateWindow)
+            return
+        libraryMode = "workflows"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("workflows")
+        libraryVisible = true
+        skillsPane.reset()
+        if (draft)
+            skillsPane.edit(draft)
+    }
+
+    function useSkill(entry) {
+        if (!privateWindow && companion.loadWorkflow(entry)) {
+            companionVisible = true
+            libraryVisible = false
+        }
+    }
 
     function openMeetings() {
         libraryMode = "meetings"
@@ -696,6 +727,14 @@ ApplicationWindow {
             openSitePermissions()
             return
         }
+        if (address === "waypoint://settings/memory") {
+            openMemory()
+            return
+        }
+        if (address === "waypoint://skills") {
+            openSkills()
+            return
+        }
         const url = workspace.destination(value)
         if (!workspace.isWebUrl(url)) {
             addressField.selectAll()
@@ -1214,14 +1253,15 @@ ApplicationWindow {
                                 { label: qsTr("Bookmarks"), key: "bookmarks" },
                                 { label: qsTr("History"), key: "history" },
                                 { label: qsTr("Reports"), key: "reports" },
-                                { label: qsTr("Workflows"), key: "workflows" },
+                                { label: qsTr("Skills"), key: "workflows" },
                                 { label: qsTr("Task history"), key: "runs" },
                                 { label: qsTr("Routines"), key: "routines" },
                                 { label: qsTr("Meetings"), key: "meetings" },
                                 { label: qsTr("Downloads"), key: "downloads" }
-                            ].concat(win.privateWindow ? [] : [
+                            ].filter(entry => !win.privateWindow || entry.key !== "workflows").concat(win.privateWindow ? [] : [
                                 { label: qsTr("Chats"), key: "chats" },
-                                { label: qsTr("Site permissions"), key: "permissions" }
+                                { label: qsTr("Site permissions"), key: "permissions" },
+                                { label: qsTr("Memory"), key: "memory" }
                             ])
                             textRole: "label"
                             valueRole: "key"
@@ -1230,6 +1270,10 @@ ApplicationWindow {
                                 win.selectedReport = null
                                 downloadsPane.settingsMode = false
                                 libraryFilter.clear()
+                                if (currentValue === "memory")
+                                    memoryPane.open()
+                                if (currentValue === "workflows")
+                                    skillsPane.reset()
                             }
                         }
                         Item { Layout.fillWidth: true }
@@ -1260,6 +1304,23 @@ ApplicationWindow {
                         shell: win
                         agent: companion
                         visible: win.libraryMode === "chats"
+                    }
+                    MemoryPane {
+                        id: memoryPane
+                        objectName: "memoryPane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !win.privateWindow && win.libraryMode === "memory"
+                        scopes: win.knowledgeScopes
+                    }
+                    SkillsPane {
+                        id: skillsPane
+                        objectName: "skillsPane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !win.privateWindow && win.libraryMode === "workflows"
+                        scopes: win.knowledgeScopes
+                        shell: win
                     }
                     DownloadsPane {
                         id: downloadsPane
@@ -1306,7 +1367,8 @@ ApplicationWindow {
                     TextField {
                         id: libraryFilter
                         objectName: "libraryFilter"
-                        visible: !win.selectedReport && !["routines", "meetings", "chats", "downloads", "permissions"].includes(win.libraryMode)
+                        visible: !win.selectedReport &&
+                            !["routines", "meetings", "chats", "downloads", "permissions", "workflows", "memory"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }
@@ -1319,7 +1381,6 @@ ApplicationWindow {
                         clip: true
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history
-                            : win.libraryMode === "workflows" ? workspace.workflows
                             : win.libraryMode === "runs" ? delegatedRuns.historyRows : workspace.reports,
                             libraryFilter.text, win.libraryMode === "reports")
                         delegate: ItemDelegate {
