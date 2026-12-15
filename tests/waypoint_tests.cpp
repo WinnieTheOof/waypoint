@@ -382,6 +382,41 @@ private slots:
         QVERIFY(workspace.documentExcerpt(QUrl::fromLocalFile(directory.path())).contains("error"));
     }
 
+    void queuedMessagesRestoreTheirDraftAndSourceExcerpts() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("chats.ini");
+        QString id;
+        const QVariantList sources{QVariantMap{{"name", "Cooling notes"}, {"page", "https://example.com/notes"},
+                                               {"text", "Allow 42 mm."}}};
+        {
+            ChatHistory chats(path, true);
+            id = chats.saveQueue({}, {
+                QVariantMap{{"text", "Summarize the note"}, {"mode", "ask"}, {"sources", sources}},
+                QVariantMap{{"text", "Check my open form"}, {"mode", "operate"},
+                            {"pageUrl", "https://example.com/form?session=fixture"}, {"tabId", 42}, {"revision", 2}}
+            }, "A separate draft");
+            QVERIFY(!id.isEmpty());
+            QVERIFY(chats.select(id));
+        }
+        ChatHistory restored(path, true);
+        QCOMPARE(restored.selected(), id);
+        const auto chat = restored.chat(id);
+        QCOMPARE(chat.value("draft").toString(), QString("A separate draft"));
+        const auto queue = chat.value("queue").toList();
+        QCOMPARE(queue.size(), 2);
+        QCOMPARE(queue[0].toMap().value("sources").toList(), sources);
+        QVERIFY(!queue[0].toMap().value("reviewPage").toBool());
+        QVERIFY(queue[1].toMap().value("reviewPage").toBool());
+        QVERIFY(!queue[1].toMap().contains("pageUrl"));
+        QVERIFY(!queue[1].toMap().contains("tabId"));
+        QVERIFY(!queue[1].toMap().contains("revision"));
+        QCOMPARE(restored.saveQueue(id, {queue[1]}, "Edited draft"), id);
+        QVERIFY(restored.chat(id).value("queue").toList().first().toMap().value("reviewPage").toBool());
+        ChatHistory privateWindow(path, false);
+        QVERIFY(privateWindow.saveQueue(id, queue, "Private draft").isEmpty());
+        QCOMPARE(restored.chat(id).value("draft").toString(), QString("Edited draft"));
+    }
+
     void pinnedTabsRestoreWithLegacySessionCompatibility() {
         QTemporaryDir directory;
         const auto path = directory.filePath("workspace.ini");
@@ -957,7 +992,8 @@ private slots:
             for (const auto &error : errors)
                 warnings << error.toString();
         });
-        const auto configureWindow = [&](QQmlApplicationEngine &target, Workspace &store, const QString &profile) {
+        const auto configureWindow = [&](QQmlApplicationEngine &target, Workspace &store, ChatHistory &chats,
+                                         const QString &profile) {
             auto *context = target.rootContext();
             context->setContextProperty("translator", &translator);
             context->setContextProperty("theme", &theme);
@@ -966,14 +1002,14 @@ private slots:
             context->setContextProperty("workspace", &store);
             context->setContextProperty("documentAttachments", &documentAttachments);
             context->setContextProperty("filePicker", &filePicker);
-            context->setContextProperty("chatHistory", &chatHistory);
+            context->setContextProperty("chatHistory", &chats);
             context->setContextProperty("routineScheduler", &routines);
             context->setContextProperty("meetings", &meetings);
             context->setContextProperty("privateSession", false);
             context->setContextProperty("profileName", profile);
             context->setContextProperty("startupPages", QStringList());
         };
-        configureWindow(engine, workspace, QDir(dir.path()).dirName());
+        configureWindow(engine, workspace, chatHistory, QDir(dir.path()).dirName());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1059,6 +1095,11 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "if input['question'] == 'Run the recovered document request':\n"
+            "    assert not input['page_text'] and not input['page_url']\n"
+            "    assert input['sources'] == [dict(name='Fit note', page='', text='Recorded clearance is 42 mm.')]\n"
+            "    output.write_text(json.dumps(dict(answer='Recovered the fit note.')))\n"
+            "    sys.exit(0)\n"
             "if input['question'] == 'Read the attached fit sheet':\n"
             "    assert not input['page_text'] and len(input['sources']) == 1\n"
             "    assert input['sources'][0]['name'] == 'fit sheet.pdf' and not input['sources'][0]['page']\n"
@@ -1464,10 +1505,12 @@ private slots:
         prompt->setProperty("text", "Queued second");
         QTRY_VERIFY(queueButton->isEnabled());
         clickItem(queueButton);
+        QTRY_COMPARE(chatHistory.chat(queueChat).value("queue").toList().size(), 2);
         QVERIFY(write(dir.filePath("queue-prepared"), {}));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
                                   QString("Reply to Queued second"), 12000);
         QCOMPARE(chatHistory.chat(queueChat).value("turns").toList().size(), 6);
+        QVERIFY(chatHistory.chat(queueChat).value("queue").toList().isEmpty());
 
         prompt->setProperty("text", "Interrupted request");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
@@ -1509,6 +1552,9 @@ private slots:
         QVERIFY(write(dir.filePath("page-changed"), {}));
         QTRY_VERIFY(companion->property("status").toString().contains("queued message’s page changed"));
         QTRY_COMPARE(chatHistory.chat(queueChat).value("turns").toList().size(), 12);
+        const auto queueBeforeEdit = chatHistory.chat(queueChat).value("queue").toList();
+        QCOMPARE(queueBeforeEdit.size(), 1);
+        QVERIFY(queueBeforeEdit.first().toMap().value("reviewPage").toBool());
         auto *editFollowup = item(companion, "editFollowup");
         QVERIFY(editFollowup && editFollowup->isVisible());
         clickItem(editFollowup);
@@ -1722,17 +1768,44 @@ private slots:
         auto *recordButton = item(meetingPane, "recordMeeting");
         QVERIFY(recordButton);
         QVERIFY(recordButton->isVisible() && recordButton->isEnabled());
+        auto restartQueue = queueBeforeEdit;
+        restartQueue.append(QVariantMap{
+            {"text", "Run the recovered document request"}, {"mode", "ask"},
+            {"sources", QVariantList{QVariantMap{{"name", "Fit note"}, {"page", ""},
+                                                  {"text", "Recorded clearance is 42 mm."}}}}
+        });
+        QCOMPARE(chatHistory.saveQueue(queueChat, restartQueue, {}), queueChat);
+        ChatHistory restoredChats(chatsPath, true);
+        QVERIFY(restoredChats.select(queueChat));
         Workspace restoredWorkspace(dir.filePath("workspace.ini"));
         QQmlApplicationEngine restoredEngine;
-        configureWindow(restoredEngine, restoredWorkspace, QDir(dir.path()).dirName() + "-restored");
+        configureWindow(restoredEngine, restoredWorkspace, restoredChats, QDir(dir.path()).dirName() + "-restored");
         restoredEngine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!restoredEngine.rootObjects().isEmpty());
-        const auto *restoredWindow = restoredEngine.rootObjects().first();
+        auto *restoredWindow = qobject_cast<QQuickWindow *>(restoredEngine.rootObjects().first());
+        QVERIFY(restoredWindow);
         QCOMPARE(restoredWindow->property("tabCount").toInt(), restoredWorkspace.sessionTabs().size());
         const auto groups = restoredWindow->property("tabGroups").value<QJSValue>().toVariant().toList();
         QCOMPARE(groups.size(), 1);
         QCOMPARE(groups.first().toMap().value("name").toString(), QString("Cooling research"));
         QVERIFY(groups.first().toMap().value("collapsed").toBool());
+        auto *restoredCompanion = item(restoredWindow->contentItem(), "companion");
+        QVERIFY(restoredCompanion);
+        QCOMPARE(restoredCompanion->property("chatId").toString(), queueChat);
+        QCOMPARE(restoredCompanion->property("phase").toString(), QString("idle"));
+        QVERIFY(!backend.busy());
+        auto *runPageJob = item(restoredCompanion, "runQueuedMessage-0");
+        QVERIFY(runPageJob && runPageJob->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(runPageJob, "click"));
+        QTRY_VERIFY(restoredCompanion->property("status").toString().contains("page in the draft"));
+        QVERIFY(!backend.busy());
+        QCOMPARE(restoredChats.chat(queueChat).value("queue").toList().size(), 2);
+        auto *runDocumentJob = item(restoredCompanion, "runQueuedMessage-1");
+        QVERIFY(runDocumentJob && runDocumentJob->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(runDocumentJob, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("resultText").toString(),
+                                  QString("Recovered the fit note."), 12000);
+        QCOMPARE(restoredChats.chat(queueChat).value("queue").toList().size(), 1);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

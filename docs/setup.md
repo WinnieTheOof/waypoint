@@ -33,7 +33,7 @@ Use **New chat** in the companion to start a thread. Waypoint saves finished exc
 
 Open **Library → Chats** or press **Ctrl+Shift+J**. Search titles, messages and drafts, then select a result to preview it or choose **Open chat**. Use **Archive chat** to move an inactive conversation out of the list and **Archived** to find and restore it. The chat actions menu also offers pin, rename, and confirmed deletion. Separately saved reports and task history entries have their own storage.
 
-While a task is running, write another message and choose **Queue follow-up**. The chat runs its queued messages in order, using the active task’s mode and the attachments selected for each message. Choose **Steer** on a queued message, or press **Ctrl+Enter** with a new draft, to stop the active task and send that message next. **Stop task** pauses the queue. Use **Run next** when ready to continue. Queues are held in the open window. If a queued message’s target page changes, choose **Edit** on that message and review the current page before sending.
+While a task is running, write another message and choose **Queue follow-up**. The chat runs its queued messages in order, using the active task’s mode and the attachments selected for each message. Choose **Steer** on a queued message, or press **Ctrl+Enter** with a new draft, to stop the active task and send that message next. **Stop task** pauses the queue. Pending messages and attachment excerpts are saved with the chat in regular profiles. After reopening Waypoint, use **Run next** to continue. For a message that used a live page, choose **Edit** to review its page context before sending it again.
 
 ## Schedule a research routine
 

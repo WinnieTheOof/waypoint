@@ -104,6 +104,45 @@ QString ChatHistory::saveDraft(const QString &id, const QString &draft) {
     return save(entry) ? entry.value("id").toString() : QString();
 }
 
+QString ChatHistory::saveQueue(const QString &id, const QVariantList &queue, const QString &draft) {
+    QVariantList saved;
+    for (const auto &item : queue) {
+        const auto request = item.toMap();
+        const auto text = request.value("text").toString().trimmed().left(4000);
+        const auto mode = request.value("mode").toString();
+        if (text.isEmpty() || !QStringList{"ask", "research", "delegate", "operate"}.contains(mode))
+            continue;
+        const bool usesPage = !request.value("pageUrl").toString().isEmpty() && (mode == "operate" || mode == "delegate");
+        const bool reviewPage = request.value("reviewPage").toBool() || usesPage
+            || !request.value("visiblePages").toList().isEmpty();
+        QVariantList sources;
+        const auto attachments = request.value("sources").toList();
+        for (const auto &attachment : attachments.sliced(0, qMin<qsizetype>(attachments.size(), 4))) {
+            const auto source = attachment.toMap();
+            sources.append(QVariantMap{
+                {"name", source.value("name").toString().left(200)}, {"page", source.value("page").toString().left(4000)},
+                {"text", source.value("text").toString().left(12000)}
+            });
+        }
+        saved.append(QVariantMap{{"text", text}, {"mode", mode}, {"sources", sources}, {"reviewPage", reviewPage},
+                                 {"includePage", request.value("includePage").toBool()},
+                                 {"instructions", request.value("instructions").toString().left(4000)}});
+    }
+
+    if (id.isEmpty() && saved.isEmpty() && draft.trimmed().isEmpty())
+        return {};
+    const auto title = !draft.trimmed().isEmpty() || saved.isEmpty()
+        ? draft : saved.first().toMap().value("text").toString();
+    auto entry = editableChat(id, title);
+    if (entry.isEmpty())
+        return {};
+    if (entry.value("queue").toList() == saved && entry.value("draft").toString() == draft)
+        return id;
+    entry["queue"] = saved;
+    entry["draft"] = draft.left(4000);
+    return save(entry) ? entry.value("id").toString() : QString();
+}
+
 QString ChatHistory::appendExchange(const QString &id, const QString &question, const QString &answer,
                                     const QString &draft) {
     if (question.trimmed().isEmpty() || answer.trimmed().isEmpty())

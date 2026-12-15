@@ -73,10 +73,11 @@ Rectangle {
 
         if (chatId && followups.length)
             heldFollowups[chatId] = followups
-        followups = id ? (heldFollowups[id] || []) : []
+        const entry = id ? chatHistory.chat(id) : {}
+        followups = id ? heldFollowups[id] || (entry.queue || []).map(request => Object.assign(
+            { tabId: -1, pageUrl: "", revision: -1, visiblePages: [] }, request)) : []
         delete heldFollowups[id]
         sendingFollowups = false
-        const entry = id ? chatHistory.chat(id) : {}
         chatId = id
         chatTitle = entry.title || ""
         conversation = entry.turns || []
@@ -301,20 +302,39 @@ Rectangle {
         const request = draftRequest(workflowMode || mode)
         if (!request.text || !sourcesReady)
             return
-        followups = first ? [request, ...followups] : [...followups, request]
+        if (!replaceFollowups(first ? [request, ...followups] : [...followups, request], ""))
+            return
         clearPrompt()
         attachedPages = []
-        persistDraft()
         if (first && running)
             cancel()
         sendingFollowups = true
+    }
+
+    function replaceFollowups(pending, draft) {
+        if (!shell.privateWindow) {
+            const id = chatHistory.saveQueue(chatId, pending, draft)
+            if (!id) {
+                status = qsTr("Could not save this chat to the profile.")
+                return false
+            }
+            if (id !== chatId) {
+                chatId = id
+                chatHistory.select(id)
+                chatTitle = chatHistory.chat(id).title
+            }
+        }
+        draftTimer.stop()
+        followups = pending
+        return true
     }
 
     function steer(index) {
         const request = followups[index]
         if (!request)
             return
-        followups = [request, ...followups.filter((entry, position) => position !== index)]
+        if (!replaceFollowups([request, ...followups.filter((entry, position) => position !== index)], prompt.text))
+            return
         if (running)
             cancel()
         sendingFollowups = true
@@ -324,6 +344,11 @@ Rectangle {
         if (!ready || !followups.length)
             return
         const request = followups[0]
+        if (request.reviewPage) {
+            sendingFollowups = false
+            status = qsTr("Review the queued message’s page in the draft before sending it.")
+            return
+        }
         const operationTargetChanged = request.mode === "operate" && request.pageUrl
             && !contextPageMatches({ id: request.tabId, revision: request.revision, url: request.pageUrl })
         if (operationTargetChanged || !request.visiblePages.every(contextPageMatches)) {
@@ -331,7 +356,10 @@ Rectangle {
             status = qsTr("A queued message’s page changed. Move the message back to the draft to review it.")
             return
         }
-        followups = followups.slice(1)
+        if (!replaceFollowups(followups.slice(1), prompt.text)) {
+            sendingFollowups = false
+            return
+        }
         sendingFollowups = true
         startRequest(request)
     }
@@ -340,7 +368,8 @@ Rectangle {
         const request = followups[index]
         if (!request || prompt.text.trim())
             return
-        followups = followups.filter((entry, position) => position !== index)
+        if (!replaceFollowups(followups.filter((entry, position) => position !== index), request.text))
+            return
         prompt.text = request.text
         workflowMode = request.mode
         includePage.checked = request.includePage
@@ -989,6 +1018,7 @@ Rectangle {
                             HoverHandler { id: mouse }
                         }
                         ToolButton {
+                            objectName: "runQueuedMessage-" + index
                             text: pane.running ? qsTr("Steer") : qsTr("Run next")
                             onClicked: pane.steer(index)
                         }
@@ -1001,7 +1031,8 @@ Rectangle {
                         ToolButton {
                             text: "×"
                             Accessible.name: qsTr("Remove queued message")
-                            onClicked: pane.followups = pane.followups.filter((entry, position) => position !== index)
+                            onClicked: pane.replaceFollowups(
+                                pane.followups.filter((entry, position) => position !== index), prompt.text)
                         }
                     }
                 }
