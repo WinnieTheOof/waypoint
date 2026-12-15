@@ -18,6 +18,7 @@
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QWebEnginePermission>
 #include <QtTest>
 
 #include "backend.h"
@@ -380,6 +381,43 @@ private slots:
         ChatHistory reopened(path, true);
         QCOMPARE(reopened.search({}, false).size(), 1);
         QVERIFY(reopened.chat(first).isEmpty());
+    }
+
+    void sitePermissionsRestoreOnlyForTheMatchingOriginAndProfile() {
+        using Type = QWebEnginePermission::PermissionType;
+        const auto location = static_cast<int>(Type::Geolocation);
+        const auto notifications = static_cast<int>(Type::Notifications);
+        const auto microphone = static_cast<int>(Type::MediaAudioCapture);
+        QTemporaryDir directory;
+        const auto path = directory.filePath("workspace.ini");
+        const QUrl site("https://example.com:443/a?private=1#fragment");
+        {
+            Workspace workspace(path);
+            QVERIFY(workspace.canRememberSitePermission(location));
+            QVERIFY(!workspace.canRememberSitePermission(microphone));
+            QVERIFY(!workspace.setSitePermission(site, microphone, "allow"));
+            QVERIFY(!workspace.setSitePermission(QUrl("file:///local"), location, "allow"));
+            QVERIFY(!workspace.setSitePermission(QUrl("https://person@example.com"), location, "allow"));
+            QVERIFY(workspace.setSitePermission(site, location, "allow"));
+            QVERIFY(workspace.setSitePermission(site, notifications, "block"));
+            QVERIFY(workspace.setSitePermission(site, location, "block"));
+            QCOMPARE(workspace.sitePermissions().size(), 2);
+            QCOMPARE(workspace.sitePermissions().first().toMap().value("origin").toUrl(), QUrl("https://example.com"));
+        }
+        Workspace reopened(path);
+        const QUrl sameSite("https://example.com/another");
+        QCOMPARE(reopened.sitePermission(sameSite, location), QString("block"));
+        QCOMPARE(reopened.sitePermission(sameSite, notifications), QString("block"));
+        QVERIFY(reopened.sitePermission(QUrl("https://example.com:444/"), location).isEmpty());
+        QVERIFY(reopened.sitePermission(QUrl("http://example.com/"), location).isEmpty());
+        QVERIFY(reopened.sitePermission(QUrl("https://sub.example.com/"), location).isEmpty());
+        Workspace otherProfile(directory.filePath("other.ini"));
+        QVERIFY(otherProfile.sitePermission(sameSite, location).isEmpty());
+        QVERIFY(reopened.setSitePermission(sameSite, location, {}));
+        QCOMPARE(reopened.sitePermissions().size(), 1);
+        Workspace afterReset(path);
+        QVERIFY(afterReset.sitePermission(sameSite, location).isEmpty());
+        QCOMPARE(afterReset.sitePermission(sameSite, notifications), QString("block"));
     }
 
     void receivesOnlyLocalTextExcerpts() {
@@ -2217,6 +2255,25 @@ private slots:
         QTRY_COMPARE(privateDownloads->property("privateHistory").value<QJSValue>().toVariant().toList().size(), 1);
         QVERIFY(QFile::exists(privateFile));
         QCOMPARE(restoredWorkspace.downloadHistory().size(), 3);
+
+        const QUrl permissionSite("https://example.com");
+        const auto location = static_cast<int>(QWebEnginePermission::PermissionType::Geolocation);
+        QVERIFY(restoredWorkspace.setSitePermission(permissionSite, location, "block"));
+        const QVariant permissionsAddress("waypoint://settings/site-permissions");
+        QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, permissionsAddress)));
+        auto *privatePermissions = item(privateWindow->contentItem(), "sitePermissionsList");
+        QVERIFY(privatePermissions && !privatePermissions->isVisible());
+        QCOMPARE(privatePermissions->property("count").toInt(), 0);
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, permissionsAddress)));
+        auto *permissionList = item(restoredWindow->contentItem(), "sitePermissionsList");
+        QTRY_VERIFY(permissionList && permissionList->isVisible());
+        QTRY_COMPARE(permissionList->property("count").toInt(), 1);
+        QQuickItem *resetPermission = nullptr;
+        QTRY_VERIFY((resetPermission = item(permissionList, "resetSitePermission")) && resetPermission->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(resetPermission, "click"));
+        QTRY_COMPARE(permissionList->property("count").toInt(), 0);
+        QVERIFY(restoredWorkspace.sitePermission(permissionSite, location).isEmpty());
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

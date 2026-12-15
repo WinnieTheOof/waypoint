@@ -33,7 +33,9 @@ ApplicationWindow {
     property string libraryMode: "bookmarks"
     property var selectedReport: null
     property var permissionRequest: null
-    property string downloadStatus: ""
+    property int permissionTabId: -1
+    property int permissionRevision: -1
+    property string browserStatus: ""
     readonly property bool browserVisible: chatLayout !== "full" || !companionVisible || libraryVisible
     readonly property bool companionRunning: companion.running
     readonly property var page: viewEpoch > 0 && browserVisible && !libraryVisible ? viewAt(activeIndex) : null
@@ -67,6 +69,70 @@ ApplicationWindow {
         downloadsPane.settingsMode = settingsMode
         librarySection.currentIndex = librarySection.indexOfValue("downloads")
         libraryVisible = true
+    }
+
+    function openSitePermissions() {
+        if (privateWindow)
+            return
+        libraryMode = "permissions"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("permissions")
+        libraryVisible = true
+    }
+
+    function sitePermissionLabel(type) {
+        switch (type) {
+        case WebEnginePermission.MediaAudioCapture: return qsTr("Microphone")
+        case WebEnginePermission.MediaVideoCapture: return qsTr("Camera")
+        case WebEnginePermission.MediaAudioVideoCapture: return qsTr("Camera and microphone")
+        case WebEnginePermission.DesktopVideoCapture: return qsTr("Screen sharing")
+        case WebEnginePermission.DesktopAudioVideoCapture: return qsTr("Screen sharing with audio")
+        case WebEnginePermission.MouseLock: return qsTr("Pointer lock")
+        case WebEnginePermission.Notifications: return qsTr("Notifications")
+        case WebEnginePermission.Geolocation: return qsTr("Location")
+        case WebEnginePermission.ClipboardReadWrite: return qsTr("Clipboard")
+        case WebEnginePermission.LocalFontsAccess: return qsTr("Local fonts")
+        default: return qsTr("Browser capability")
+        }
+    }
+
+    function requestSitePermission(permission, tabId) {
+        const view = tabPage(tabId)
+        if (!permission.isValid || !view || view.scopeUrl || permissionRequest) {
+            permission.deny()
+            return
+        }
+        const decision = privateWindow ? "" : workspace.sitePermission(permission.origin, permission.permissionType)
+        if (decision === "allow") {
+            permission.grant()
+        } else if (decision === "block") {
+            permission.deny()
+        } else {
+            permissionRequest = permission
+            permissionTabId = tabId
+            permissionRevision = view.revision
+            rememberPermission.checked = false
+            permissionDialog.open()
+        }
+    }
+
+    function finishSitePermission(allow, remember) {
+        const permission = permissionRequest
+        permissionRequest = null
+        if (!permission?.isValid)
+            return
+        const view = tabPage(permissionTabId)
+        if (!view || view.scopeUrl || view.revision !== permissionRevision) {
+            permission.deny()
+            return
+        }
+        if (remember && !privateWindow && workspace.canRememberSitePermission(permission.permissionType)
+            && !workspace.setSitePermission(permission.origin, permission.permissionType, allow ? "allow" : "block"))
+            browserStatus = qsTr("Could not save the site permission.")
+        if (allow)
+            permission.grant()
+        else
+            permission.deny()
     }
 
     function openTaskHistory() {
@@ -239,11 +305,11 @@ ApplicationWindow {
     function openReportChat() {
         const chat = chatHistory.chat(selectedReport?.chatId || "")
         if (chat.archived)
-            downloadStatus = qsTr("Restore the conversation from Archived chats to continue it.")
+            browserStatus = qsTr("Restore the conversation from Archived chats to continue it.")
         else if (chat.id)
             resumeChat(chat.id)
         else
-            downloadStatus = qsTr("The conversation for this report was deleted.")
+            browserStatus = qsTr("The conversation for this report was deleted.")
     }
 
     function openSavedPlan() {
@@ -252,7 +318,7 @@ ApplicationWindow {
             return
         const chat = chatHistory.chat(row.chatId || "")
         if (chat.archived) {
-            downloadStatus = qsTr("Restore the conversation from Archived chats to continue it.")
+            browserStatus = qsTr("Restore the conversation from Archived chats to continue it.")
             return
         }
         if (row.runKey) {
@@ -265,7 +331,7 @@ ApplicationWindow {
 
     function exportSelectedReport(pdf) {
         const path = workspace.exportReport(selectedReport.title, selectedReport.body, pdf)
-        downloadStatus = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
+        browserStatus = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
     }
 
     function matchesLibrary(items, query, includeBody) {
@@ -280,6 +346,8 @@ ApplicationWindow {
         offTheRecord: win.privateWindow
         storageName: "Waypoint-" + profileName
         persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
+        // A signed-in worker shares this profile. Route every permission through the view's policy.
+        persistentPermissionsPolicy: WebEngineProfile.AskEveryTime
         onDownloadRequested: function(download) { downloadsPane.request(download) }
         onDownloadFinished: function(download) { downloadsPane.finish(download) }
     }
@@ -623,6 +691,10 @@ ApplicationWindow {
             openDownloads(address === "waypoint://settings/downloads")
             return
         }
+        if (address === "waypoint://settings/site-permissions") {
+            openSitePermissions()
+            return
+        }
         const url = workspace.destination(value)
         if (!workspace.isWebUrl(url)) {
             addressField.selectAll()
@@ -721,18 +793,45 @@ ApplicationWindow {
 
     Dialog {
         id: permissionDialog
+        objectName: "sitePermissionDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
         title: qsTr("Site permission")
-        standardButtons: Dialog.Yes | Dialog.No
-        Label {
-            text: qsTr("Allow the browser capability requested by %1?").arg(win.permissionRequest?.origin ?? "")
-            wrapMode: Text.Wrap
-            width: 290
+        ColumnLayout {
+            width: 310
+            Label {
+                Layout.fillWidth: true
+                text: win.permissionRequest ? qsTr("Allow %1 on %2?")
+                    .arg(win.sitePermissionLabel(win.permissionRequest.permissionType)).arg(win.permissionRequest.origin) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            CheckBox {
+                id: rememberPermission
+                text: qsTr("Remember for this site")
+                visible: !win.privateWindow && win.permissionRequest !== null
+                    && workspace.canRememberSitePermission(win.permissionRequest.permissionType)
+            }
         }
-        onAccepted: { win.permissionRequest?.grant(); win.permissionRequest = null }
-        onRejected: { win.permissionRequest?.deny(); win.permissionRequest = null }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            Button {
+                text: qsTr("Block")
+                onClicked: {
+                    win.finishSitePermission(false, rememberPermission.checked)
+                    permissionDialog.close()
+                }
+            }
+            Button {
+                text: qsTr("Allow")
+                onClicked: {
+                    win.finishSitePermission(true, rememberPermission.checked)
+                    permissionDialog.close()
+                }
+            }
+        }
+        onClosed: win.finishSitePermission(false, false)
     }
 
     Menu {
@@ -1070,14 +1169,7 @@ ApplicationWindow {
                                     const owner = tabs.get(win.tabIndex(tabLoader.tabId))?.ownerChat || ""
                                     win.openTab("", !owner || owner === companion.chatId, request, "", false, false, null, owner)
                                 }
-                                onSitePermissionRequested: function(permission) {
-                                    if (win.permissionRequest) {
-                                        permission.deny()
-                                        return
-                                    }
-                                    win.permissionRequest = permission
-                                    permissionDialog.open()
-                                }
+                                onSitePermissionRequested: function(permission) { win.requestSitePermission(permission, tabLoader.tabId) }
                             }
                         }
                     }
@@ -1126,7 +1218,10 @@ ApplicationWindow {
                                 { label: qsTr("Routines"), key: "routines" },
                                 { label: qsTr("Meetings"), key: "meetings" },
                                 { label: qsTr("Downloads"), key: "downloads" }
-                            ].concat(win.privateWindow ? [] : [{ label: qsTr("Chats"), key: "chats" }])
+                            ].concat(win.privateWindow ? [] : [
+                                { label: qsTr("Chats"), key: "chats" },
+                                { label: qsTr("Site permissions"), key: "permissions" }
+                            ])
                             textRole: "label"
                             valueRole: "key"
                             onActivated: {
@@ -1172,12 +1267,45 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         visible: win.libraryMode === "downloads"
                         privateWindow: win.privateWindow
-                        onStatusChanged: function(message) { win.downloadStatus = message }
+                        onStatusChanged: function(message) { win.browserStatus = message }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !win.privateWindow && win.libraryMode === "permissions" && workspace.sitePermissions.length === 0
+                        text: qsTr("No saved site permissions.")
+                    }
+                    ListView {
+                        id: sitePermissionsList
+                        objectName: "sitePermissionsList"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !win.privateWindow && win.libraryMode === "permissions"
+                        clip: true
+                        model: win.privateWindow ? [] : workspace.sitePermissions
+                        delegate: RowLayout {
+                            required property var modelData
+                            width: sitePermissionsList.width
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("%1 · %2").arg(modelData.origin).arg(win.sitePermissionLabel(modelData.type))
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                            }
+                            Label { text: modelData.decision === "allow" ? qsTr("Allowed") : qsTr("Blocked") }
+                            Button {
+                                objectName: "resetSitePermission"
+                                text: qsTr("Ask again")
+                                onClicked: {
+                                    if (!workspace.setSitePermission(modelData.origin, modelData.type, ""))
+                                        win.browserStatus = qsTr("Could not save the site permission.")
+                                }
+                            }
+                        }
                     }
                     TextField {
                         id: libraryFilter
                         objectName: "libraryFilter"
-                        visible: !win.selectedReport && !["routines", "meetings", "chats", "downloads"].includes(win.libraryMode)
+                        visible: !win.selectedReport && !["routines", "meetings", "chats", "downloads", "permissions"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }
@@ -1311,7 +1439,7 @@ ApplicationWindow {
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
                 visible: text !== ""
-                text: win.page?.failure || win.downloadStatus
+                text: win.page?.failure || win.browserStatus
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
             }

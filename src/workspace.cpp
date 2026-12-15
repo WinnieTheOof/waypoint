@@ -12,11 +12,13 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMetaEnum>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QUuid>
 #include <QUrlQuery>
+#include <QWebEnginePermission>
 #include <algorithm>
 
 namespace {
@@ -26,6 +28,13 @@ QString statePath() {
 
 QVariantMap pageEntry(const QUrl &url, const QString &title) {
     return {{"url", url.toString()}, {"title", title.isEmpty() ? url.host() : title.left(200)}};
+}
+
+QUrl permissionOrigin(const QUrl &url) {
+    auto origin = url.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment);
+    if (origin.port() == (origin.scheme() == "https" ? 443 : 80))
+        origin.setPort(-1);
+    return origin;
 }
 }
 
@@ -317,6 +326,46 @@ bool Workspace::isMeetingPage(const QUrl &url) const {
 bool Workspace::isWebUrl(const QUrl &url) const {
     return url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
         && (url.scheme() == "https" || url.scheme() == "http");
+}
+
+QVariantList Workspace::sitePermissions() const {
+    return settings.value("sitePermissions").toList();
+}
+
+bool Workspace::canRememberSitePermission(int type) const {
+    using Type = QWebEnginePermission::PermissionType;
+    return QMetaEnum::fromType<Type>().valueToKey(type)
+        && QWebEnginePermission::isPersistent(static_cast<Type>(type));
+}
+
+QString Workspace::sitePermission(const QUrl &url, int type) const {
+    if (!isWebUrl(url) || !canRememberSitePermission(type))
+        return {};
+    const auto origin = permissionOrigin(url);
+    for (const auto &entry : sitePermissions()) {
+        const auto row = entry.toMap();
+        if (row.value("origin").toUrl() == origin && row.value("type").toInt() == type)
+            return row.value("decision").toString();
+    }
+    return {};
+}
+
+bool Workspace::setSitePermission(const QUrl &url, int type, const QString &decision) {
+    if (!isWebUrl(url) || !canRememberSitePermission(type)
+        || (!decision.isEmpty() && decision != "allow" && decision != "block"))
+        return false;
+    const auto origin = permissionOrigin(url);
+    auto entries = sitePermissions();
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const QVariant &entry) {
+        const auto row = entry.toMap();
+        return row.value("origin").toUrl() == origin && row.value("type").toInt() == type;
+    }), entries.end());
+    if (!decision.isEmpty())
+        entries.prepend(QVariantMap{{"origin", origin}, {"type", type}, {"decision", decision}});
+    settings.setValue("sitePermissions", entries);
+    settings.sync();
+    emit sitePermissionsChanged();
+    return settings.status() == QSettings::NoError;
 }
 
 bool Workspace::isBookmarked(const QUrl &url) const {

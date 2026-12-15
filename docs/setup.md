@@ -13,6 +13,8 @@ Open **Waypoint** from the app launcher, or run `~/.local/bin/waypoint`. Use `co
 
 Use `waypoint --profile work` for a separate local profile, or `waypoint --private` for an off-the-record browser window. Private sessions keep web cookies and site data in memory and skip local browsing history and session restore. Sending a task still shares the chosen context with Codex.
 
+When a page asks for a permission, Waypoint shows the site and the capability. For permissions that support saved decisions, select **Remember for this site** before allowing or blocking. Open **Library → Site permissions** and choose **Ask again** to clear a decision for future requests. Private windows ask without saving decisions, and delegated workers are denied site permission requests.
+
 ## Work with the companion
 
 - **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.

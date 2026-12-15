@@ -22,6 +22,7 @@ class Workspace : public QObject {
     Q_PROPERTY(QUrl downloadFolder READ downloadFolder NOTIFY downloadPreferencesChanged)
     Q_PROPERTY(bool askDownloadLocation READ askDownloadLocation WRITE setAskDownloadLocation NOTIFY downloadPreferencesChanged)
     Q_PROPERTY(QVariantList downloadHistory READ downloadHistory NOTIFY downloadHistoryChanged)
+    Q_PROPERTY(QVariantList sitePermissions READ sitePermissions NOTIFY sitePermissionsChanged)
 public:
     explicit Workspace(const QString &settingsPath = {}, QObject *parent = nullptr);
 
@@ -41,6 +42,7 @@ public:
     bool askDownloadLocation() const;
     void setAskDownloadLocation(bool ask);
     QVariantList downloadHistory() const;
+    QVariantList sitePermissions() const;
     void saveSession(const QStringList &urls);
     void saveSessionTabs(const QVariantList &tabs);
     void saveInstructions(const QString &text);
@@ -71,12 +73,16 @@ public:
     Q_INVOKABLE QVariantMap downloadTarget(const QUrl &file) const;
     Q_INVOKABLE QVariantMap recordDownload(const QString &directory, const QString &name, const QString &state, bool keep);
     Q_INVOKABLE void forgetDownload(const QString &id);
+    Q_INVOKABLE bool canRememberSitePermission(int type) const;
+    Q_INVOKABLE QString sitePermission(const QUrl &origin, int type) const;
+    Q_INVOKABLE bool setSitePermission(const QUrl &origin, int type, const QString &decision);
     Q_INVOKABLE void copy(const QString &text) const;
 signals:
     void changed();
     void savedDelegationsChanged();
     void downloadPreferencesChanged();
     void downloadHistoryChanged();
+    void sitePermissionsChanged();
 private:
     QSettings settings;
     void remember(const QString &key, const QVariantMap &entry, int maximum);
