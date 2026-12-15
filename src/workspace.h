@@ -65,9 +65,14 @@ public:
     Q_INVOKABLE void forgetDelegations(const QString &id, bool byChat = false);
     void saveMeetingReport(const QString &meetingId, const QString &title, const QString &body);
     void removeMeetingReport(const QString &meetingId);
-    Q_INVOKABLE void saveReport(const QString &title, const QString &body, const QString &chatId = {});
+    Q_INVOKABLE void saveReport(const QString &title, const QString &body, const QString &chatId = {},
+                                const QVariantMap &table = {});
     Q_INVOKABLE QString pageScript(const QVariantMap &action = {}, const QString &snapshot = {}) const;
-    Q_INVOKABLE QString exportReport(const QString &title, const QString &body, bool pdf = false) const;
+    Q_INVOKABLE QString exportReport(const QString &title, const QString &body, bool pdf = false,
+                                     const QVariantMap &table = {}) const;
+    Q_INVOKABLE QString tableText(const QVariantMap &table) const;
+    Q_INVOKABLE QString tableCsv(const QVariantMap &table) const;
+    Q_INVOKABLE QString exportTable(const QVariantMap &table) const;
     Q_INVOKABLE bool setDownloadFolder(const QUrl &folder = {});
     Q_INVOKABLE QUrl suggestedDownloadFile(const QString &name, const QStringList &reserved) const;
     Q_INVOKABLE QVariantMap downloadTarget(const QUrl &file) const;

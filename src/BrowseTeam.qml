@@ -23,7 +23,7 @@ Item {
     readonly property bool busy: phase !== "idle" || coordinator.busy
     readonly property bool allWorkersCompleted: checkpoints.length >= 2 && checkpoints.every(entry => entry?.complete)
     readonly property var requests: progress.filter(entry => entry.request)
-    signal completed(string answer)
+    signal completed(string answer, var table)
     signal failed(string message)
     signal checkpointChanged()
 
@@ -155,12 +155,18 @@ Item {
         }
         phase = "summarizing"
         status = qsTr("Comparing the workers’ findings…")
+        const visitedPages = new Set()
+        for (const checkpoint of checkpoints)
+            for (const observation of checkpoint?.observations || [])
+                visitedPages.add(observation.page)
         coordinator.askWithContext({
             question: "Compare the supplied browser worker findings for this goal. Cite pages that were "
                 + "actually visited. Separate confirmed findings from unknowns and identify failed research.\n\n"
                 + goal,
             user_instructions: instructions,
             previous_turns: previousTurns,
+            result_table: true,
+            table_source_urls: Array.from(visitedPages),
             sources: [...findings, ...attachedSources]
         })
     }
@@ -176,7 +182,7 @@ Item {
             }
             if (team.phase === "summarizing") {
                 team.phase = "idle"
-                team.completed(coordinator.answer)
+                team.completed(coordinator.answer, coordinator.resultTable)
                 return
             }
             const proposed = Array.from(coordinator.assignments).filter(entry =>

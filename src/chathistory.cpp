@@ -1,4 +1,5 @@
 #include "chathistory.h"
+#include "resulttable.h"
 
 #include <QDateTime>
 #include <QUuid>
@@ -45,7 +46,9 @@ QVariantList ChatHistory::search(const QString &query, bool archived) const {
         if (!text.isEmpty() && !title.contains(text, Qt::CaseInsensitive) && !draft.contains(text, Qt::CaseInsensitive)) {
             const auto turns = entry.value("turns").toList();
             if (std::none_of(turns.cbegin(), turns.cend(), [&text](const QVariant &turn) {
-                    return turn.toMap().value("text").toString().contains(text, Qt::CaseInsensitive);
+                    const auto message = turn.toMap();
+                    return message.value("text").toString().contains(text, Qt::CaseInsensitive)
+                        || ResultTable::markdown(message.value("table").toMap(), {}).contains(text, Qt::CaseInsensitive);
                 }))
                 continue;
         }
@@ -149,7 +152,7 @@ QString ChatHistory::saveQueue(const QString &id, const QVariantList &queue, con
 }
 
 QString ChatHistory::appendExchange(const QString &id, const QString &question, const QString &answer,
-                                    const QString &draft) {
+                                    const QString &draft, const QVariantMap &table) {
     if (question.trimmed().isEmpty() || answer.trimmed().isEmpty())
         return {};
     auto entry = editableChat(id, question);
@@ -159,7 +162,10 @@ QString ChatHistory::appendExchange(const QString &id, const QString &question, 
     if (turns.isEmpty() && !entry.value("named").toBool())
         entry["title"] = question.simplified().left(100);
     turns.append(QVariantMap{{"role", "user"}, {"text", question.left(4000)}});
-    turns.append(QVariantMap{{"role", "assistant"}, {"text", answer.left(32000)}});
+    QVariantMap reply{{"role", "assistant"}, {"text", answer.left(32000)}};
+    if (const auto normalized = ResultTable::normalize(table); !normalized.isEmpty())
+        reply["table"] = normalized;
+    turns.append(reply);
     entry["turns"] = turns;
     entry["draft"] = draft.left(4000);
     return save(entry) ? entry.value("id").toString() : QString();

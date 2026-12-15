@@ -4,9 +4,11 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <QVariantMap>
 
 class Backend : public QObject {
     Q_OBJECT
@@ -16,6 +18,7 @@ class Backend : public QObject {
     Q_PROPERTY(QUrl proposal READ proposal NOTIFY changed)
     Q_PROPERTY(QJsonArray assignments READ assignments NOTIFY changed)
     Q_PROPERTY(QJsonObject action READ action NOTIFY changed)
+    Q_PROPERTY(QVariantMap resultTable READ resultTable NOTIFY changed)
     Q_PROPERTY(bool succeeded READ succeeded NOTIFY changed)
 
 public:
@@ -24,6 +27,7 @@ public:
     QString findText() const { return pageSearch; }
     QJsonArray assignments() const { return browserAssignments; }
     QJsonObject action() const { return pageAction; }
+    QVariantMap resultTable() const { return tableData; }
     bool succeeded() const { return validReply; }
     QString answer() const { return response; }
     QUrl proposal() const { return nextPage; }
@@ -48,6 +52,10 @@ private:
     QString pageSearch;
     QJsonObject pageAction;
     QJsonArray browserAssignments;
+    QVariantMap tableData;
+    QSet<QString> tableSourceUrls;
+    bool expectsTable = false;
+    bool restrictTableSources = false;
     bool validReply = false;
     bool cancelled = false;
 };

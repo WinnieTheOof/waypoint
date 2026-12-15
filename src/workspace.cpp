@@ -2,6 +2,7 @@
 
 #include "backend.h"
 #include "reportexport.h"
+#include "resulttable.h"
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
@@ -14,6 +15,7 @@
 #include <QJsonDocument>
 #include <QMetaEnum>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QUuid>
@@ -523,11 +525,14 @@ void Workspace::forgetDelegations(const QString &id, bool byChat) {
     emit savedDelegationsChanged();
 }
 
-void Workspace::saveReport(const QString &title, const QString &body, const QString &chatId) {
+void Workspace::saveReport(const QString &title, const QString &body, const QString &chatId, const QVariantMap &table) {
     if (body.trimmed().isEmpty())
         return;
-    remember("reports", {{"title", title.left(200)}, {"body", body.left(64000)}, {"chatId", chatId},
-                         {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}}, 30);
+    QVariantMap entry{{"title", title.left(200)}, {"body", body.left(64000)}, {"chatId", chatId},
+        {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}};
+    if (const auto normalized = ResultTable::normalize(table); !normalized.isEmpty())
+        entry["table"] = normalized;
+    remember("reports", entry, 30);
 }
 
 void Workspace::saveMeetingReport(const QString &meetingId, const QString &title, const QString &body) {
@@ -562,14 +567,33 @@ QString Workspace::pageScript(const QVariantMap &action, const QString &snapshot
         .arg(QString::fromUtf8(script.readAll()), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact)));
 }
 
-QString Workspace::exportReport(const QString &title, const QString &body, bool pdf) const {
+QString Workspace::exportReport(const QString &title, const QString &body, bool pdf, const QVariantMap &table) const {
     const auto directory = downloadDirectory();
     if (directory.isEmpty() || body.trimmed().isEmpty() || !QDir().mkpath(directory))
         return {};
     const auto fileName = "waypoint-" + QDateTime::currentDateTime().toString("yyyyMMdd")
         + "-" + QUuid::createUuid().toString(QUuid::Id128).left(12) + (pdf ? ".pdf" : ".md");
     const auto path = QDir(directory).filePath(fileName);
-    return ReportExport::write(path, title, body, pdf) ? path : QString();
+    return ReportExport::write(path, title, body + tableText(table), pdf) ? path : QString();
+}
+
+QString Workspace::tableText(const QVariantMap &table) const {
+    const auto text = ResultTable::markdown(table, tr("Source"));
+    return text.isEmpty() ? QString() : "\n\n" + text;
+}
+
+QString Workspace::tableCsv(const QVariantMap &table) const {
+    return ResultTable::csv(table, tr("Source"));
+}
+
+QString Workspace::exportTable(const QVariantMap &table) const {
+    const auto data = tableCsv(table).toUtf8();
+    const auto directory = downloadDirectory();
+    if (data.isEmpty() || directory.isEmpty() || !QDir().mkpath(directory))
+        return {};
+    const auto path = QDir(directory).filePath("waypoint-table-" + QUuid::createUuid().toString(QUuid::Id128) + ".csv");
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit() ? path : QString();
 }
 
 void Workspace::copy(const QString &text) const {

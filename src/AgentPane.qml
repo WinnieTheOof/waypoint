@@ -29,6 +29,8 @@ Rectangle {
     property int sourceGeneration: 0
     property int sourceTab: -1
     property var conversation: []
+    readonly property var replyTable: conversation[conversation.length - 1]?.table || {}
+    readonly property var conversationTables: conversation.filter(turn => turn.table).map(turn => turn.table).reverse()
     property string chatId: ""
     property string chatTitle: ""
     property bool loadingChat: false
@@ -139,15 +141,18 @@ Rectangle {
     }
 
     function exportResult(pdf) {
-        const path = workspace.exportReport(goal, resultText, pdf)
+        const path = workspace.exportReport(goal, resultText, pdf, replyTable)
         status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
     }
 
     function previousTurns() {
         const context = []
         for (let i = conversation.length - 2; i >= Math.max(0, conversation.length - 6); i -= 2) {
+            const reply = conversation[i + 1]
+            const text = reply.table ? reply.text.slice(0, 1100) + workspace.tableText(reply.table).slice(0, 1500)
+                : reply.text.slice(0, 2100)
             const pair = [{ role: "user", text: conversation[i].text.slice(0, 1600) },
-                { role: "assistant", text: conversation[i + 1].text.slice(0, 2100) }]
+                { role: "assistant", text }]
             if (JSON.stringify([...pair, ...context]).length > 12000)
                 break
             context.unshift(...pair)
@@ -640,6 +645,7 @@ Rectangle {
         backend.askWithContext({
             question: goal,
             operate_tab: mode === "operate",
+            result_table: mode !== "operate",
             browser_state: data && mode === "operate" ? {
                 page: data.url, text: data.text, controls: data.controls,
                 tabs: shell.tabMetadata(), steps: trace, remaining: actionLimit - trace.length
@@ -740,12 +746,13 @@ Rectangle {
         settle.restart()
     }
 
-    function complete(answer) {
-        recordRun("finished", answer)
+    function complete(answer, table = {}) {
+        recordRun("finished", answer + workspace.tableText(table))
         resultText = answer
-        conversation = [...conversation, { role: "user", text: goal }, { role: "assistant", text: answer }]
+        const reply = table?.rows?.length ? { role: "assistant", text: answer, table } : { role: "assistant", text: answer }
+        conversation = [...conversation, { role: "user", text: goal }, reply]
         draftTimer.stop()
-        const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer, prompt.text)
+        const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer, prompt.text, table)
         if (id) {
             chatId = id
             chatHistory.select(id)
@@ -758,14 +765,16 @@ Rectangle {
 
     Connections {
         target: delegations
-        function onSettled(owner, outcome, message, steps, saved) {
+        function onSettled(owner, outcome, message, steps, saved, table) {
             if (pane.phase !== "delegated" || pane.chatId !== owner)
                 return
             pane.trace = steps
             if (outcome === "finished") {
                 pane.resultText = message
+                const reply = table?.rows?.length ? { role: "assistant", text: message, table }
+                    : { role: "assistant", text: message }
                 pane.conversation = saved ? chatHistory.chat(owner).turns : [...pane.conversation,
-                    { role: "user", text: pane.goal }, { role: "assistant", text: message }]
+                    { role: "user", text: pane.goal }, reply]
                 pane.stopWith("")
                 if (!saved && !pane.shell.privateWindow)
                     pane.status = qsTr("Could not save this chat to the profile.")
@@ -819,6 +828,7 @@ Rectangle {
                 question: ("Synthesize the supplied research reports for this task. "
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
                 sources: [...reports, ...pane.runSources],
+                result_table: true,
                 page: pane.snapshot?.url || "",
                 content: pane.snapshot?.text || "",
                 previous_turns: pane.previousTurns(),
@@ -841,7 +851,7 @@ Rectangle {
                     pane.suggestedUrl = String(backend.proposal)
                     pane.suggestedFind = pane.pageRevision >= 0 ? backend.findText : ""
                 }
-                pane.complete(backend.answer)
+                pane.complete(backend.answer, backend.resultTable)
                 return
             }
             if (pane.trace.length >= pane.actionLimit) {
@@ -975,15 +985,30 @@ Rectangle {
             })
         }
 
+        ComboBox {
+            id: tableChoice
+            Layout.fillWidth: true
+            visible: !pane.running && pane.conversationTables.length > 1
+            model: pane.conversationTables.map(table => table.title || qsTr("Comparison table"))
+        }
+
+        ResultTableCard {
+            objectName: "companionResultTable"
+            Layout.fillWidth: true
+            shell: pane.shell
+            table: pane.running ? null : pane.conversationTables[Math.max(0, tableChoice.currentIndex)] || null
+            onExportStatus: message => pane.status = message
+        }
+
         RowLayout {
             visible: !pane.running && Boolean(pane.resultText)
-            Button { text: qsTr("Copy result"); onClicked: workspace.copy(pane.resultText) }
+            Button { text: qsTr("Copy result"); onClicked: workspace.copy(pane.resultText + workspace.tableText(pane.replyTable)) }
             Button {
                 objectName: "saveReport"
                 visible: !shell.privateWindow
                 text: qsTr("Save report")
                 onClicked: {
-                    workspace.saveReport(pane.goal, pane.resultText, pane.chatId)
+                    workspace.saveReport(pane.goal, pane.resultText, pane.chatId, pane.replyTable)
                     pane.status = qsTr("Saved to Reports.")
                 }
             }

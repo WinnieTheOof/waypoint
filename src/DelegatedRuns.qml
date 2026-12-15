@@ -19,7 +19,7 @@ Item {
     }))
     readonly property var historyRows: shell.privateWindow ? workspace.runs : rows.concat(
         workspace.savedDelegations.filter(entry => !active.some(run => run.planId === entry.planId)), workspace.runs)
-    signal settled(string chatId, string outcome, string message, var trace, bool saved)
+    signal settled(string chatId, string outcome, string message, var trace, bool saved, var table)
 
     function forChat(id) {
         return active.find(run => run.chatId === id) || null
@@ -41,7 +41,7 @@ Item {
             return null
         active = [...active, run]
         run.checkpointChanged.connect(() => savePlan(run))
-        run.completed.connect(answer => finish(run, "finished", answer))
+        run.completed.connect((answer, table) => finish(run, "finished", answer, table))
         run.failed.connect(message => finish(run, "blocked", message))
         return run
     }
@@ -81,7 +81,7 @@ Item {
             pause(run)
     }
 
-    function finish(run, outcome, message) {
+    function finish(run, outcome, message, table = {}) {
         if (!active.includes(run))
             return
         const trace = traceFor(run)
@@ -89,14 +89,14 @@ Item {
         if (!shell.privateWindow) {
             if (outcome === "finished") {
                 const draft = chatHistory.chat(run.chatId).draft || ""
-                saved = Boolean(chatHistory.appendExchange(run.chatId, run.goal, message, draft))
+                saved = Boolean(chatHistory.appendExchange(run.chatId, run.goal, message, draft, table))
                 if (saved && run.allWorkersCompleted)
                     workspace.forgetDelegations(run.planId)
             }
             const details = trace.length ? trace.map((step, index) => (index + 1) + ". " + step).join("\n") + "\n\n" : ""
-            workspace.recordRun(run.goal, "delegate", outcome, details + message, run.chatId)
+            workspace.recordRun(run.goal, "delegate", outcome, details + message + workspace.tableText(table), run.chatId)
         }
-        settled(run.chatId, outcome, message, trace, saved)
+        settled(run.chatId, outcome, message, trace, saved, table)
         release(run)
     }
 

@@ -27,6 +27,7 @@
 #include "filepicker.h"
 #include "meetings.h"
 #include "reportexport.h"
+#include "resulttable.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "theme.h"
@@ -218,6 +219,28 @@ private slots:
         QVERIFY(Backend::address("file:///etc/passwd").isEmpty());
         QVERIFY(Backend::address("https://user@example.com").isEmpty());
         QVERIFY(Backend::address("").isEmpty());
+    }
+
+    void comparisonTableKeepsSafeLinksAndLiteralCsvCells() {
+        const QVariantMap table{{"title", "Fixture comparison"}, {"columns", QStringList{"Model", "Value"}},
+            {"rows", QVariantList{
+                QVariantMap{{"cells", QStringList{"=1+1", "-2"}}, {"url", "https://example.com/alpha"}},
+                QVariantMap{{"cells", QStringList{"Beta, \"B\"", "<b>500</b>"}}, {"url", "file:///etc/passwd"}},
+                QVariantMap{{"cells", QStringList{"Wrong number of cells"}}, {"url", "https://example.com/beta"}}
+            }}};
+        const auto valid = ResultTable::normalize(table);
+        const auto rows = valid.value("rows").toList();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toMap().value("url").toString(), QString("https://example.com/alpha"));
+        QVERIFY(rows.last().toMap().value("url").toString().isEmpty());
+        QCOMPARE(ResultTable::csv(valid, "Source"),
+            QString("\"Model\",\"Value\",\"Source\"\r\n"
+                    "\"'=1+1\",\"-2\",\"https://example.com/alpha\"\r\n"
+                    "\"Beta, \"\"B\"\"\",\"<b>500</b>\",\"\"\r\n"));
+        const auto markdown = ResultTable::markdown(valid, "Source");
+        QVERIFY(markdown.contains("| Model | Value | Source |"));
+        QVERIFY(markdown.contains("[Source](<https://example.com/alpha>)"));
+        QVERIFY(markdown.contains("\\<b\\>500\\</b\\>"));
     }
 
     void sendsPageContextAndValidatesProposal() {
@@ -1336,7 +1359,12 @@ private slots:
             "        sys.exit(0)\n"
             "    assert '79 EUR' in reports[0]['text'] and '/alpha' in reports[0]['text']\n"
             "    assert '99 EUR' in reports[1]['text'] and '/beta' in reports[1]['text']\n"
-            "    output.write_text(json.dumps(dict(answer='Comparison of live browser pages')))\n"
+            "    allowed = input['table_source_urls']\n"
+            "    alpha = next(url for url in allowed if url.endswith('/alpha'))\n"
+            "    table = dict(title='Fixture cooler prices', columns=['Model', 'Price (EUR)'], rows=[\n"
+            "        dict(cells=['Alpha', '79'], url=alpha),\n"
+            "        dict(cells=['Beta', '99'], url='https://invalid.example/unvisited')])\n"
+            "    output.write_text(json.dumps(dict(answer='Comparison of live browser pages', result_table=table)))\n"
             "    sys.exit(0)\n"
             "if input['question'].startswith('Synthesize'):\n"
             "    reports = input['sources']\n"
@@ -1546,6 +1574,49 @@ private slots:
                             + QString::fromUtf8(QJsonDocument::fromVariant(progress).toJson(QJsonDocument::Compact))
                             + " " + QString::fromUtf8(diagnostics)));
         QCOMPARE(window->property("tabCount").toInt(), 4);
+        const auto comparisonChat = companion->property("chatId").toString();
+        const auto storedTable = chatHistory.chat(comparisonChat).value("turns").toList().last().toMap().value("table").toMap();
+        const auto tableRows = storedTable.value("rows").toList();
+        QCOMPARE(tableRows.size(), 2);
+        QVERIFY(tableRows.first().toMap().value("url").toString().endsWith("/alpha"));
+        QVERIFY(tableRows.last().toMap().value("url").toString().isEmpty());
+        auto *artifact = item(companion, "companionResultTable");
+        QVERIFY(artifact);
+        QTRY_VERIFY(artifact->isVisible());
+        auto *chartToggle = item(artifact, "toggleResultChart");
+        auto *chartView = item(artifact, "resultChartView");
+        auto *openSource = item(artifact, "resultRowSource");
+        QVERIFY(chartToggle && chartView && openSource);
+        QVERIFY(chartToggle->isVisible() && openSource->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(chartToggle, "click"));
+        QTRY_VERIFY(chartView->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(chartToggle, "click"));
+        const auto sourceContext = window->property("activeTabId");
+        QVERIFY(QMetaObject::invokeMethod(openSource, "click"));
+        QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/alpha");
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(window->property("tabCount").toInt(), 4);
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, sourceContext)));
+        QTRY_VERIFY(saveReport->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(saveReport, "click"));
+        QCOMPARE(workspace.reports().first().toMap().value("table").toMap(), storedTable);
+        const auto artifactFolder = dir.filePath("artifact exports");
+        QVERIFY(QDir().mkpath(artifactFolder));
+        QVERIFY(workspace.setDownloadFolder(QUrl::fromLocalFile(artifactFolder)));
+        auto *artifactActions = item(artifact, "resultActions");
+        QVERIFY(artifactActions && artifactActions->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(artifactActions, "click"));
+        QQuickItem *exportCsv = nullptr;
+        QTRY_VERIFY((exportCsv = item(window->contentItem(), "exportResultCsv")) && exportCsv->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(exportCsv, "click"));
+        const auto csvFiles = QDir(artifactFolder).entryList({"*.csv"}, QDir::Files);
+        QCOMPARE(csvFiles.size(), 1);
+        QFile csvExport(QDir(artifactFolder).filePath(csvFiles.first()));
+        QVERIFY(csvExport.open(QIODevice::ReadOnly));
+        const auto csvText = csvExport.readAll();
+        QVERIFY(csvText.contains("\"Alpha\",\"79\"") && csvText.contains("\"Beta\",\"99\"")
+                && !csvText.contains("invalid.example"));
+        QVERIFY(workspace.setDownloadFolder());
         prompt->setProperty("text", "Compare member prices");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
         QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
@@ -1567,7 +1638,7 @@ private slots:
             prompt->setProperty("text", QString(
                 "Compare the member prices using this browser fixture at %1. Use two workers starting at exactly %1, "
                 "one for each named item Alpha and Beta. Follow each item link and report both actual EUR prices "
-                "with direct URLs.").arg(entrance));
+                "with direct URLs. Include a comparison table with a numeric EUR price and one direct URL per item.").arg(entrance));
             QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
             QElapsedTimer liveTimer;
             liveTimer.start();
@@ -1589,6 +1660,9 @@ private slots:
             QVERIFY2(liveResult.contains("73") && liveResult.contains("91")
                      && liveResult.contains("/member-alpha") && liveResult.contains("/member-beta"),
                      qPrintable(companion->property("status").toString() + " " + liveResult));
+            const auto liveChat = chatHistory.chat(companion->property("chatId").toString());
+            const auto liveTable = liveChat.value("turns").toList().last().toMap().value("table").toMap();
+            QCOMPARE(liveTable.value("rows").toList().size(), 2);
             qInfo("Signed-in Codex compared both authenticated product pages.");
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
@@ -2271,6 +2345,28 @@ private slots:
         QVERIFY(alphaCalls.open(QIODevice::ReadOnly));
         QCOMPARE(alphaCalls.readAll(), QByteArray("alpha\n"));
         QTRY_VERIFY(restoredWorkspace.savedDelegations().isEmpty());
+
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "resumeChat", Q_ARG(QVariant, QVariant(comparisonChat))));
+        auto *restoredTableCard = item(restoredCompanion, "companionResultTable");
+        QVERIFY(restoredTableCard);
+        QTRY_VERIFY(restoredTableCard->isVisible());
+        QCOMPARE(restoredWorkspace.reports().first().toMap().value("table").toMap(), storedTable);
+        const auto matchingChats = restoredChats.search("Fixture cooler prices", false);
+        QCOMPARE(matchingChats.size(), 1);
+        QCOMPARE(matchingChats.first().toMap().value("id").toString(), comparisonChat);
+        auto *artifactSection = item(restoredWindow->contentItem(), "librarySection");
+        auto *artifactFilter = item(restoredWindow->contentItem(), "libraryFilter");
+        QVERIFY(artifactFilter && artifactSection);
+        restoredWindow->setProperty("libraryVisible", true);
+        artifactSection->setProperty("currentIndex", 2);
+        QVERIFY(QMetaObject::invokeMethod(artifactSection, "activated", Q_ARG(int, 2)));
+        artifactFilter->setProperty("text", "Fixture cooler prices");
+        QTRY_COMPARE(restoredList->property("count").toInt(), 1);
+        QQuickItem *savedTableRow = nullptr;
+        QTRY_VERIFY((savedTableRow = item(restoredList, "libraryRow")) && savedTableRow->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(savedTableRow, "click"));
+        auto *savedTableCard = item(restoredWindow->contentItem(), "libraryResultTable");
+        QTRY_VERIFY(savedTableCard && savedTableCard->isVisible());
 
         TestFilePicker privatePicker;
         QQmlApplicationEngine privateEngine;

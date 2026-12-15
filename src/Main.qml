@@ -330,13 +330,14 @@ ApplicationWindow {
     }
 
     function exportSelectedReport(pdf) {
-        const path = workspace.exportReport(selectedReport.title, selectedReport.body, pdf)
+        const path = workspace.exportReport(selectedReport.title, selectedReport.body, pdf, selectedReport.table || {})
         browserStatus = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
     }
 
     function matchesLibrary(items, query, includeBody) {
         const word = query.trim().toLowerCase()
-        return word ? items.filter(entry => [entry.title, entry.url, entry.goal, includeBody ? entry.body : ""].some(value =>
+        return word ? items.filter(entry => [entry.title, entry.url, entry.goal, includeBody ? entry.body : "",
+            includeBody && entry.table ? workspace.tableText(entry.table) : ""].some(value =>
             String(value || "").toLowerCase().includes(word))) : items
     }
 
@@ -1372,6 +1373,13 @@ ApplicationWindow {
                         shell: win
                         run: delegatedRuns.forKey(win.selectedReport?.runKey)
                     }
+                    ResultTableCard {
+                        objectName: "libraryResultTable"
+                        Layout.fillWidth: true
+                        shell: win
+                        table: win.selectedReport?.table || null
+                        onExportStatus: message => win.browserStatus = message
+                    }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 6
@@ -1379,7 +1387,7 @@ ApplicationWindow {
                         Button {
                             text: win.selectedReport?.planId || win.selectedReport?.runKey ? qsTr("Copy plan") : qsTr("Copy report")
                             onClicked: workspace.copy((win.selectedReport.goal ? win.selectedReport.goal + "\n\n" : "")
-                                + win.selectedReport.body)
+                                + win.selectedReport.body + workspace.tableText(win.selectedReport.table || {}))
                         }
                         Button {
                             visible: win.libraryMode === "runs" && !win.selectedReport?.planId && !win.selectedReport?.runKey

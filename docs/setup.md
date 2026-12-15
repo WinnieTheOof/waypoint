@@ -29,6 +29,12 @@ When a page asks for a permission, Waypoint shows the site and the capability. F
 
 Open a saved report to copy it, export Markdown or PDF to Downloads, or continue the conversation that produced it. The report search includes the body. The companion menu can also export the latest reply directly. PDFs render report text, headings, lists, and tables locally.
 
+## Open and export comparison results
+
+Ask for a table when you want to compare items, prices, or specifications. A structured result appears below the reply. Choose **Chart** for columns with numeric values and **Table** to return to the exact values. If a conversation has several tables, use the result selector to reopen an earlier one.
+
+Use **Open** on a row to visit its source. In delegated results, row links are limited to pages the workers actually visited. Open the table’s **⋯** menu for **Copy CSV** or **Export CSV**. **Save report** keeps the table with the reply in **Library → Reports**, and the existing Markdown and PDF exports include it.
+
 ## Pause and resume delegated work
 
 Once Waypoint returns a delegated plan, **Tasks** in the toolbar shows its assignments and saved findings. Use **Pause workers** in the companion to stop the run and keep its progress. After reopening Waypoint, choose the saved plan under **Tasks**, then **Review saved plan** and **Start workers**. You can also review a saved plan directly from the conversation.
