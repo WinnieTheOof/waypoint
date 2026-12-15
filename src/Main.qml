@@ -73,6 +73,7 @@ ApplicationWindow {
         libraryMode = "runs"
         selectedReport = null
         librarySection.currentIndex = librarySection.indexOfValue("runs")
+        libraryFilter.clear()
         libraryVisible = true
     }
 
@@ -203,8 +204,20 @@ ApplicationWindow {
         target: workspace
         function onSavedDelegationsChanged() {
             const id = win.selectedReport?.planId
-            if (id)
+            if (id && !win.selectedReport?.runKey)
                 win.selectedReport = workspace.savedDelegations.find(entry => entry.planId === id) || null
+        }
+    }
+
+    DelegatedRuns {
+        id: delegatedRuns
+        objectName: "delegatedRuns"
+        shell: win
+        onRowsChanged: {
+            const selected = win.selectedReport
+            if (selected?.runKey)
+                win.selectedReport = rows.find(entry => entry.runKey === selected.runKey)
+                    || workspace.savedDelegations.find(entry => entry.planId === selected.planId) || null
         }
     }
 
@@ -234,12 +247,17 @@ ApplicationWindow {
     }
 
     function openSavedPlan() {
-        const chat = chatHistory.chat(selectedReport?.chatId || "")
+        const row = selectedReport
+        if (!row)
+            return
+        const chat = chatHistory.chat(row.chatId || "")
         if (chat.archived) {
             downloadStatus = qsTr("Restore the conversation from Archived chats to continue it.")
             return
         }
-        if (companion.reviewSavedPlan(selectedReport.planId)) {
+        if (row.runKey) {
+            resumeChat(row.chatId)
+        } else if (companion.reviewSavedPlan(row.planId)) {
             companionVisible = true
             libraryVisible = false
         }
@@ -644,6 +662,7 @@ ApplicationWindow {
         }
         companion.persistDraft()
         companion.cancel()
+        delegatedRuns.pauseAll()
         meetings.cancelWork()
         downloadsPane.cancelPending()
     }
@@ -848,8 +867,8 @@ ApplicationWindow {
                 ToolButton {
                     objectName: "taskHistoryButton"
                     visible: !win.privateWindow
-                    text: qsTr("Tasks")
-                    highlighted: companion.running
+                    text: delegatedRuns.active.length ? qsTr("Tasks (%1)").arg(delegatedRuns.active.length) : qsTr("Tasks")
+                    highlighted: companion.running || delegatedRuns.active.length > 0
                     Accessible.name: qsTr("Open task history")
                     onClicked: win.openTaskHistory()
                 }
@@ -1172,16 +1191,15 @@ ApplicationWindow {
                         model: win.matchesLibrary(win.libraryMode === "bookmarks" ? workspace.bookmarks
                             : win.libraryMode === "history" ? workspace.history
                             : win.libraryMode === "workflows" ? workspace.workflows
-                            : win.libraryMode === "runs" ? (win.privateWindow ? workspace.runs
-                                : workspace.savedDelegations.concat(workspace.runs)) : workspace.reports,
+                            : win.libraryMode === "runs" ? delegatedRuns.historyRows : workspace.reports,
                             libraryFilter.text, win.libraryMode === "reports")
                         delegate: ItemDelegate {
                             required property var modelData
-                            objectName: modelData.planId ? "savedPlanRow" : "libraryRow"
+                            objectName: modelData.runKey ? "activeTaskRow" : modelData.planId ? "savedPlanRow" : "libraryRow"
                             width: libraryList.width
-                            text: !modelData.planId ? modelData.title
-                                : companion.running && modelData.planId === companion.delegationId
-                                ? qsTr("Active plan · %1").arg(modelData.title) : qsTr("Saved plan · %1").arg(modelData.title)
+                            text: modelData.phase === "approval" ? qsTr("Needs review · %1").arg(modelData.title)
+                                : modelData.runKey ? qsTr("Active plan · %1").arg(modelData.title)
+                                : modelData.planId ? qsTr("Saved plan · %1").arg(modelData.title) : modelData.title
                             onClicked: {
                                 if (modelData.url)
                                     win.openTab(modelData.url, true, null)
@@ -1224,12 +1242,12 @@ ApplicationWindow {
                         spacing: 6
                         visible: Boolean(win.selectedReport)
                         Button {
-                            text: win.selectedReport?.planId ? qsTr("Copy plan") : qsTr("Copy report")
+                            text: win.selectedReport?.planId || win.selectedReport?.runKey ? qsTr("Copy plan") : qsTr("Copy report")
                             onClicked: workspace.copy((win.selectedReport.goal ? win.selectedReport.goal + "\n\n" : "")
                                 + win.selectedReport.body)
                         }
                         Button {
-                            visible: win.libraryMode === "runs" && !win.selectedReport?.planId
+                            visible: win.libraryMode === "runs" && !win.selectedReport?.planId && !win.selectedReport?.runKey
                             text: qsTr("Review and rerun")
                             onClicked: {
                                 win.companionVisible = true
@@ -1239,10 +1257,17 @@ ApplicationWindow {
                         }
                         Button {
                             objectName: "reviewPlanFromHistory"
-                            visible: Boolean(win.selectedReport?.planId)
-                            enabled: companion.ready && companion.sourcesReady
-                            text: qsTr("Review saved plan")
+                            visible: Boolean(win.selectedReport?.planId || win.selectedReport?.runKey)
+                            enabled: companion.canSwitchChat && companion.sourcesReady
+                                && (Boolean(win.selectedReport?.runKey) || !delegatedRuns.forChat(win.selectedReport?.chatId))
+                            text: win.selectedReport?.runKey ? qsTr("Open run") : qsTr("Review saved plan")
                             onClicked: win.openSavedPlan()
+                        }
+                        Button {
+                            objectName: "pauseRunFromHistory"
+                            visible: Boolean(win.selectedReport?.runKey)
+                            text: qsTr("Pause run")
+                            onClicked: delegatedRuns.pause(delegatedRuns.forKey(win.selectedReport?.runKey))
                         }
                         Button {
                             objectName: "exportSavedPlan"
@@ -1251,8 +1276,7 @@ ApplicationWindow {
                             onClicked: win.exportSelectedReport(false)
                         }
                         Button {
-                            visible: Boolean(win.selectedReport?.planId)
-                            enabled: !companion.running || win.selectedReport?.planId !== companion.delegationId
+                            visible: Boolean(win.selectedReport?.planId) && !win.selectedReport?.runKey
                             text: qsTr("Discard saved plan")
                             onClicked: {
                                 workspace.forgetDelegations(win.selectedReport.planId)
@@ -1271,8 +1295,9 @@ ApplicationWindow {
                         }
                         Button {
                             objectName: "continueReportChat"
-                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId) && !win.selectedReport?.planId
-                            enabled: !companion.running
+                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId)
+                                && !win.selectedReport?.planId && !win.selectedReport?.runKey
+                            enabled: companion.canSwitchChat
                             text: qsTr("Continue chat")
                             onClicked: win.openReportChat()
                         }
@@ -1302,6 +1327,7 @@ ApplicationWindow {
             id: companion
             objectName: "companion"
             shell: win
+            delegations: delegatedRuns
             visible: win.companionVisible && (win.chatLayout !== "wide" || win.libraryVisible)
             Layout.fillWidth: !win.browserVisible
             Layout.fillHeight: true

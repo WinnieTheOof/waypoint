@@ -5,6 +5,7 @@ import QtQuick.Layouts
 Rectangle {
     id: pane
     required property var shell
+    required property var delegations
     color: shell.surface
     border.color: shell.edge
 
@@ -30,8 +31,6 @@ Rectangle {
     property var conversation: []
     property string chatId: ""
     property string chatTitle: ""
-    property string delegationId: ""
-    property string planSaveError: ""
     property bool loadingChat: false
     property var runSources: []
     property var visiblePagesToRead: []
@@ -41,7 +40,9 @@ Rectangle {
     property var nextAction: null
     property var snapshot: null
     readonly property bool running: phase !== "idle"
-    readonly property bool ready: !running && !backend.busy && !researchGroup.busy && !browserTeam.busy
+    readonly property bool ready: !running && !backend.busy && !researchGroup.busy
+    readonly property bool canSwitchChat: !running || (!shell.privateWindow && phase === "delegated")
+    readonly property var browserTeam: delegations.forChat(chatId)
     readonly property bool sourcesReady: sourceTab < 0 && !documentAttachments.busy
     readonly property int actionLimit: 12
     readonly property string workflowGoal: prompt.text.trim() || goal
@@ -65,7 +66,7 @@ Rectangle {
     }
 
     function openChat(id, saveCurrent = true) {
-        if (running || (shell.privateWindow && id))
+        if (!canSwitchChat || (shell.privateWindow && id))
             return false
         if (id && chatId === id)
             return true
@@ -78,6 +79,7 @@ Rectangle {
         if (chatId && followups.length)
             heldFollowups[chatId] = followups
         const entry = id ? chatHistory.chat(id) : {}
+        const run = delegations.forChat(id)
         followups = id ? heldFollowups[id] || (entry.queue || []).map(request => Object.assign(
             { tabId: -1, pageUrl: "", revision: -1, visiblePages: [] }, request)) : []
         delete heldFollowups[id]
@@ -85,8 +87,10 @@ Rectangle {
         chatId = id
         chatTitle = entry.title || ""
         conversation = entry.turns || []
-        goal = conversation[conversation.length - 2]?.text || ""
-        resultText = conversation[conversation.length - 1]?.text || ""
+        phase = run ? "delegated" : "idle"
+        mode = run ? "delegate" : "operate"
+        goal = run ? run.goal : conversation[conversation.length - 2]?.text || ""
+        resultText = run ? "" : conversation[conversation.length - 1]?.text || ""
         status = ""
         trace = []
         suggestedUrl = ""
@@ -402,7 +406,6 @@ Rectangle {
 
     function startRequest(request) {
         generation++
-        delegationId = ""
         workflowMode = ""
         mode = request.mode
         goal = request.text
@@ -435,45 +438,34 @@ Rectangle {
     }
 
     function startDelegation(address) {
-        delegationId = ""
-        planSaveError = ""
-        phase = "delegated"
-        browserTeam.start(goal, address, runInstructions, previousTurns(), runSources)
-    }
-
-    function saveDelegatedPlan() {
-        if (shell.privateWindow || phase !== "delegated")
+        if (!shell.privateWindow && !ensureSavedChat()) {
+            stopWith(qsTr("Could not save this chat to the profile."))
             return
-        if (ensureSavedChat()) {
-            const id = workspace.saveDelegation(delegationId, {
-                chatId, goal, summary: browserTeam.summary,
-                instructions: browserTeam.instructions,
-                previousTurns: browserTeam.previousTurns,
-                sources: browserTeam.attachedSources,
-                body: browserTeam.planText(true),
-                assignments: browserTeam.assignments.map((entry, index) => ({
-                    name: entry.name, objective: entry.objective, url: entry.url,
-                    checkpoint: browserTeam.checkpoints[index] || {}
-                }))
-            })
-            if (id) {
-                delegationId = id
-                planSaveError = ""
-                return
-            }
         }
-        planSaveError = qsTr("Could not save this plan for recovery.")
+        const run = delegations.createRun(chatId)
+        if (!run) {
+            stopWith(qsTr("Could not start the delegated run."))
+            return
+        }
+        phase = "delegated"
+        run.start(goal, address, runInstructions, previousTurns(), runSources)
     }
 
     function reviewSavedPlan(id) {
-        if (!ready || shell.privateWindow || !sourcesReady)
+        if (!canSwitchChat || shell.privateWindow || !sourcesReady)
             return false
         const plan = workspace.savedDelegations.find(entry => entry.planId === id)
-        if (!plan || !openChat(plan.chatId) || !browserTeam.restore(plan))
+        if (!plan || delegations.forChat(plan.chatId) || !openChat(plan.chatId))
             return false
+        const run = delegations.createRun(plan.chatId)
+        if (!run)
+            return false
+        if (!run.restore(plan)) {
+            delegations.release(run)
+            return false
+        }
         sendingFollowups = false
-        delegationId = plan.planId
-        planSaveError = ""
+        run.planId = plan.planId
         goal = plan.goal
         mode = "delegate"
         trace = []
@@ -566,9 +558,10 @@ Rectangle {
         sendingFollowups = false
         if (!running)
             return
-        const paused = phase === "delegated" && Boolean(delegationId)
-        if (phase === "delegated")
-            trace = browserTeam.progress.map(entry => entry.name + " · " + entry.status)
+        if (phase === "delegated") {
+            delegations.pause(browserTeam)
+            return
+        }
         generation++
         settle.stop()
         responseDeadline.stop()
@@ -576,12 +569,11 @@ Rectangle {
         phase = "idle"
         backend.stop()
         researchGroup.stop()
-        browserTeam.cancel()
-        status = paused ? qsTr("Workers paused. Review the saved plan to resume.") : qsTr("Task stopped.")
-        recordRun(paused ? "paused" : "stopped", status)
+        status = qsTr("Task stopped.")
+        recordRun("stopped", status)
     }
 
-    function stopWith(message) {
+    function stopWith(message, journal = true) {
         settle.stop()
         responseDeadline.stop()
         nextAction = null
@@ -589,7 +581,8 @@ Rectangle {
         status = message
         if (message) {
             sendingFollowups = false
-            recordRun("blocked", message)
+            if (journal)
+                recordRun("blocked", message)
             if (!prompt.text.trim()) {
                 prompt.text = goal
                 workflowMode = mode
@@ -748,8 +741,6 @@ Rectangle {
     }
 
     function complete(answer) {
-        if (mode === "delegate")
-            trace = browserTeam.progress.map(entry => entry.name + " · " + entry.status)
         recordRun("finished", answer)
         resultText = answer
         conversation = [...conversation, { role: "user", text: goal }, { role: "assistant", text: answer }]
@@ -759,26 +750,31 @@ Rectangle {
             chatId = id
             chatHistory.select(id)
             chatTitle = chatHistory.chat(id).title
-            if (mode === "delegate" && browserTeam.allWorkersCompleted)
-                workspace.forgetDelegations(delegationId)
         }
         stopWith("")
         if (!shell.privateWindow && !id)
             status = qsTr("Could not save this chat to the profile.")
     }
 
-    BrowseTeam {
-        id: browserTeam
-        objectName: "browserTeam"
-        shell: pane.shell
-        onCheckpointChanged: pane.saveDelegatedPlan()
-        onCompleted: function(answer) {
-            if (pane.phase === "delegated")
-                pane.complete(answer)
-        }
-        onFailed: function(message) {
-            if (pane.phase === "delegated")
-                pane.stopWith(message)
+    Connections {
+        target: delegations
+        function onSettled(owner, outcome, message, steps, saved) {
+            if (pane.phase !== "delegated" || pane.chatId !== owner)
+                return
+            pane.trace = steps
+            if (outcome === "finished") {
+                pane.resultText = message
+                pane.conversation = saved ? chatHistory.chat(owner).turns : [...pane.conversation,
+                    { role: "user", text: pane.goal }, { role: "assistant", text: message }]
+                pane.stopWith("")
+                if (!saved && !pane.shell.privateWindow)
+                    pane.status = qsTr("Could not save this chat to the profile.")
+            } else if (outcome === "blocked") {
+                pane.stopWith(message, false)
+            } else {
+                pane.phase = "idle"
+                pane.status = message
+            }
         }
     }
 
@@ -875,9 +871,10 @@ Rectangle {
                 font.weight: Font.DemiBold
             }
             ToolButton {
+                objectName: "newCompanionChat"
                 text: "+"
                 Accessible.name: qsTr("New chat")
-                enabled: !pane.running
+                enabled: pane.canSwitchChat
                 onClicked: pane.startNewChat()
             }
             ToolButton {
@@ -956,7 +953,7 @@ Rectangle {
                 text: {
                     const turns = pane.conversation.map(turn =>
                         (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
-                    if (pane.phase === "delegated") {
+                    if (pane.phase === "delegated" && browserTeam) {
                         if (browserTeam.phase === "approval") {
                             turns.push(browserTeam.planText())
                         } else {
@@ -1023,13 +1020,13 @@ Rectangle {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: pane.phase === "delegated" ? browserTeam.status : pane.status
+            text: pane.phase === "delegated" ? browserTeam?.status || "" : pane.status
         }
 
         Label {
             Layout.fillWidth: true
-            visible: pane.phase === "delegated" && Boolean(pane.planSaveError)
-            text: pane.planSaveError
+            visible: pane.phase === "delegated" && Boolean(text)
+            text: browserTeam?.planSaveError || ""
             wrapMode: Text.Wrap
         }
 
@@ -1052,10 +1049,10 @@ Rectangle {
 
         CheckBox {
             objectName: "useWorkerSiteSignIns"
-            visible: !shell.privateWindow && pane.phase === "delegated" && browserTeam.phase === "approval"
+            visible: !shell.privateWindow && pane.phase === "delegated" && browserTeam?.phase === "approval"
             text: qsTr("Use this profile’s site sign-ins")
-            checked: browserTeam.useSiteSignIns
-            onToggled: browserTeam.useSiteSignIns = checked
+            checked: browserTeam?.useSiteSignIns ?? false
+            onToggled: if (browserTeam) browserTeam.useSiteSignIns = checked
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Workers can read signed-in pages on the approved sites for this run.")
         }
@@ -1065,13 +1062,13 @@ Rectangle {
             Button { visible: pane.phase === "approval"; text: qsTr("Approve step"); onClicked: pane.approve() }
             Button {
                 objectName: "startBrowserWorkers"
-                visible: pane.phase === "delegated" && browserTeam.phase === "approval"
+                visible: pane.phase === "delegated" && browserTeam?.phase === "approval"
                 text: qsTr("Start workers")
-                onClicked: browserTeam.acceptPlan()
+                onClicked: browserTeam?.acceptPlan()
             }
             Button {
                 objectName: "stopCompanionTask"
-                text: pane.phase === "delegated" && Boolean(pane.delegationId) ? qsTr("Pause workers") : qsTr("Stop task")
+                text: pane.phase === "delegated" && Boolean(browserTeam?.planId) ? qsTr("Pause workers") : qsTr("Stop task")
                 onClicked: pane.cancel()
             }
         }
@@ -1079,8 +1076,8 @@ Rectangle {
         ComboBox {
             id: workerTabs
             Layout.fillWidth: true
-            visible: pane.phase === "delegated" && browserTeam.progress.some(entry => entry.tabId >= 0)
-            model: browserTeam.progress.filter(entry => entry.tabId >= 0)
+            visible: pane.phase === "delegated" && model.length > 0
+            model: (browserTeam?.progress || []).filter(entry => entry.tabId >= 0)
             textRole: "name"
             valueRole: "tabId"
             onActivated: shell.chooseTab(currentValue)

@@ -31,6 +31,8 @@ Open a saved report to copy it, export Markdown or PDF to Downloads, or continue
 
 Once Waypoint returns a delegated plan, **Tasks** in the toolbar shows its assignments and saved findings. Use **Pause workers** in the companion to stop the run and keep its progress. After reopening Waypoint, choose the saved plan under **Tasks**, then **Review saved plan** and **Start workers**. You can also review a saved plan directly from the conversation.
 
+Use **New chat** while a delegated job is active to start a separate job. Each chat can have one active delegated run. **Tasks** shows all active runs and marks plans that need review. Use **Open run** to return to its conversation or **Pause run** to pause just that job. Results appear in the chats that started them. Closing Waypoint pauses active jobs and keeps the progress saved so far.
+
 Waypoint reuses completed workers’ findings and resumes unfinished workers from saved pages when possible. A worker whose next URL included a query starts again at its approved starting page. Workers use a guest session unless you enable **Use this profile’s site sign-ins** for the resumed run.
 
 Use **Export plan** in Task history to keep a Markdown copy. Waypoint removes the recovery entry after all workers finish and the answer is saved in the chat. Private windows skip saved-plan history.

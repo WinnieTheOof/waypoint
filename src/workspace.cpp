@@ -365,7 +365,8 @@ void Workspace::saveWorkflow(const QString &title, const QString &goal, const QS
     emit changed();
 }
 
-void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result) {
+void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
+                          const QString &chatId) {
     if (goal.trimmed().isEmpty())
         return;
     remember("runs", {
@@ -373,6 +374,7 @@ void Workspace::recordRun(const QString &goal, const QString &mode, const QStrin
         {"goal", goal.left(4000)},
         {"mode", mode},
         {"state", state},
+        {"chatId", chatId},
         {"body", result.left(32000)},
         {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}
     }, 60);

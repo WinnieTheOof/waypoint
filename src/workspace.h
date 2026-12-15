@@ -57,7 +57,8 @@ public:
     Q_INVOKABLE void saveWorkflow(const QString &title, const QString &goal, const QString &mode);
     Q_INVOKABLE void selectCompanion(const QString &name);
     Q_INVOKABLE void saveCompanion(const QString &name, const QString &instructions);
-    Q_INVOKABLE void recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result);
+    Q_INVOKABLE void recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
+                              const QString &chatId = {});
     Q_INVOKABLE QString saveDelegation(const QString &id, const QVariantMap &plan);
     Q_INVOKABLE void forgetDelegations(const QString &id, bool byChat = false);
     void saveMeetingReport(const QString &meetingId, const QString &title, const QString &body);

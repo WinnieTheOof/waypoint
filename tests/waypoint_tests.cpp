@@ -1194,9 +1194,10 @@ private slots:
             "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
             "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
             "    sys.exit(0)\n"
-            "if question.startswith('Recover the catalog comparison at '):\n"
+            "if question.startswith(('Recover the catalog comparison at ', 'Compare independent fixture at ')):\n"
             "    home = question.split()[-1]\n"
-            "    jobs = [dict(name=name, objective='Recovery ' + name, url=home) for name in ('Alpha', 'Beta')]\n"
+            "    objective = 'Recovery ' if question.startswith('Recover ') else 'Independent '\n"
+            "    jobs = [dict(name=name, objective=objective + name, url=home) for name in ('Alpha', 'Beta')]\n"
             "    output.write_text(json.dumps(dict(answer='Catalog recovery plan', assignments=jobs)))\n"
             "    sys.exit(0)\n"
             "if question.startswith('Recovery '):\n"
@@ -1215,12 +1216,25 @@ private slots:
             "        assert state['page'].endswith('/beta') and '99 EUR' in state['text']\n"
             "        assert len(state['observations']) == 1 and 'Beta link found' in state['observations'][0]['findings']\n"
             "        (root / 'recovery-beta-waiting').touch()\n"
-            "        deadline = monotonic() + 15\n"
+            "        deadline = monotonic() + 35\n"
             "        while not (root / 'resume-recovery').exists():\n"
             "            assert monotonic() < deadline\n"
             "            sleep(0.03)\n"
             "        answer, kind, target = 'Beta costs 99 EUR.', 'done', 0\n"
             "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=target, value=''))))\n"
+            "    sys.exit(0)\n"
+            "if question.startswith('Independent '):\n"
+            "    from time import monotonic, sleep\n"
+            "    root = Path(sys.argv[0]).parent\n"
+            "    name = question.split()[-1]\n"
+            "    assert input['browser_state']['page'].endswith('/catalog')\n"
+            "    (root / ('independent-' + name)).touch()\n"
+            "    deadline = monotonic() + 20\n"
+            "    while not (root / 'finish-independent').exists():\n"
+            "        assert monotonic() < deadline\n"
+            "        sleep(0.03)\n"
+            "    answer = 'Independent ' + name + ' catalog finding.'\n"
+            "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind='done', target=0, value=''))))\n"
             "    sys.exit(0)\n"
             "if input['question'] in ('Delegate a catalog comparison', 'Compare member prices'):\n"
             "    signed_in = input['question'] == 'Compare member prices'\n"
@@ -1263,6 +1277,11 @@ private slots:
             "if input['question'].startswith('Compare the supplied browser worker findings'):\n"
             "    reports = input['sources'][:2]\n"
             "    assert all(r['completed'] for r in reports)\n"
+            "    if 'Compare independent fixture at' in question:\n"
+            "        assert 'Independent Alpha catalog finding.' in reports[0]['text']\n"
+            "        assert 'Independent Beta catalog finding.' in reports[1]['text']\n"
+            "        output.write_text(json.dumps(dict(answer='Both independent findings are ready.')))\n"
+            "        sys.exit(0)\n"
             "    if 'Recover the catalog comparison at' in question:\n"
             "        assert 'Alpha evidence retained.' in reports[0]['text']\n"
             "        assert 'Beta link found' in reports[1]['text'] and 'Beta costs 99 EUR.' in reports[1]['text']\n"
@@ -1467,19 +1486,19 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Combined evidence"), 12000);
         prompt->setProperty("text", "Delegate a catalog comparison");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
-        auto *team = item(companion, "browserTeam");
-        QVERIFY(team);
-        QTRY_COMPARE_WITH_TIMEOUT(team->property("phase").toString(), QString("approval"), 12000);
+        const auto team = [&]() { return companion->property("browserTeam").value<QObject *>(); };
+        const auto teamPhase = [&]() { return team() ? team()->property("phase").toString() : QString("idle"); };
+        QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
         QCOMPARE(window->property("tabCount").toInt(), 2);
-        QVERIFY(QMetaObject::invokeMethod(team, "acceptPlan"));
+        QVERIFY(QMetaObject::invokeMethod(team(), "acceptPlan"));
         QElapsedTimer teamTimer;
         teamTimer.start();
-        while (teamTimer.elapsed() < 8000 && team->property("phase") != "idle")
+        while (teamTimer.elapsed() < 8000 && teamPhase() != "idle")
             QTest::qWait(30);
         QFile errors(dir.filePath("fixture-errors"));
         const auto diagnostics = errors.open(QIODevice::ReadOnly) ? errors.readAll() : QByteArray();
         const auto result = companion->property("resultText").toString();
-        const auto progress = team->property("progress").value<QJSValue>().toVariant();
+        const auto progress = workspace.runs().value(0);
         QVERIFY2(result == "Comparison of live browser pages",
                  qPrintable(companion->property("status").toString() + " "
                             + QString::fromUtf8(QJsonDocument::fromVariant(progress).toJson(QJsonDocument::Compact))
@@ -1487,7 +1506,7 @@ private slots:
         QCOMPARE(window->property("tabCount").toInt(), 4);
         prompt->setProperty("text", "Compare member prices");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
-        QTRY_COMPARE_WITH_TIMEOUT(team->property("phase").toString(), QString("approval"), 12000);
+        QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
         auto *siteSignIns = item(companion, "useWorkerSiteSignIns");
         auto *startWorkers = item(companion, "startBrowserWorkers");
         QVERIFY(siteSignIns && startWorkers);
@@ -1510,11 +1529,11 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
             QElapsedTimer liveTimer;
             liveTimer.start();
-            while ((companion->property("phase") == "context" || team->property("phase") == "planning")
+            while ((companion->property("phase") == "context" || teamPhase() == "planning")
                    && liveTimer.elapsed() < 45000)
                 QTest::qWait(50);
-            QVERIFY2(team->property("phase") == "approval", qPrintable(companion->property("status").toString()));
-            const auto plans = team->property("assignments").value<QJSValue>().toVariant().toList();
+            QVERIFY2(teamPhase() == "approval", qPrintable(companion->property("status").toString()));
+            const auto plans = team()->property("assignments").value<QJSValue>().toVariant().toList();
             QCOMPARE(plans.size(), 2);
             for (const auto &plan : plans)
                 QCOMPARE(plan.toMap().value("url").toString(), entrance);
@@ -1522,7 +1541,7 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(siteSignIns, "click"));
             QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
             liveTimer.restart();
-            while (team->property("phase") != "idle" && liveTimer.elapsed() < 95000)
+            while (teamPhase() != "idle" && liveTimer.elapsed() < 95000)
                 QTest::qWait(50);
             const auto liveResult = companion->property("resultText").toString();
             QVERIFY2(liveResult.contains("73") && liveResult.contains("91")
@@ -1541,18 +1560,18 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
             QElapsedTimer liveTimer;
             liveTimer.start();
-            while ((companion->property("phase") == "context" || team->property("phase") == "planning")
+            while ((companion->property("phase") == "context" || teamPhase() == "planning")
                    && liveTimer.elapsed() < 45000)
                 QTest::qWait(50);
-            QVERIFY2(team->property("phase") == "approval", qPrintable(companion->property("status").toString()));
+            QVERIFY2(teamPhase() == "approval", qPrintable(companion->property("status").toString()));
             QVERIFY(!siteSignIns->property("checked").toBool());
-            const auto plans = team->property("assignments").value<QJSValue>().toVariant().toList();
+            const auto plans = team()->property("assignments").value<QJSValue>().toVariant().toList();
             QCOMPARE(plans.size(), 2);
             for (const auto &plan : plans)
                 QCOMPARE(plan.toMap().value("url").toString(), entrance);
-            QVERIFY(QMetaObject::invokeMethod(team, "acceptPlan"));
+            QVERIFY(QMetaObject::invokeMethod(team(), "acceptPlan"));
             liveTimer.restart();
-            while (team->property("phase") != "idle" && liveTimer.elapsed() < 95000)
+            while (teamPhase() != "idle" && liveTimer.elapsed() < 95000)
                 QTest::qWait(50);
             const auto liveResult = companion->property("resultText").toString();
             QVERIFY2(liveResult.contains("79") && liveResult.contains("99"),
@@ -2009,7 +2028,7 @@ private slots:
         const auto catalog = QString("http://127.0.0.1:%1/catalog").arg(server.serverPort());
         prompt->setProperty("text", "Recover the catalog comparison at " + catalog);
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
-        QTRY_COMPARE_WITH_TIMEOUT(team->property("phase").toString(), QString("approval"), 12000);
+        QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
         QTRY_COMPARE(workspace.savedDelegations().size(), 1);
         const auto recoveryId = workspace.savedDelegations().first().toMap().value("planId").toString();
         const auto recoveryChat = workspace.savedDelegations().first().toMap().value("chatId").toString();
@@ -2025,10 +2044,53 @@ private slots:
         const auto pendingWorker = checkpoint().at(1).toMap().value("checkpoint").toMap();
         QVERIFY(!pendingWorker.value("complete").toBool());
         QVERIFY(pendingWorker.value("nextPage").toString().endsWith("/beta"));
-        auto *pauseWorkers = item(companion, "stopCompanionTask");
-        QVERIFY(pauseWorkers && pauseWorkers->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(pauseWorkers, "click"));
+        const auto manager = item(window->contentItem(), "delegatedRuns");
+        const auto appTasksButton = item(window->contentItem(), "taskHistoryButton");
+        const auto newThread = item(companion, "newCompanionChat");
+        QVERIFY(manager && appTasksButton && newThread && newThread->isEnabled());
+        const auto tabCountWithRecovery = window->property("tabCount").toInt();
+        QVERIFY(QMetaObject::invokeMethod(newThread, "click"));
+        prompt->setProperty("text", "Compare independent fixture at " + catalog);
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+        QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
+        const auto independentChat = companion->property("chatId").toString();
+        QVERIFY(!independentChat.isEmpty() && independentChat != recoveryChat);
+        QVERIFY(!siteSignIns->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
+        QTRY_VERIFY(QFile::exists(dir.filePath("independent-Alpha")) && QFile::exists(dir.filePath("independent-Beta")));
+        QCOMPARE(window->property("tabCount").toInt(), tabCountWithRecovery + 2);
+        const auto activeRunCount = [&]() { return manager->property("rows").value<QJSValue>().toVariant().toList().size(); };
+        QCOMPARE(activeRunCount(), 2);
+        QCOMPARE(appTasksButton->property("text").toString(), QString("Tasks (2)"));
+
+        const auto selectRecoveryRun = [&]() {
+            QVERIFY(QMetaObject::invokeMethod(appTasksButton, "click"));
+            libraryFilter->setProperty("text", "Recover the catalog comparison");
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = item(reportList, "activeTaskRow")) && row->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(row, "click"));
+        };
+        selectRecoveryRun();
+        auto *openRun = item(window->contentItem(), "reviewPlanFromHistory");
+        QVERIFY(openRun && openRun->isVisible() && openRun->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(openRun, "click"));
+        QTRY_COMPARE(companion->property("chatId").toString(), recoveryChat);
+        QCOMPARE(teamPhase(), QString("working"));
+        selectRecoveryRun();
+        auto *pauseRun = item(window->contentItem(), "pauseRunFromHistory");
+        QVERIFY(pauseRun && pauseRun->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(pauseRun, "click"));
         QTRY_COMPARE(companion->property("phase").toString(), QString("idle"));
+        QCOMPARE(activeRunCount(), 1);
+        QVERIFY(write(dir.filePath("finish-independent"), ""));
+        const auto otherAnswer = [&]() {
+            const auto turns = chatHistory.chat(independentChat).value("turns").toList();
+            return turns.isEmpty() ? QString() : turns.last().toMap().value("text").toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(otherAnswer(), QString("Both independent findings are ready."), 12000);
+        QCOMPARE(companion->property("chatId").toString(), recoveryChat);
+        QVERIFY(companion->property("resultText").toString().isEmpty());
+        QCOMPARE(activeRunCount(), 0);
         QCOMPARE(workspace.savedDelegations().first().toMap().value("planId").toString(), recoveryId);
 
         auto restartQueue = queueBeforeEdit;
@@ -2119,7 +2181,7 @@ private slots:
         const auto tabCountBeforeResume = restoredWindow->property("tabCount").toInt();
         QVERIFY(QMetaObject::invokeMethod(reviewPlan, "click"));
         QTRY_COMPARE(restoredCompanion->property("chatId").toString(), recoveryChat);
-        auto *restoredTeam = item(restoredCompanion, "browserTeam");
+        auto *restoredTeam = restoredCompanion->property("browserTeam").value<QObject *>();
         QVERIFY(restoredTeam);
         QTRY_COMPARE(restoredTeam->property("phase").toString(), QString("approval"));
         QCOMPARE(restoredWindow->property("tabCount").toInt(), tabCountBeforeResume);

@@ -4,6 +4,8 @@ import Waypoint.Native
 Item {
     id: team
     required property var shell
+    required property string chatId
+    required property int runKey
     visible: false
     property string phase: "idle"
     property string instructions: ""
@@ -12,6 +14,8 @@ Item {
     property string goal: ""
     property string summary: ""
     property string status: ""
+    property string planId: ""
+    property string planSaveError: ""
     property bool useSiteSignIns: false
     property var assignments: []
     property var checkpoints: []

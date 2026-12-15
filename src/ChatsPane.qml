@@ -22,6 +22,8 @@ ColumnLayout {
     function changeArchive() {
         const id = selectedId
         const archive = !preview.archived
+        if (archive)
+            agent.delegations.pause(agent.delegations.forChat(id))
         if (archive && agent.chatId === id)
             agent.persistDraft()
         if (!chatHistory.setArchived(id, archive)) {
@@ -38,6 +40,7 @@ ColumnLayout {
             status = qsTr("Could not delete the chat.")
             return
         }
+        agent.delegations.pause(agent.delegations.forChat(confirmation.chatId))
         agent.forgetChat(confirmation.chatId)
         shell.releaseChatPages(confirmation.chatId)
         workspace.forgetDelegations(confirmation.chatId, true)
@@ -117,20 +120,20 @@ ColumnLayout {
         Button {
             objectName: "resumeChat"
             visible: !archived.checked
-            enabled: !agent.running
+            enabled: agent.canSwitchChat
             text: qsTr("Open chat")
             onClicked: shell.resumeChat(pane.selectedId)
         }
         Button {
             objectName: "archiveChat"
-            enabled: !agent.running
+            enabled: agent.canSwitchChat
             text: archived.checked ? qsTr("Restore chat") : qsTr("Archive chat")
             onClicked: pane.changeArchive()
         }
         ToolButton {
             text: "⋯"
             Accessible.name: qsTr("Chat actions")
-            enabled: !agent.running
+            enabled: agent.canSwitchChat
             onClicked: actions.open()
             Menu {
                 id: actions
