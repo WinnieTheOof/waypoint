@@ -33,7 +33,6 @@ ApplicationWindow {
     property string libraryMode: "bookmarks"
     property var selectedReport: null
     property var permissionRequest: null
-    property var pendingDownload: null
     property string downloadStatus: ""
     readonly property bool browserVisible: chatLayout !== "full" || !companionVisible || libraryVisible
     readonly property bool companionRunning: companion.running
@@ -59,6 +58,14 @@ ApplicationWindow {
         libraryMode = "chats"
         selectedReport = null
         librarySection.currentIndex = librarySection.indexOfValue("chats")
+        libraryVisible = true
+    }
+
+    function openDownloads(settingsMode) {
+        libraryMode = "downloads"
+        selectedReport = null
+        downloadsPane.settingsMode = settingsMode
+        librarySection.currentIndex = librarySection.indexOfValue("downloads")
         libraryVisible = true
     }
 
@@ -227,26 +234,15 @@ ApplicationWindow {
         offTheRecord: win.privateWindow
         storageName: "Waypoint-" + profileName
         persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
-        onDownloadRequested: function(download) {
-            if (download.view?.scopeUrl || win.pendingDownload) {
-                download.cancel()
-                return
-            }
-            win.pendingDownload = download
-            downloadDialog.open()
-        }
-        onDownloadFinished: function(download) {
-            if (download.view?.scopeUrl)
-                return
-            win.downloadStatus = download.state === WebEngineDownloadRequest.DownloadCompleted
-                ? qsTr("Downloaded %1").arg(download.downloadFileName) : qsTr("Download did not complete.")
-        }
+        onDownloadRequested: function(download) { downloadsPane.request(download) }
+        onDownloadFinished: function(download) { downloadsPane.finish(download) }
     }
 
     WebEngineProfile {
         id: workerProfile
         offTheRecord: true
         persistentPermissionsPolicy: WebEngineProfile.AskEveryTime
+        onDownloadRequested: function(download) { download.cancel() }
     }
 
     function tabIndex(id) {
@@ -576,6 +572,11 @@ ApplicationWindow {
         workspace.sessionTabs = entries
     }
     function navigate(value) {
+        const address = value.trim().toLowerCase()
+        if (address === "waypoint://downloads" || address === "waypoint://settings/downloads") {
+            openDownloads(address === "waypoint://settings/downloads")
+            return
+        }
         const url = workspace.destination(value)
         if (!workspace.isWebUrl(url)) {
             addressField.selectAll()
@@ -616,6 +617,7 @@ ApplicationWindow {
         companion.persistDraft()
         companion.cancel()
         meetings.cancelWork()
+        downloadsPane.cancelPending()
     }
 
     Shortcut {
@@ -637,6 +639,7 @@ ApplicationWindow {
         onActivated: win.toggleWidePages()
     }
     Shortcut { sequence: "Ctrl+Shift+J"; enabled: !win.privateWindow; onActivated: win.openChats() }
+    Shortcut { sequence: "Ctrl+Shift+Y"; onActivated: win.openDownloads(false) }
     Shortcut { sequence: "Ctrl+Shift+M"; onActivated: win.openMeetings() }
     Shortcut { sequence: "Ctrl+T"; onActivated: win.openTab("", true, null) }
     Shortcut {
@@ -683,28 +686,6 @@ ApplicationWindow {
         }
         onAccepted: { win.permissionRequest?.grant(); win.permissionRequest = null }
         onRejected: { win.permissionRequest?.deny(); win.permissionRequest = null }
-    }
-
-    Dialog {
-        id: downloadDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        title: qsTr("Download file")
-        standardButtons: Dialog.Save | Dialog.Cancel
-        Label {
-            text: qsTr("Save %1 in Downloads?").arg(win.pendingDownload?.downloadFileName ?? "")
-            wrapMode: Text.Wrap
-            width: 290
-        }
-        onAccepted: {
-            if (win.pendingDownload) {
-                win.pendingDownload.downloadDirectory = workspace.downloadDirectory
-                win.pendingDownload.accept()
-                win.pendingDownload = null
-            }
-        }
-        onRejected: { win.pendingDownload?.cancel(); win.pendingDownload = null }
     }
 
     Menu {
@@ -1074,24 +1055,37 @@ ApplicationWindow {
                     anchors.margins: 24
                     visible: win.libraryVisible
                     spacing: 8
-                    ComboBox {
-                        id: librarySection
-                        objectName: "librarySection"
-                        model: [
-                            { label: qsTr("Bookmarks"), key: "bookmarks" },
-                            { label: qsTr("History"), key: "history" },
-                            { label: qsTr("Reports"), key: "reports" },
-                            { label: qsTr("Workflows"), key: "workflows" },
-                            { label: qsTr("Task history"), key: "runs" },
-                            { label: qsTr("Routines"), key: "routines" },
-                            { label: qsTr("Meetings"), key: "meetings" }
-                        ].concat(win.privateWindow ? [] : [{ label: qsTr("Chats"), key: "chats" }])
-                        textRole: "label"
-                        valueRole: "key"
-                        onActivated: {
-                            win.libraryMode = currentValue
-                            win.selectedReport = null
-                            libraryFilter.clear()
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ComboBox {
+                            id: librarySection
+                            objectName: "librarySection"
+                            Layout.minimumWidth: 150
+                            implicitContentWidthPolicy: ComboBox.WidestText
+                            model: [
+                                { label: qsTr("Bookmarks"), key: "bookmarks" },
+                                { label: qsTr("History"), key: "history" },
+                                { label: qsTr("Reports"), key: "reports" },
+                                { label: qsTr("Workflows"), key: "workflows" },
+                                { label: qsTr("Task history"), key: "runs" },
+                                { label: qsTr("Routines"), key: "routines" },
+                                { label: qsTr("Meetings"), key: "meetings" },
+                                { label: qsTr("Downloads"), key: "downloads" }
+                            ].concat(win.privateWindow ? [] : [{ label: qsTr("Chats"), key: "chats" }])
+                            textRole: "label"
+                            valueRole: "key"
+                            onActivated: {
+                                win.libraryMode = currentValue
+                                win.selectedReport = null
+                                downloadsPane.settingsMode = false
+                                libraryFilter.clear()
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Button {
+                            visible: win.libraryMode === "downloads"
+                            text: downloadsPane.settingsMode ? qsTr("View downloads") : qsTr("Download settings")
+                            onClicked: downloadsPane.settingsMode = !downloadsPane.settingsMode
                         }
                     }
                     RoutinesPane {
@@ -1116,10 +1110,19 @@ ApplicationWindow {
                         agent: companion
                         visible: win.libraryMode === "chats"
                     }
+                    DownloadsPane {
+                        id: downloadsPane
+                        objectName: "downloadsPane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.libraryMode === "downloads"
+                        privateWindow: win.privateWindow
+                        onStatusChanged: function(message) { win.downloadStatus = message }
+                    }
                     TextField {
                         id: libraryFilter
                         objectName: "libraryFilter"
-                        visible: !win.selectedReport && !["routines", "meetings", "chats"].includes(win.libraryMode)
+                        visible: !win.selectedReport && !["routines", "meetings", "chats", "downloads"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }
@@ -1225,6 +1228,12 @@ ApplicationWindow {
                 text: win.page?.failure || win.downloadStatus
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
+            }
+            Button {
+                visible: downloadsPane.active.length > 0 && !(win.libraryVisible && win.libraryMode === "downloads")
+                Layout.leftMargin: 12
+                text: qsTr("View downloads")
+                onClicked: win.openDownloads(false)
             }
         }
 

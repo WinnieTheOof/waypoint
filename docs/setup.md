@@ -35,6 +35,14 @@ Open **Library → Chats** or press **Ctrl+Shift+J**. Search titles, messages an
 
 While a task is running, write another message and choose **Queue follow-up**. The chat runs its queued messages in order, using the active task’s mode and the attachments selected for each message. Choose **Steer** on a queued message, or press **Ctrl+Enter** with a new draft, to stop the active task and send that message next. **Stop task** pauses the queue. Pending messages and attachment excerpts are saved with the chat in regular profiles. After reopening Waypoint, use **Run next** to continue. For a message that used a live page, choose **Edit** to review its page context before sending it again.
 
+## Downloads
+
+Open **Library → Downloads**, press **Ctrl+Shift+Y**, or enter `waypoint://downloads` in the address bar. In-progress transfers can be paused, resumed, or cancelled. Completed downloads offer **Open folder**. Removing a history entry keeps the downloaded file.
+
+Open **Download settings** or enter `waypoint://settings/downloads` to change or reset the profile’s download folder and toggle **Ask where to save each file**. With the prompt off, Waypoint gives repeated filenames a numbered suffix. Changing the folder also changes where Waypoint exports reports.
+
+The folder chooser and Save As prompt use the Linux desktop portal. Private windows always ask where to save and keep download history in memory.
+
 ## Schedule a research routine
 
 Open **Library → Routines → New routine**, or choose **Schedule as research** in the companion menu to use the current draft. Give the research a name and a question, choose the delay and recurrence, then select **Schedule**. When due, Waypoint uses its public-search workers and saves the result in **Reports** and **Task history**. You can pause, resume, remove, or run a routine immediately. **Run now** keeps the next scheduled time. Waypoint runs these routines while the regular profile is open. If a scheduled time passes while it is closed, Waypoint runs the most recent missed occurrence when it next opens that profile.
@@ -60,6 +68,7 @@ Meeting audio, transcripts, and notes are stored in the Waypoint profile. Use **
 | Ctrl+D | Toggle bookmark |
 | Ctrl+J | Show or hide companion |
 | Ctrl+Shift+J | Open chat history |
+| Ctrl+Shift+Y | Open downloads |
 | Ctrl+Shift+M | Open meetings |
 | Ctrl+Shift+S | Split the current and another open tab |
 | Ctrl+E | Show or hide the current chat’s pages |

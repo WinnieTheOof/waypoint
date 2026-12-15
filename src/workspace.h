@@ -17,7 +17,10 @@ class Workspace : public QObject {
     Q_PROPERTY(QVariantList companions READ companions NOTIFY changed)
     Q_PROPERTY(QString selectedCompanion READ selectedCompanion NOTIFY changed)
     Q_PROPERTY(QString instructions READ instructions WRITE saveInstructions NOTIFY changed)
-    Q_PROPERTY(QString downloadDirectory READ downloadDirectory CONSTANT)
+    Q_PROPERTY(QString downloadDirectory READ downloadDirectory NOTIFY downloadPreferencesChanged)
+    Q_PROPERTY(QUrl downloadFolder READ downloadFolder NOTIFY downloadPreferencesChanged)
+    Q_PROPERTY(bool askDownloadLocation READ askDownloadLocation WRITE setAskDownloadLocation NOTIFY downloadPreferencesChanged)
+    Q_PROPERTY(QVariantList downloadHistory READ downloadHistory NOTIFY downloadHistoryChanged)
 public:
     explicit Workspace(const QString &settingsPath = {}, QObject *parent = nullptr);
 
@@ -32,6 +35,10 @@ public:
     QVariantList companions() const;
     QString selectedCompanion() const;
     QString downloadDirectory() const;
+    QUrl downloadFolder() const;
+    bool askDownloadLocation() const;
+    void setAskDownloadLocation(bool ask);
+    QVariantList downloadHistory() const;
     void saveSession(const QStringList &urls);
     void saveSessionTabs(const QVariantList &tabs);
     void saveInstructions(const QString &text);
@@ -54,9 +61,16 @@ public:
     Q_INVOKABLE void saveReport(const QString &title, const QString &body, const QString &chatId = {});
     Q_INVOKABLE QString pageScript(const QVariantMap &action = {}, const QString &snapshot = {}) const;
     Q_INVOKABLE QString exportReport(const QString &title, const QString &body, bool pdf = false) const;
+    Q_INVOKABLE bool setDownloadFolder(const QUrl &folder = {});
+    Q_INVOKABLE QUrl suggestedDownloadFile(const QString &name, const QStringList &reserved) const;
+    Q_INVOKABLE QVariantMap downloadTarget(const QUrl &file) const;
+    Q_INVOKABLE QVariantMap recordDownload(const QString &directory, const QString &name, const QString &state, bool keep);
+    Q_INVOKABLE void forgetDownload(const QString &id);
     Q_INVOKABLE void copy(const QString &text) const;
 signals:
     void changed();
+    void downloadPreferencesChanged();
+    void downloadHistoryChanged();
 private:
     QSettings settings;
     void remember(const QString &key, const QVariantMap &entry, int maximum);

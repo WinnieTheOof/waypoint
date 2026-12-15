@@ -60,7 +60,103 @@ QString Workspace::instructions() const {
     return settings.value("instructions").toString();
 }
 QString Workspace::downloadDirectory() const {
-    return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    return settings.value("downloadDirectory", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)).toString();
+}
+
+QUrl Workspace::downloadFolder() const {
+    return QUrl::fromLocalFile(downloadDirectory());
+}
+
+bool Workspace::askDownloadLocation() const {
+    return settings.value("askDownloadLocation", true).toBool();
+}
+
+void Workspace::setAskDownloadLocation(bool ask) {
+    if (ask == askDownloadLocation())
+        return;
+    settings.setValue("askDownloadLocation", ask);
+    emit downloadPreferencesChanged();
+}
+
+bool Workspace::setDownloadFolder(const QUrl &folder) {
+    if (folder.isEmpty()) {
+        settings.remove("downloadDirectory");
+    } else {
+        const QFileInfo target(folder.toLocalFile());
+        const auto directory = target.canonicalFilePath();
+        if (!folder.isLocalFile() || !folder.host().isEmpty() || !target.isAbsolute() || !target.isDir() || directory.isEmpty())
+            return false;
+        settings.setValue("downloadDirectory", directory);
+    }
+    emit downloadPreferencesChanged();
+    return true;
+}
+
+QUrl Workspace::suggestedDownloadFile(const QString &name, const QStringList &reserved) const {
+    const auto location = downloadDirectory();
+    const auto filename = QFileInfo(name).fileName();
+    if (location.isEmpty() || filename.isEmpty() || filename == "." || filename == ".."
+            || !QDir().mkpath(location))
+        return {};
+    const auto directory = QFileInfo(location).canonicalFilePath();
+    if (directory.isEmpty())
+        return {};
+    const QDir folder(directory);
+    const auto extension = filename.lastIndexOf('.');
+    auto candidate = filename;
+    for (int copy = 1; copy <= 10000; ++copy) {
+        const auto path = folder.filePath(candidate);
+        const QFileInfo file(path);
+        if (!file.exists() && !file.isSymLink() && !reserved.contains(path))
+            return QUrl::fromLocalFile(path);
+        const auto number = QString(" (%1)").arg(copy);
+        candidate = extension > 0 ? filename.left(extension) + number + filename.mid(extension) : filename + number;
+    }
+    return {};
+}
+
+QVariantMap Workspace::downloadTarget(const QUrl &file) const {
+    const QFileInfo target(file.toLocalFile());
+    if (!file.isLocalFile() || !file.host().isEmpty() || !target.isAbsolute() || target.isDir() || target.isSymLink())
+        return {};
+    const QFileInfo parent(target.absolutePath());
+    const auto directory = parent.canonicalFilePath();
+    if (!parent.isDir() || directory.isEmpty() || target.fileName().isEmpty()
+            || target.fileName() == "." || target.fileName() == "..")
+        return {};
+    return {{"name", target.fileName()}, {"directory", directory}, {"path", QDir(directory).filePath(target.fileName())}};
+}
+
+QVariantList Workspace::downloadHistory() const {
+    return settings.value("downloads").toList();
+}
+
+QVariantMap Workspace::recordDownload(const QString &directory, const QString &name, const QString &state, bool keep) {
+    const QFileInfo target(QDir(directory), name);
+    const QVariantMap entry{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"name", target.fileName()},
+        {"path", target.absoluteFilePath()}, {"folder", QUrl::fromLocalFile(target.absolutePath())}, {"state", state},
+        {"date", QDateTime::currentDateTime()}};
+    if (keep) {
+        auto history = downloadHistory();
+        history.prepend(entry);
+        if (history.size() > 100)
+            history.resize(100);
+        settings.setValue("downloads", history);
+        emit downloadHistoryChanged();
+    }
+    return entry;
+}
+
+void Workspace::forgetDownload(const QString &id) {
+    auto entries = downloadHistory();
+    const auto entry = std::find_if(entries.begin(), entries.end(), [&id](const QVariant &value) {
+        return value.toMap().value("id").toString() == id;
+    });
+    if (entry == entries.end())
+        return;
+    entries.erase(entry);
+    settings.setValue("downloads", entries);
+    emit downloadHistoryChanged();
 }
 
 void Workspace::saveSession(const QStringList &urls) {

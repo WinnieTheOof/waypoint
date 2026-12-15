@@ -181,8 +181,28 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 class TestFilePicker : public FilePicker {
 public:
     QStringList urls;
+    QString requested;
+    QUrl suggestion;
+    QUrl startingDirectory;
     void openDocuments() override { emit filesSelected(urls); }
-    void cancel() override {}
+    void chooseFolder(const QUrl &directory) override {
+        requested = "folder";
+        startingDirectory = directory;
+    }
+    void chooseSaveFile(const QUrl &file, const QUrl &directory) override {
+        requested = "file";
+        startingDirectory = directory;
+        suggestion = file;
+    }
+    void cancel() override { requested.clear(); }
+    void select(const QUrl &url) {
+        requested.clear();
+        emit filesSelected({url.toString()});
+    }
+    void dismiss() {
+        requested.clear();
+        emit selectionCancelled();
+    }
 };
 
 class WaypointTests : public QObject {
@@ -975,6 +995,7 @@ private slots:
         Workspace workspace(dir.filePath("workspace.ini"));
         DocumentAttachments documentAttachments(workspace);
         TestFilePicker filePicker;
+        TestFilePicker downloadPicker;
         const auto chatsPath = dir.filePath("chats.ini");
         QString savedChat;
         {
@@ -1002,6 +1023,7 @@ private slots:
             context->setContextProperty("workspace", &store);
             context->setContextProperty("documentAttachments", &documentAttachments);
             context->setContextProperty("filePicker", &filePicker);
+            context->setContextProperty("downloadPicker", &downloadPicker);
             context->setContextProperty("chatHistory", &chats);
             context->setContextProperty("routineScheduler", &routines);
             context->setContextProperty("meetings", &meetings);
@@ -1075,9 +1097,17 @@ private slots:
                                "window.getSelection().addRange(range);</script>";
                     const QByteArray cookie = request.startsWith("GET /start ")
                         ? "Set-Cookie: waypoint_fixture=active; HttpOnly; Path=/\r\n" : "";
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n" + cookie + "Content-Length: "
-                                  + QByteArray::number(body.size()) + "\r\n\r\n" + body);
-                    socket->disconnectFromHost();
+                    const bool download = request.startsWith("GET /download?");
+                    const QByteArray content = download
+                        ? "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=fixture.txt\r\n"
+                        : "Content-Type: text/html; charset=utf-8\r\n";
+                    const bool slowDownload = request.startsWith("GET /download?fixture=slow ");
+                    if (download)
+                        body = "Fixture download content";
+                    socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\n" + content + cookie + "Content-Length: "
+                                  + QByteArray::number(slowDownload ? 10000000 : body.size()) + "\r\n\r\n" + body);
+                    if (!slowDownload)
+                        socket->disconnectFromHost();
                 });
                 connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
             }
@@ -1858,6 +1888,83 @@ private slots:
                     || !item(chatStrip, QString("tab-%1").arg(secondGroupTab))->isVisible());
         QCOMPARE(pageContextCount(), 0);
 
+        const auto downloadDirectory = dir.filePath("local downloads");
+        const auto alternateDirectory = dir.filePath("save as");
+        QVERIFY(QDir().mkpath(downloadDirectory));
+        QVERIFY(QDir().mkpath(alternateDirectory));
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        const auto enterAddress = [&](const QString &addressText) {
+            QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+            address->forceActiveFocus();
+            QTRY_VERIFY(address->hasActiveFocus());
+            address->setProperty("text", addressText);
+            QTest::keyClick(window, Qt::Key_Return);
+        };
+        enterAddress("waypoint://settings/downloads");
+        auto *downloads = item(window->contentItem(), "downloadsPane");
+        QVERIFY(downloads);
+        QTRY_VERIFY(downloads->isVisible() && downloads->property("settingsMode").toBool());
+        auto *chooseFolder = item(downloads, "chooseDownloadFolder");
+        QVERIFY(chooseFolder);
+        QVERIFY(QMetaObject::invokeMethod(chooseFolder, "click"));
+        QTRY_COMPARE(downloadPicker.requested, QString("folder"));
+        const auto folderUrl = QUrl::fromLocalFile(downloadDirectory);
+        downloadPicker.select(folderUrl);
+        QTRY_COMPARE(workspace.downloadFolder(), folderUrl);
+
+        const auto attachmentAddress = QString("http://127.0.0.1:%1/download?fixture=").arg(server.serverPort());
+        QVERIFY(workspace.askDownloadLocation());
+        enterAddress(attachmentAddress + "declined");
+        QTRY_COMPARE(downloadPicker.requested, QString("file"));
+        downloadPicker.dismiss();
+        QVERIFY(workspace.downloadHistory().isEmpty());
+        QVERIFY(!QFile::exists(downloadDirectory + "/fixture.txt"));
+
+        enterAddress(attachmentAddress + "chosen");
+        QTRY_COMPARE(downloadPicker.requested, QString("file"));
+        QCOMPARE(downloadPicker.suggestion, QUrl::fromLocalFile(downloadDirectory + "/fixture.txt"));
+        QCOMPARE(downloadPicker.startingDirectory, folderUrl);
+        const auto chosenFile = alternateDirectory + "/renamed.txt";
+        downloadPicker.select(QUrl::fromLocalFile(chosenFile));
+        QTRY_COMPARE(workspace.downloadHistory().size(), 1);
+        QCOMPARE(workspace.downloadHistory().first().toMap().value("state").toString(), QString("completed"));
+        const auto chosenEntry = workspace.downloadHistory().first().toMap().value("id").toString();
+        QFile savedFile(chosenFile);
+        QVERIFY(savedFile.open(QIODevice::ReadOnly));
+        QCOMPARE(savedFile.readAll(), QByteArray("Fixture download content"));
+        savedFile.close();
+
+        enterAddress("waypoint://settings/downloads");
+        auto *askDownload = item(downloads, "askDownloadLocation");
+        QTRY_VERIFY(askDownload && askDownload->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(askDownload, "click"));
+        QVERIFY(!workspace.askDownloadLocation());
+        enterAddress(attachmentAddress + "first");
+        QTRY_COMPARE(workspace.downloadHistory().size(), 2);
+        enterAddress(attachmentAddress + "repeat");
+        QTRY_COMPARE(workspace.downloadHistory().size(), 3);
+        QVERIFY(downloadPicker.requested.isEmpty());
+        QVERIFY(QFile::exists(downloadDirectory + "/fixture.txt"));
+        QVERIFY(QFile::exists(downloadDirectory + "/fixture (1).txt"));
+        QTest::keyClick(window, Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(downloads->isVisible() && !downloads->property("settingsMode").toBool());
+        QTRY_VERIFY(item(downloads, "downloadHistoryEntry"));
+        enterAddress(attachmentAddress + "slow");
+        QTest::keyClick(window, Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
+        QQuickItem *cancelDownload = nullptr;
+        QTRY_VERIFY((cancelDownload = item(downloads, "cancelActiveDownload")) && cancelDownload->isVisible());
+        auto *pauseDownload = item(downloads, "pauseActiveDownload");
+        QVERIFY(pauseDownload);
+        QCOMPARE(pauseDownload->property("text").toString(), QString("Pause"));
+        QVERIFY(QMetaObject::invokeMethod(pauseDownload, "click"));
+        QTRY_COMPARE(pauseDownload->property("text").toString(), QString("Resume"));
+        QVERIFY(QMetaObject::invokeMethod(pauseDownload, "click"));
+        QTRY_COMPARE(pauseDownload->property("text").toString(), QString("Pause"));
+        QVERIFY(QMetaObject::invokeMethod(cancelDownload, "click"));
+        QTRY_COMPARE(workspace.downloadHistory().size(), 4);
+        QCOMPARE(workspace.downloadHistory().first().toMap().value("state").toString(), QString("cancelled"));
+        QVERIFY(!QFile::exists(downloadDirectory + "/fixture (2).txt"));
+
         QVERIFY(QMetaObject::invokeMethod(window, "openMeetings"));
         auto *meetingPane = item(window->contentItem(), "meetingsPane");
         QVERIFY(meetingPane);
@@ -1912,6 +2019,42 @@ private slots:
         auto *restoredPage = restoredWindow->property("page").value<QObject *>();
         QVERIFY(restoredPage);
         QTRY_COMPARE(restoredPage->property("url").toUrl(), ownedPage);
+        QCOMPARE(restoredWorkspace.downloadFolder(), folderUrl);
+        QVERIFY(!restoredWorkspace.askDownloadLocation());
+        QCOMPARE(restoredWorkspace.downloadHistory().size(), 4);
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openDownloads", Q_ARG(QVariant, QVariant(false))));
+        auto *restoredDownloads = item(restoredWindow->contentItem(), "downloadsPane");
+        QVERIFY(restoredDownloads);
+        auto *forget = item(restoredDownloads, "removeDownloadEntry-" + chosenEntry);
+        QTRY_VERIFY(forget && forget->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(forget, "click"));
+        QTRY_COMPARE(restoredWorkspace.downloadHistory().size(), 3);
+        QVERIFY(QFile::exists(chosenFile) && QFile::exists(downloadDirectory + "/fixture (1).txt"));
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openDownloads", Q_ARG(QVariant, QVariant(true))));
+        auto *resetFolder = item(restoredDownloads, "resetDownloadFolder");
+        QTRY_VERIFY(resetFolder && resetFolder->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(resetFolder, "click"));
+        QCOMPARE(restoredWorkspace.downloadDirectory(), QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+
+        QVERIFY(restoredWorkspace.setDownloadFolder(folderUrl));
+        TestFilePicker privatePicker;
+        QQmlApplicationEngine privateEngine;
+        configureWindow(privateEngine, restoredWorkspace, restoredChats, QDir(dir.path()).dirName() + "-private");
+        privateEngine.rootContext()->setContextProperty("privateSession", true);
+        privateEngine.rootContext()->setContextProperty("downloadPicker", &privatePicker);
+        privateEngine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!privateEngine.rootObjects().isEmpty());
+        auto *privateWindow = qobject_cast<QQuickWindow *>(privateEngine.rootObjects().first());
+        QVERIFY(privateWindow);
+        QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, QVariant(attachmentAddress + "private"))));
+        QTRY_COMPARE(privatePicker.requested, QString("file"));
+        const auto privateFile = alternateDirectory + "/private.txt";
+        privatePicker.select(QUrl::fromLocalFile(privateFile));
+        auto *privateDownloads = item(privateWindow->contentItem(), "downloadsPane");
+        QVERIFY(privateDownloads);
+        QTRY_COMPARE(privateDownloads->property("privateHistory").value<QJSValue>().toVariant().toList().size(), 1);
+        QVERIFY(QFile::exists(privateFile));
+        QCOMPARE(restoredWorkspace.downloadHistory().size(), 3);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

@@ -7,6 +7,8 @@
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QFile>
+#include <QFileInfo>
 #include <QUuid>
 
 namespace {
@@ -14,6 +16,12 @@ const auto service = QStringLiteral("org.freedesktop.portal.Desktop");
 const auto portalPath = QStringLiteral("/org/freedesktop/portal/desktop");
 const auto requestInterface = QStringLiteral("org.freedesktop.portal.Request");
 const auto responseSignal = QStringLiteral("Response");
+
+QVariantMap startingFolder(const QUrl &directory) {
+    if (!directory.isLocalFile())
+        return {};
+    return {{"current_folder", QFile::encodeName(directory.toLocalFile()) + '\0'}};
+}
 }
 
 PortalFilePicker::PortalFilePicker(QObject *parent) : FilePicker(parent) {}
@@ -23,6 +31,23 @@ PortalFilePicker::~PortalFilePicker() {
 }
 
 void PortalFilePicker::openDocuments() {
+    request("OpenFile", tr("Attach documents to Waypoint"), {{"multiple", true}});
+}
+
+void PortalFilePicker::chooseFolder(const QUrl &directory) {
+    auto options = startingFolder(directory);
+    options.insert("directory", true);
+    request("OpenFile", tr("Choose download folder"), options);
+}
+
+void PortalFilePicker::chooseSaveFile(const QUrl &file, const QUrl &directory) {
+    auto options = startingFolder(directory);
+    if (file.isLocalFile())
+        options.insert("current_name", QFileInfo(file.toLocalFile()).fileName());
+    request("SaveFile", tr("Save download"), options);
+}
+
+void PortalFilePicker::request(const QString &method, const QString &title, QVariantMap options) {
     cancel();
     const auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
@@ -39,9 +64,10 @@ void PortalFilePicker::openDocuments() {
         return;
     }
 
-    const QVariantMap options{{"handle_token", token}, {"modal", true}, {"multiple", true}};
-    auto call = QDBusMessage::createMethodCall(service, portalPath, "org.freedesktop.portal.FileChooser", "OpenFile");
-    call << QString() << tr("Attach documents to Waypoint") << options;
+    options.insert("handle_token", token);
+    options.insert("modal", true);
+    auto call = QDBusMessage::createMethodCall(service, portalPath, "org.freedesktop.portal.FileChooser", method);
+    call << QString() << title << options;
     const int ticket = generation;
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(call, 8000), this);
     pendingWatcher = watcher;
@@ -90,6 +116,10 @@ void PortalFilePicker::handleResponse(uint response, const QVariantMap &results,
     const auto urls = results.value("uris").toStringList();
     if (response == 0 && !urls.isEmpty())
         emit filesSelected(urls);
+    else if (response == 1)
+        emit selectionCancelled();
+    else
+        emit failed(tr("The file chooser closed without a selection."));
 }
 
 void PortalFilePicker::clearPending() {

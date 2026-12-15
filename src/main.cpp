@@ -32,7 +32,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
     app.setApplicationName("waypoint");
-    app.setApplicationVersion("0.10.0");
+    app.setApplicationVersion("0.10.1");
 
     QCommandLineParser arguments;
     arguments.setApplicationDescription("Waypoint web browser and Codex companion");
@@ -81,6 +81,7 @@ int main(int argc, char *argv[]) {
     Workspace workspace(profileDirectory + "/workspace.ini");
     DocumentAttachments documentAttachments(workspace);
     PortalFilePicker filePicker;
+    PortalFilePicker downloadPicker;
     ChatHistory chatHistory(profileDirectory + "/chats.ini", !privateWindow);
     RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
@@ -94,6 +95,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("workspace", &workspace);
     engine.rootContext()->setContextProperty("documentAttachments", &documentAttachments);
     engine.rootContext()->setContextProperty("filePicker", &filePicker);
+    engine.rootContext()->setContextProperty("downloadPicker", &downloadPicker);
     engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
     engine.rootContext()->setContextProperty("routineScheduler", &routines);
     engine.rootContext()->setContextProperty("meetings", &meetings);
