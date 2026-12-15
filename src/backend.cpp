@@ -139,7 +139,8 @@ void Backend::askWithContext(const QJsonObject &request) {
     QFile schema(directory.filePath("schema.json"));
     const QByteArray planSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"assignments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"objective":{"type":"string"},"url":{"type":"string"}},"required":["name","objective","url"],"additionalProperties":false}}},"required":["answer","assignments"],"additionalProperties":false})";
     const QByteArray actionSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","click","type","select","scroll","navigate","switch_tab"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
-    const auto &outputSchema = browserRole == "plan" ? planSchema : actionSchema;
+    const QByteArray workerSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","navigate","ask_user","manual_step"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
+    const auto &outputSchema = browserRole == "plan" ? planSchema : browserRole == "worker" ? workerSchema : actionSchema;
     if (!schema.open(QIODevice::WriteOnly | QIODevice::Truncate)
         || schema.write(outputSchema) != outputSchema.size() || !schema.flush()) {
         response = tr("Could not create a temporary workspace.");
@@ -192,7 +193,13 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "navigate, action.target equal to that link's numeric id, and an empty action.value. "
                   "You may only follow listed links on the approved origin. Prefer relevant product or "
                   "documentation links. Include useful evidence and direct citations in answer on each turn "
-                  "so it can be carried forward. Use action.kind done and summarize findings when finished "
+                  "so it can be carried forward. If an essential detail is missing, use ask_user with one "
+                  "specific question in answer. If the person must act on the current page before you can read it, "
+                  "use manual_step and explain what they can review there. For both, use target 0 and empty value. "
+                  "Never request passwords, verification codes, payment details, or session secrets. "
+                  "browser_state.user_feedback contains replies to your earlier requests or confirmation that the person "
+                  "chose to continue after a page step. Recheck the page before drawing conclusions. "
+                  "Use action.kind done and summarize findings when finished "
                   "or when no relevant links are available. Leave find_text and open_url empty. ";
     } else if (request.value("operate_tab").toBool()) {
         prompt += "Operate the user's tab one approved step at a time. Use browser_state to inspect "

@@ -1239,7 +1239,6 @@ private slots:
             "    output.write_text(json.dumps(dict(answer='Catalog recovery plan', assignments=jobs)))\n"
             "    sys.exit(0)\n"
             "if question.startswith('Recovery '):\n"
-            "    from time import monotonic, sleep\n"
             "    root = Path(sys.argv[0]).parent\n"
             "    state = input['browser_state']\n"
             "    name = question.split()[-1]\n"
@@ -1253,26 +1252,31 @@ private slots:
             "    else:\n"
             "        assert state['page'].endswith('/beta') and '99 EUR' in state['text']\n"
             "        assert len(state['observations']) == 1 and 'Beta link found' in state['observations'][0]['findings']\n"
-            "        (root / 'recovery-beta-waiting').touch()\n"
-            "        deadline = monotonic() + 35\n"
-            "        while not (root / 'resume-recovery').exists():\n"
-            "            assert monotonic() < deadline\n"
-            "            sleep(0.03)\n"
-            "        answer, kind, target = 'Beta costs 99 EUR.', 'done', 0\n"
+            "        feedback = state.get('user_feedback', [])\n"
+            "        if not feedback:\n"
+            "            answer, kind, target = 'Which socket should Beta fit?', 'ask_user', 0\n"
+            "        else:\n"
+            "            assert feedback[-1]['reply'] == 'AM5' and not feedback[-1]['continued']\n"
+            "            answer, kind, target = 'Beta costs 99 EUR.', 'done', 0\n"
             "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=target, value=''))))\n"
             "    sys.exit(0)\n"
             "if question.startswith('Independent '):\n"
-            "    from time import monotonic, sleep\n"
-            "    root = Path(sys.argv[0]).parent\n"
             "    name = question.split()[-1]\n"
-            "    assert input['browser_state']['page'].endswith('/catalog')\n"
-            "    (root / ('independent-' + name)).touch()\n"
-            "    deadline = monotonic() + 20\n"
-            "    while not (root / 'finish-independent').exists():\n"
-            "        assert monotonic() < deadline\n"
-            "        sleep(0.03)\n"
-            "    answer = 'Independent ' + name + ' catalog finding.'\n"
-            "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind='done', target=0, value=''))))\n"
+            "    state = input['browser_state']\n"
+            "    feedback = state.get('user_feedback', [])\n"
+            "    if not feedback:\n"
+            "        assert state['page'].endswith('/catalog')\n"
+            "        if name == 'Alpha':\n"
+            "            answer, kind = 'Which bracket should I check?', 'ask_user'\n"
+            "        else:\n"
+            "            answer, kind = 'Open Beta on the catalog page, then continue.', 'manual_step'\n"
+            "    else:\n"
+            "        if name == 'Alpha':\n"
+            "            assert state['page'].endswith('/catalog') and feedback[-1]['reply'] == 'AM5'\n"
+            "        else:\n"
+            "            assert state['page'].endswith('/beta') and feedback[-1]['continued'] and not feedback[-1]['reply']\n"
+            "        answer, kind = 'Independent ' + name + ' catalog finding.', 'done'\n"
+            "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=0, value=''))))\n"
             "    sys.exit(0)\n"
             "if input['question'] in ('Delegate a catalog comparison', 'Compare member prices'):\n"
             "    signed_in = input['question'] == 'Compare member prices'\n"
@@ -2078,7 +2082,8 @@ private slots:
             return workspace.savedDelegations().first().toMap().value("assignments").toList();
         };
         QTRY_VERIFY(checkpoint().at(0).toMap().value("checkpoint").toMap().value("complete").toBool());
-        QTRY_VERIFY(QFile::exists(dir.filePath("recovery-beta-waiting")));
+        QTRY_COMPARE(checkpoint().at(1).toMap().value("checkpoint").toMap().value("interaction").toMap()
+                     .value("kind").toString(), QString("ask_user"));
         const auto pendingWorker = checkpoint().at(1).toMap().value("checkpoint").toMap();
         QVERIFY(!pendingWorker.value("complete").toBool());
         QVERIFY(pendingWorker.value("nextPage").toString().endsWith("/beta"));
@@ -2095,32 +2100,53 @@ private slots:
         QVERIFY(!independentChat.isEmpty() && independentChat != recoveryChat);
         QVERIFY(!siteSignIns->property("checked").toBool());
         QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
-        QTRY_VERIFY(QFile::exists(dir.filePath("independent-Alpha")) && QFile::exists(dir.filePath("independent-Beta")));
+        QTRY_COMPARE(team()->property("requests").value<QJSValue>().toVariant().toList().size(), 2);
         QCOMPARE(window->property("tabCount").toInt(), tabCountWithRecovery + 2);
         const auto activeRunCount = [&]() { return manager->property("rows").value<QJSValue>().toVariant().toList().size(); };
         QCOMPARE(activeRunCount(), 2);
         QCOMPARE(appTasksButton->property("text").toString(), QString("Tasks (2)"));
 
-        const auto selectRecoveryRun = [&]() {
+        const auto selectRun = [&](const QString &query) {
             QVERIFY(QMetaObject::invokeMethod(appTasksButton, "click"));
-            libraryFilter->setProperty("text", "Recover the catalog comparison");
+            libraryFilter->setProperty("text", query);
             QQuickItem *row = nullptr;
             QTRY_VERIFY((row = item(reportList, "activeTaskRow")) && row->isVisible());
             QVERIFY(QMetaObject::invokeMethod(row, "click"));
         };
-        selectRecoveryRun();
+        selectRun("Recover the catalog comparison");
         auto *openRun = item(window->contentItem(), "reviewPlanFromHistory");
         QVERIFY(openRun && openRun->isVisible() && openRun->isEnabled());
         QVERIFY(QMetaObject::invokeMethod(openRun, "click"));
         QTRY_COMPARE(companion->property("chatId").toString(), recoveryChat);
         QCOMPARE(teamPhase(), QString("working"));
-        selectRecoveryRun();
+        selectRun("Recover the catalog comparison");
         auto *pauseRun = item(window->contentItem(), "pauseRunFromHistory");
         QVERIFY(pauseRun && pauseRun->isVisible());
         QVERIFY(QMetaObject::invokeMethod(pauseRun, "click"));
         QTRY_COMPARE(companion->property("phase").toString(), QString("idle"));
         QCOMPARE(activeRunCount(), 1);
-        QVERIFY(write(dir.filePath("finish-independent"), ""));
+        selectRun("Compare independent fixture");
+        auto *taskRequests = item(window->contentItem(), "taskWorkerRequests");
+        QVERIFY(taskRequests);
+        auto *taskMessage = item(taskRequests, "workerRequestMessage");
+        auto *taskReply = item(taskRequests, "workerRequestReply");
+        auto *taskSend = item(taskRequests, "answerWorkerRequest");
+        auto *openWorker = item(taskRequests, "openWorkerRequestTab");
+        QVERIFY(taskMessage && taskReply && taskSend && openWorker);
+        QTRY_VERIFY(taskRequests->isVisible());
+        QCOMPARE(taskMessage->property("text").toString(), QString("Which bracket should I check?"));
+        QVERIFY(!taskSend->isEnabled());
+        taskReply->setProperty("text", "AM5");
+        QVERIFY(QMetaObject::invokeMethod(taskSend, "click"));
+        QTRY_COMPARE(taskSend->property("text").toString(), QString("Continue worker"));
+        QVERIFY(QMetaObject::invokeMethod(openWorker, "click"));
+        QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/catalog");
+        enterAddress(QString("http://127.0.0.1:%1/beta").arg(server.serverPort()));
+        QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/beta"
+                    && !activePage()->property("loading").toBool());
+        selectRun("Compare independent fixture");
+        QTRY_VERIFY(taskSend->isVisible() && taskSend->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(taskSend, "click"));
         const auto otherAnswer = [&]() {
             const auto turns = chatHistory.chat(independentChat).value("turns").toList();
             return turns.isEmpty() ? QString() : turns.last().toMap().value("text").toString();
@@ -2227,8 +2253,17 @@ private slots:
         auto *resumeWorkers = item(restoredCompanion, "startBrowserWorkers");
         QVERIFY(newSignIns && newSignIns->isVisible() && !newSignIns->property("checked").toBool());
         QVERIFY(resumeWorkers && resumeWorkers->isVisible());
-        QVERIFY(write(dir.filePath("resume-recovery"), ""));
         QVERIFY(QMetaObject::invokeMethod(resumeWorkers, "click"));
+        auto *restoredRequests = item(restoredCompanion, "chatWorkerRequests");
+        QVERIFY(restoredRequests);
+        auto *restoredRequestMessage = item(restoredRequests, "workerRequestMessage");
+        auto *restoredReply = item(restoredRequests, "workerRequestReply");
+        auto *sendRestoredReply = item(restoredRequests, "answerWorkerRequest");
+        QVERIFY(restoredRequestMessage && restoredReply && sendRestoredReply);
+        QTRY_VERIFY(restoredRequests->isVisible());
+        QCOMPARE(restoredRequestMessage->property("text").toString(), QString("Which socket should Beta fit?"));
+        restoredReply->setProperty("text", "AM5");
+        QVERIFY(QMetaObject::invokeMethod(sendRestoredReply, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("resultText").toString(),
                                   QString("Recovered both worker findings."), 12000);
         QCOMPARE(restoredWindow->property("tabCount").toInt(), tabCountBeforeResume + 1);

@@ -462,11 +462,25 @@ QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
         }
         const auto next = checkpoint.value("nextPage").toString();
         const QUrl resumeUrl(next);
-        const bool canContinue = !observations.isEmpty() && observations.size() < 3 && next.size() <= 2000
+        const bool canContinue = observations.size() < 3 && next.size() <= 2000
             && sameOrigin(QUrl(start), resumeUrl) && !resumeUrl.hasQuery() && !resumeUrl.hasFragment();
+        QVariantMap interaction;
+        const auto request = checkpoint.value("interaction").toMap();
+        const auto kind = request.value("kind").toString();
+        const auto message = request.value("message").toString().trimmed().left(500);
+        if (canContinue && (kind == "ask_user" || kind == "manual_step") && !message.isEmpty()
+                && QUrl(request.value("page").toString()) == resumeUrl)
+            interaction = {{"kind", kind}, {"message", message}, {"page", next}};
+        QVariantList userFeedback;
+        for (const auto &item : checkpoint.value("userFeedback").toList().mid(0, 4)) {
+            const auto response = item.toMap();
+            userFeedback.append(QVariantMap{{"request", response.value("request").toString().left(500)},
+                {"reply", response.value("reply").toString().left(800)}, {"continued", response.value("continued").toBool()}});
+        }
         assignments.append(QVariantMap{{"name", name}, {"objective", objective}, {"url", start},
             {"checkpoint", QVariantMap{{"observations", observations}, {"nextPage", canContinue ? next : QString()},
-                {"complete", !observations.isEmpty() && checkpoint.value("complete").toBool()}}}});
+                {"complete", !observations.isEmpty() && checkpoint.value("complete").toBool()},
+                {"interaction", interaction}, {"userFeedback", userFeedback}}}});
     }
     if (assignments.size() < 2)
         return {};

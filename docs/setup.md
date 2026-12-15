@@ -35,6 +35,8 @@ Once Waypoint returns a delegated plan, **Tasks** in the toolbar shows its assig
 
 Use **New chat** while a delegated job is active to start a separate job. Each chat can have one active delegated run. **Tasks** shows all active runs and marks plans that need review. Use **Open run** to return to its conversation or **Pause run** to pause just that job. Results appear in the chats that started them. Closing Waypoint pauses active jobs and keeps the progress saved so far.
 
+When **Tasks** marks a run **Needs input**, select it to see the worker’s request. You can also respond in the chat. For a question, enter the missing detail and choose **Send reply**. For a manual page step, choose **Open worker tab**, handle the step there, then choose **Continue worker**. Waypoint reads the page again after you continue. **Skip worker** leaves the other workers running.
+
 Waypoint reuses completed workers’ findings and resumes unfinished workers from saved pages when possible. A worker whose next URL included a query starts again at its approved starting page. Workers use a guest session unless you enable **Use this profile’s site sign-ins** for the resumed run.
 
 Use **Export plan** in Task history to keep a Markdown copy. Waypoint removes the recovery entry after all workers finish and the answer is saved in the chat. Private windows skip saved-plan history.

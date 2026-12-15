@@ -1083,6 +1083,13 @@ Rectangle {
             onActivated: shell.chooseTab(currentValue)
         }
 
+        WorkerRequests {
+            objectName: "chatWorkerRequests"
+            Layout.fillWidth: true
+            shell: pane.shell
+            run: pane.phase === "delegated" ? browserTeam : null
+        }
+
         ScrollView {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(contentHeight, 82)

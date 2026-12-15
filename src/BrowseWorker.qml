@@ -14,11 +14,19 @@ Item {
     property var observations: []
     property var visitedUrls: []
     property var snapshot: null
+    property int snapshotRevision: -1
+    property var interaction: null
+    property int requestSerial: 0
+    property var userFeedback: []
     property string expectedUrl: ""
     property string report: ""
     readonly property var page: tabId < 0 ? null : shell.tabPage(tabId)
     readonly property bool finished: phase === "done" || phase === "failed"
     signal checkpointReady(var checkpoint)
+    onPageChanged: {
+        if (phase === "waiting" && tabId >= 0 && !page)
+            fail(qsTr("The worker tab was closed."))
+    }
 
     function start(useSiteSignIns, checkpoint) {
         if (phase !== "idle")
@@ -29,6 +37,7 @@ Item {
             complete(true)
             return
         }
+        userFeedback = checkpoint?.userFeedback || []
         phase = "loading"
         expectedUrl = checkpoint?.nextPage || assignment.url
         visitedUrls = observations.map(item => item.page)
@@ -38,8 +47,51 @@ Item {
             return
         }
         status = qsTr("Opening the starting page…")
+        if (checkpoint?.interaction?.kind && checkpoint?.nextPage) {
+            waitForUser(checkpoint.interaction)
+            return
+        }
         deadline.restart()
         navigationSettle.restart()
+    }
+
+    function saveCheckpoint(address, complete = false) {
+        checkpointReady({ observations, complete, nextPage: address, interaction, userFeedback })
+    }
+
+    function waitForUser(request) {
+        requestSerial++
+        interaction = request
+        status = qsTr("Waiting for your input.")
+        phase = "waiting"
+    }
+
+    function respond(answer) {
+        if (phase !== "waiting" || !interaction)
+            return
+        if (!page) {
+            fail(qsTr("The worker tab was closed."))
+            return
+        }
+        const reply = answer.trim().slice(0, 800)
+        const manual = interaction.kind === "manual_step"
+        if (!manual && !reply)
+            return
+        userFeedback = [...userFeedback.slice(-3), {
+            request: interaction.message, reply: manual ? "" : reply, continued: manual
+        }]
+        interaction = null
+        expectedUrl = String(page.url)
+        saveCheckpoint(expectedUrl)
+        phase = "loading"
+        status = qsTr("Checking the worker tab again…")
+        deadline.restart()
+        navigationSettle.restart()
+    }
+
+    function skipRequest() {
+        if (phase === "waiting")
+            fail(qsTr("Skipped by the user."))
     }
 
     function fail(message) {
@@ -87,6 +139,7 @@ Item {
                 return
             }
             snapshot = data
+            snapshotRevision = revision
             visitedUrls = [...visitedUrls, expectedUrl, String(page.url)]
             phase = "thinking"
             status = qsTr("Reviewing %1").arg(data.title || data.page)
@@ -100,6 +153,7 @@ Item {
                         id: link.id, label: link.label, address: link.citation
                     })),
                     observations: observations,
+                    user_feedback: userFeedback,
                     pages_remaining: 3 - observations.length
                 }
             })
@@ -110,7 +164,7 @@ Item {
         report = observations.map(item => item.page + "\n" + item.findings).join("\n\n")
         status = qsTr("Finished · %n page(s)", "", observations.length)
         if (!restored)
-            checkpointReady({ observations, complete: true, nextPage: "" })
+            saveCheckpoint("", true)
         phase = "done"
     }
 
@@ -121,6 +175,24 @@ Item {
                 return
             if (!model.succeeded) {
                 worker.fail(model.answer)
+                return
+            }
+            if (!worker.page) {
+                worker.fail(qsTr("The worker tab was closed."))
+                return
+            }
+            if (worker.page.revision !== worker.snapshotRevision) {
+                worker.phase = "loading"
+                worker.expectedUrl = String(worker.page.url)
+                deadline.restart()
+                navigationSettle.restart()
+                return
+            }
+            const action = model.action.kind
+            if (action === "ask_user" || action === "manual_step") {
+                worker.waitForUser({ kind: action, message: model.answer.slice(0, 500), page: worker.snapshot.page })
+                const current = String(worker.page.url)
+                worker.saveCheckpoint(current === worker.snapshot.page ? current : "")
                 return
             }
             worker.observations = [...worker.observations, {
@@ -136,15 +208,7 @@ Item {
                 worker.complete()
                 return
             }
-            worker.checkpointReady({
-                observations: worker.observations,
-                complete: false,
-                nextPage: link.url === link.citation ? link.url : ""
-            })
-            if (!worker.page) {
-                worker.fail(qsTr("The worker tab was closed."))
-                return
-            }
+            worker.saveCheckpoint(link.url === link.citation ? link.url : "")
             worker.phase = "loading"
             worker.expectedUrl = link.url
             worker.status = qsTr("Following “%1”").arg(link.label)

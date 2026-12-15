@@ -1325,7 +1325,8 @@ ApplicationWindow {
                             required property var modelData
                             objectName: modelData.runKey ? "activeTaskRow" : modelData.planId ? "savedPlanRow" : "libraryRow"
                             width: libraryList.width
-                            text: modelData.phase === "approval" ? qsTr("Needs review · %1").arg(modelData.title)
+                            text: modelData.needsInput ? qsTr("Needs input · %1").arg(modelData.title)
+                                : modelData.phase === "approval" ? qsTr("Needs review · %1").arg(modelData.title)
                                 : modelData.runKey ? qsTr("Active plan · %1").arg(modelData.title)
                                 : modelData.planId ? qsTr("Saved plan · %1").arg(modelData.title) : modelData.title
                             onClicked: {
@@ -1364,6 +1365,12 @@ ApplicationWindow {
                                 + win.selectedReport.body
                             wrapMode: TextEdit.Wrap
                         }
+                    }
+                    WorkerRequests {
+                        objectName: "taskWorkerRequests"
+                        Layout.fillWidth: true
+                        shell: win
+                        run: delegatedRuns.forKey(win.selectedReport?.runKey)
                     }
                     Flow {
                         Layout.fillWidth: true

@@ -14,6 +14,7 @@ Item {
         title: run.goal,
         goal: run.goal,
         phase: run.phase,
+        needsInput: run.requests.length > 0,
         body: [run.status, ...traceFor(run), run.planText(true)].filter(Boolean).join("\n\n")
     }))
     readonly property var historyRows: shell.privateWindow ? workspace.runs : rows.concat(

@@ -22,6 +22,7 @@ Item {
     property var progress: []
     readonly property bool busy: phase !== "idle" || coordinator.busy
     readonly property bool allWorkersCompleted: checkpoints.length >= 2 && checkpoints.every(entry => entry?.complete)
+    readonly property var requests: progress.filter(entry => entry.request)
     signal completed(string answer)
     signal failed(string message)
     signal checkpointChanged()
@@ -72,7 +73,8 @@ Item {
             const findings = (checkpoint?.observations || []).map(item => item.page + "\n" + item.findings)
             const state = checkpoint?.complete ? qsTr("Completed") : findings.length ? qsTr("In progress") : qsTr("Pending")
             const heading = markdown ? "## " + assignment.name : assignment.name
-            return [heading, state, assignment.url, assignment.objective, ...findings].join("\n\n")
+            return [heading, state, assignment.url, assignment.objective, checkpoint?.interaction?.message, ...findings]
+                .filter(Boolean).join("\n\n")
         })
         return [summary, ...sections].filter(Boolean).join("\n\n")
     }
@@ -103,6 +105,18 @@ Item {
             (workers.itemAt(i) as BrowseWorker)?.stop()
     }
 
+    function answerRequest(index, serial, answer) {
+        const worker = workers.itemAt(index) as BrowseWorker
+        if (phase === "working" && worker?.requestSerial === serial)
+            worker.respond(answer)
+    }
+
+    function skipRequest(index, serial) {
+        const worker = workers.itemAt(index) as BrowseWorker
+        if (phase === "working" && worker?.requestSerial === serial)
+            worker.skipRequest()
+    }
+
     function reject(message) {
         phase = "idle"
         failed(message)
@@ -117,7 +131,10 @@ Item {
             const worker = workers.itemAt(i) as BrowseWorker
             if (!worker)
                 continue
-            entries.push({name: assignments[i].name, status: worker.status, tabId: worker.tabId})
+            entries.push({
+                name: assignments[i].name, status: worker.status, tabId: worker.tabId, index: i,
+                serial: worker.requestSerial, request: worker.phase === "waiting" ? worker.interaction : null
+            })
             if (worker.phase === "done" || worker.phase === "failed") {
                 findings.push({
                     name: assignments[i].name,
@@ -127,6 +144,9 @@ Item {
             }
         }
         progress = entries
+        status = requests.length ? qsTr("A worker is waiting for your input.")
+            : useSiteSignIns && !shell.privateWindow ? qsTr("Workers are using this profile’s site sign-ins.")
+            : qsTr("Workers are browsing in separate tabs.")
         if (!entries.length || findings.length !== assignments.length)
             return
         if (!findings.some(report => report.completed)) {
@@ -190,6 +210,7 @@ Item {
             onPhaseChanged: team.refreshProgress()
             onStatusChanged: team.refreshProgress()
             onTabIdChanged: team.refreshProgress()
+            onInteractionChanged: team.refreshProgress()
             onCheckpointReady: function(checkpoint) { team.saveCheckpoint(index, checkpoint) }
         }
     }
