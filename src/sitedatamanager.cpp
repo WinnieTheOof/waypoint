@@ -36,7 +36,7 @@ const QHash<QString, ScopeAllowlist> &resetAllowlist() {
         {QStringLiteral("chats"), {{QStringLiteral("chats.ini"), QStringLiteral("scratchpad.ini")}, {}}},
         {QStringLiteral("meetings"), {{}, {QStringLiteral("meetings")}}},
         {QStringLiteral("reports"), {{QStringLiteral("reports.ini")}, {QStringLiteral("reports")}}},
-        {QStringLiteral("settings"), {{QStringLiteral("settings.ini"), QStringLiteral("mcp.ini")}, {}}},
+        {QStringLiteral("settings"), {{QStringLiteral("settings.ini"), QStringLiteral("mcp.ini"), QStringLiteral("extensions.ini")}, {}}},
         {QStringLiteral("privacy"), {{QStringLiteral("privacy.ini")}, {}}},
         {QStringLiteral("models"), {{QStringLiteral("models.ini"), QStringLiteral("providers.ini")}, {}}},
         {QStringLiteral("companions"), {{QStringLiteral("companions.ini")}, {}}},

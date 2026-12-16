@@ -25,6 +25,7 @@
 #include "companionextras.h"
 #include "contentblocker.h"
 #include "documentattachments.h"
+#include "extensionregistry.h"
 #include "libraryprojects.h"
 #include "mcpclient.h"
 #include "modelprefs.h"
@@ -98,6 +99,7 @@ int main(int argc, char *argv[]) {
     SiteDataManager siteDataManager(profileDirectory, privateWindow);
     McpClient mcpClient(profileDirectory, privateWindow);
     LibraryProjects libraryProjects(profileDirectory, privateWindow);
+    ExtensionRegistry extensionRegistry(profileDirectory, privateWindow);
     TabLifecycle tabLifecycle;
     tabLifecycle.setIdleTimeoutMinutes(browserSettings.idleTabSuspendMinutes());
     QObject::connect(&browserSettings, &BrowserSettings::changed, &tabLifecycle, [&browserSettings, &tabLifecycle] {
@@ -129,6 +131,7 @@ int main(int argc, char *argv[]) {
         siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&mcpClient] { mcpClient.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("settings"), [&extensionRegistry] { extensionRegistry.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&agentProviders] { agentProviders.reset(); });
@@ -152,6 +155,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("siteDataManager", &siteDataManager);
     engine.rootContext()->setContextProperty("mcpClient", &mcpClient);
     engine.rootContext()->setContextProperty("libraryProjects", &libraryProjects);
+    engine.rootContext()->setContextProperty("extensionRegistry", &extensionRegistry);
     engine.rootContext()->setContextProperty("tabLifecycle", &tabLifecycle);
     engine.rootContext()->setContextProperty("taskScratchpad", &taskScratchpad);
     engine.rootContext()->setContextProperty("companionExtras", &companionExtras);

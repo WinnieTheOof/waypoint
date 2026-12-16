@@ -168,6 +168,13 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function openExtensions() {
+        libraryMode = "extensions"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("extensions")
+        libraryVisible = true
+    }
+
     function configuredShortcut(action, fallback) {
         return typeof browserSettings !== "undefined" && browserSettings && browserSettings.shortcuts[action]
             ? browserSettings.shortcuts[action] : fallback
@@ -886,6 +893,10 @@ ApplicationWindow {
             openProjects()
             return
         }
+        if (address === "waypoint://settings/extensions") {
+            openExtensions()
+            return
+        }
         if (address === "waypoint://settings/models") {
             companionVisible = true
             companion.openModelPicker(false)
@@ -920,6 +931,8 @@ ApplicationWindow {
             contentBlocker.attachToProfile(regularProfile)
             contentBlocker.attachToProfile(workerProfile)
         }
+        if (!privateWindow && typeof extensionRegistry !== "undefined" && extensionRegistry)
+            extensionRegistry.attachProfile(regularProfile)
         if (typeof agentProviders !== "undefined" && agentProviders && agentProviders.shouldAutoPromptOnboarding)
             providerOnboardingDialog.open()
         const startupBehavior = !privateWindow && typeof browserSettings !== "undefined" && browserSettings
@@ -1022,6 +1035,10 @@ ApplicationWindow {
                 }
             } else if (kind === "chat") {
                 win.resumeChat(payload.id)
+            } else if (kind === "project") {
+                if (typeof libraryProjects !== "undefined" && libraryProjects)
+                    libraryProjects.selectProject(payload.id)
+                win.openProjects()
             } else if (kind === "url") {
                 win.openTab(payload.url, true, null)
             } else if (kind === "report") {
@@ -1475,6 +1492,7 @@ ApplicationWindow {
                                 { label: qsTr("Downloads"), key: "downloads" },
                                 { label: qsTr("Projects"), key: "projects" },
                                 { label: qsTr("MCP"), key: "mcp" },
+                                { label: qsTr("Extensions"), key: "extensions" },
                                 { label: qsTr("Settings"), key: "settings" },
                                 { label: qsTr("Privacy"), key: "privacy" }
                             ].filter(entry => !win.privateWindow || entry.key !== "workflows").concat(win.privateWindow ? [] : [
@@ -1629,6 +1647,14 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: win.libraryMode === "projects"
+                        privateWindow: win.privateWindow
+                        shell: win
+                    }
+                    ExtensionsPane {
+                        id: extensionsPane
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.libraryMode === "extensions"
                         privateWindow: win.privateWindow
                         shell: win
                     }

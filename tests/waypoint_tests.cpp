@@ -33,6 +33,7 @@
 #include "companionextras.h"
 #include "contentblocker.h"
 #include "documentattachments.h"
+#include "extensionregistry.h"
 #include "filepicker.h"
 #include "libraryprojects.h"
 #include "mcpclient.h"
@@ -1188,6 +1189,7 @@ private slots:
         SiteDataManager siteDataManager(dir.path(), false);
         McpClient mcpClient(dir.path(), false);
         LibraryProjects libraryProjects(dir.path(), false);
+        ExtensionRegistry extensionRegistry(dir.path(), false);
         TabLifecycle tabLifecycle;
         TaskScratchpad taskScratchpad(dir.path(), false);
         CompanionExtras companionExtras(dir.path(), false);
@@ -1244,6 +1246,7 @@ private slots:
             context->setContextProperty("siteDataManager", &siteDataManager);
             context->setContextProperty("mcpClient", &mcpClient);
             context->setContextProperty("libraryProjects", &libraryProjects);
+            context->setContextProperty("extensionRegistry", &extensionRegistry);
             context->setContextProperty("tabLifecycle", &tabLifecycle);
             context->setContextProperty("taskScratchpad", &taskScratchpad);
             context->setContextProperty("companionExtras", &companionExtras);
@@ -3384,6 +3387,9 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://projects"))));
         auto *projectsPane = item(restoredWindow->contentItem(), "projectsPane");
         QTRY_VERIFY(projectsPane && projectsPane->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://settings/extensions"))));
+        auto *extensionsPane = item(restoredWindow->contentItem(), "extensionsPane");
+        QTRY_VERIFY(extensionsPane && extensionsPane->isVisible());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

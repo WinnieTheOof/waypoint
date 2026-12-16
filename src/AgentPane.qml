@@ -348,6 +348,29 @@ Rectangle {
         return true
     }
 
+    function attachProjectSource(project) {
+        if (!project || !project.name)
+            return
+        const lines = []
+        if (project.description)
+            lines.push(project.description)
+        const links = project.links || []
+        if (links.length) {
+            lines.push("Links:")
+            for (let i = 0; i < links.length; i++)
+                lines.push("- " + (links[i].title || links[i].url) + " (" + links[i].url + ")")
+        }
+        const notes = project.notes || []
+        if (notes.length) {
+            lines.push("Notes:")
+            for (let i = 0; i < notes.length; i++)
+                lines.push("- " + notes[i])
+        }
+        const content = lines.join("\n").slice(0, 6000) || project.name
+        attachedPages = [...attachedPages, { name: qsTr("Project: %1").arg(project.name), page: "", text: content }]
+        status = qsTr("Attached project “%1” to sources.").arg(project.name)
+    }
+
     function attachPage(id) {
         collectPageSource(id, false)
     }
@@ -2003,6 +2026,34 @@ Rectangle {
                 onClicked: sourceDialog.open()
             }
             ToolButton {
+                objectName: "attachProjectButton"
+                visible: typeof libraryProjects !== "undefined" && Boolean(libraryProjects) && libraryProjects.projects.length > 0
+                text: qsTr("Project")
+                onClicked: projectAttachMenu.open()
+                Menu {
+                    id: projectAttachMenu
+                    Repeater {
+                        model: typeof libraryProjects !== "undefined" && libraryProjects ? libraryProjects.projects : []
+                        delegate: MenuItem {
+                            required property var modelData
+                            text: modelData.name || ""
+                            onTriggered: pane.attachProjectSource(modelData)
+                        }
+                    }
+                }
+            }
+            ToolButton {
+                objectName: "runMcpToolButton"
+                visible: typeof mcpClient !== "undefined" && Boolean(mcpClient) && mcpClient.allTools().length > 0
+                text: qsTr("MCP tool")
+                onClicked: {
+                    mcpToolChoice.model = mcpClient.allTools()
+                    mcpToolArgsField.text = "{}"
+                    mcpToolError.text = ""
+                    mcpToolDialog.open()
+                }
+            }
+            ToolButton {
                 objectName: "browserPermissionsButton"
                 text: qsTr("Permissions")
                 onClicked: shell.openBrowserPermissions(pane.running)
@@ -2055,6 +2106,94 @@ Rectangle {
         id: planReview
         shell: pane.shell
         parent: Overlay.overlay
+    }
+
+    Connections {
+        target: typeof mcpClient !== "undefined" ? mcpClient : null
+        function onToolCallFinished(serverId, toolName, ok, output) {
+            if (!pane.pendingMcpAttach)
+                return
+            pane.pendingMcpAttach = false
+            if (!ok) {
+                pane.status = output || qsTr("MCP tool failed.")
+                return
+            }
+            pane.attachedPages = [...pane.attachedPages, {
+                name: qsTr("MCP: %1").arg(toolName),
+                page: "",
+                text: String(output || "").slice(0, 6000)
+            }]
+            pane.status = qsTr("Attached MCP output from “%1”.").arg(toolName)
+        }
+    }
+
+    property bool pendingMcpAttach: false
+
+    Dialog {
+        id: mcpToolDialog
+        objectName: "mcpToolDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(460, pane.shell.width - 40)
+        title: qsTr("Run reviewed MCP tool")
+        ColumnLayout {
+            width: parent.width
+            spacing: 8
+            ComboBox {
+                id: mcpToolChoice
+                Layout.fillWidth: true
+                textRole: "name"
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("JSON arguments (optional)")
+                font.pixelSize: 12
+                opacity: 0.8
+            }
+            TextField {
+                id: mcpToolArgsField
+                Layout.fillWidth: true
+                text: "{}"
+                placeholderText: "{\"query\": \"...\"}"
+            }
+            Label {
+                id: mcpToolError
+                Layout.fillWidth: true
+                visible: Boolean(text)
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Cancel"); onClicked: mcpToolDialog.close() }
+                Button {
+                    text: qsTr("Approve and run")
+                    highlighted: true
+                    onClicked: {
+                        const tools = mcpToolChoice.model || []
+                        const selected = tools[mcpToolChoice.currentIndex]
+                        if (!selected || typeof mcpClient === "undefined" || !mcpClient)
+                            return
+                        let parsed = {}
+                        const raw = mcpToolArgsField.text.trim()
+                        if (raw) {
+                            try {
+                                parsed = JSON.parse(raw)
+                                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+                                    throw new Error("Expected JSON object")
+                            } catch (e) {
+                                mcpToolError.text = qsTr("Arguments must be a valid JSON object.")
+                                return
+                            }
+                        }
+                        pane.pendingMcpAttach = true
+                        mcpClient.callTool(selected.serverId, selected.name, parsed, true)
+                        mcpToolDialog.close()
+                    }
+                }
+            }
+        }
     }
 
     ModelPickerDialog {
