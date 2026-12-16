@@ -118,80 +118,80 @@ private slots:
         QTemporaryDir tools;
         QVERIFY(tools.isValid());
         const auto fakeCodex = tools.filePath(QStringLiteral("codex"));
-        QVERIFY(writeExecutable(fakeCodex, R"PY(#!/usr/bin/env python3
-import json, os, sys
-
-assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
-assert "OPENAI_API_KEY" not in os.environ
-assert "CODEX_API_KEY" not in os.environ
-
-for raw in sys.stdin:
-    line = raw.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    method = msg.get("method")
-    req_id = msg.get("id")
-    if method == "initialize":
-        print(json.dumps({"id": req_id, "result": {"serverInfo": {"name": "fake"}}}), flush=True)
-    elif method == "initialized":
-        continue
-    elif method == "model/list":
-        cursor = (msg.get("params") or {}).get("cursor")
-        if not cursor:
-            print(json.dumps({
-                "id": req_id,
-                "result": {
-                    "data": [
-                        {
-                            "model": "gpt-5",
-                            "displayName": "GPT-5",
-                            "isDefault": True,
-                            "supportedReasoningEfforts": [
-                                {"reasoningEffort": "low", "description": "Fast responses"},
-                                {"reasoningEffort": "high", "description": "Deep reasoning"},
-                                {"reasoningEffort": "INVALID!", "description": "Must be ignored"}
-                            ]
-                        },
-                        {
-                            "model": "internal-hidden",
-                            "displayName": "Hidden",
-                            "hidden": True
-                        },
-                        {
-                            "model": "--bad-model",
-                            "displayName": "Bad"
-                        }
-                    ],
-                    "nextCursor": "page-2"
-                }
-            }), flush=True)
-        elif cursor == "page-2":
-            print(json.dumps({
-                "id": req_id,
-                "result": {
-                    "data": [
-                        {
-                            "model": "gpt-5",
-                            "displayName": "Duplicate GPT-5"
-                        },
-                        {
-                            "model": "o3-mini",
-                            "displayName": "",
-                            "isDefault": False,
-                            "supportedReasoningEfforts": [
-                                {"reasoningEffort": "medium", "description": "Balanced"}
-                            ]
-                        },
-                        {
-                            "id": "gpt-4.1",
-                            "displayName": "GPT-4.1",
-                            "supportedReasoningEfforts": []
-                        }
-                    ]
-                }
-            }), flush=True)
-)PY"));
+        QVERIFY(writeExecutable(fakeCodex,
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "\n"
+            "assert sys.argv[1:4] == ['app-server', '--listen', 'stdio://']\n"
+            "assert 'OPENAI_API_KEY' not in os.environ\n"
+            "assert 'CODEX_API_KEY' not in os.environ\n"
+            "\n"
+            "for raw in sys.stdin:\n"
+            "    line = raw.strip()\n"
+            "    if not line:\n"
+            "        continue\n"
+            "    msg = json.loads(line)\n"
+            "    method = msg.get('method')\n"
+            "    req_id = msg.get('id')\n"
+            "    if method == 'initialize':\n"
+            "        print(json.dumps({'id': req_id, 'result': {'serverInfo': {'name': 'fake'}}}), flush=True)\n"
+            "    elif method == 'initialized':\n"
+            "        continue\n"
+            "    elif method == 'model/list':\n"
+            "        cursor = (msg.get('params') or {}).get('cursor')\n"
+            "        if not cursor:\n"
+            "            print(json.dumps({\n"
+            "                'id': req_id,\n"
+            "                'result': {\n"
+            "                    'data': [\n"
+            "                        {\n"
+            "                            'model': 'gpt-5',\n"
+            "                            'displayName': 'GPT-5',\n"
+            "                            'isDefault': True,\n"
+            "                            'supportedReasoningEfforts': [\n"
+            "                                {'reasoningEffort': 'low', 'description': 'Fast responses'},\n"
+            "                                {'reasoningEffort': 'high', 'description': 'Deep reasoning'},\n"
+            "                                {'reasoningEffort': 'INVALID!', 'description': 'Must be ignored'}\n"
+            "                            ]\n"
+            "                        },\n"
+            "                        {\n"
+            "                            'model': 'internal-hidden',\n"
+            "                            'displayName': 'Hidden',\n"
+            "                            'hidden': True\n"
+            "                        },\n"
+            "                        {\n"
+            "                            'model': '--bad-model',\n"
+            "                            'displayName': 'Bad'\n"
+            "                        }\n"
+            "                    ],\n"
+            "                    'nextCursor': 'page-2'\n"
+            "                }\n"
+            "            }), flush=True)\n"
+            "        elif cursor == 'page-2':\n"
+            "            print(json.dumps({\n"
+            "                'id': req_id,\n"
+            "                'result': {\n"
+            "                    'data': [\n"
+            "                        {\n"
+            "                            'model': 'gpt-5',\n"
+            "                            'displayName': 'Duplicate GPT-5'\n"
+            "                        },\n"
+            "                        {\n"
+            "                            'model': 'o3-mini',\n"
+            "                            'displayName': '',\n"
+            "                            'isDefault': False,\n"
+            "                            'supportedReasoningEfforts': [\n"
+            "                                {'reasoningEffort': 'medium', 'description': 'Balanced'}\n"
+            "                            ]\n"
+            "                        },\n"
+            "                        {\n"
+            "                            'id': 'gpt-4.1',\n"
+            "                            'displayName': 'GPT-4.1',\n"
+            "                            'supportedReasoningEfforts': []\n"
+            "                        }\n"
+            "                    ]\n"
+            "                }\n"
+            "            }), flush=True)\n"));
 
         const auto originalPath = qgetenv("PATH");
         const auto originalOpenAi = qgetenv("OPENAI_API_KEY");
@@ -281,31 +281,31 @@ for raw in sys.stdin:
         QTemporaryDir tools;
         QVERIFY(tools.isValid());
         const auto fakeCodex = tools.filePath(QStringLiteral("codex"));
-        QVERIFY(writeExecutable(fakeCodex, R"PY(#!/usr/bin/env python3
-import json, os, sys, time
-
-mode = os.environ.get("WAYPOINT_CATALOG_MODE", "error")
-for raw in sys.stdin:
-    line = raw.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    method = msg.get("method")
-    req_id = msg.get("id")
-    if method == "initialize":
-        print(json.dumps({"id": req_id, "result": {}}), flush=True)
-    elif method == "initialized":
-        continue
-    elif method == "model/list":
-        if mode == "error":
-            print(json.dumps({"id": req_id, "error": {"code": -32000, "message": "boom"}}), flush=True)
-        elif mode == "loop":
-            print(json.dumps({"id": req_id, "result": {"data": [], "nextCursor": "repeat"}}), flush=True)
-        elif mode == "empty":
-            print(json.dumps({"id": req_id, "result": {"data": []}}), flush=True)
-        elif mode == "timeout":
-            time.sleep(10)
-)PY"));
+        QVERIFY(writeExecutable(fakeCodex,
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "\n"
+            "mode = os.environ.get('WAYPOINT_CATALOG_MODE', 'error')\n"
+            "for raw in sys.stdin:\n"
+            "    line = raw.strip()\n"
+            "    if not line:\n"
+            "        continue\n"
+            "    msg = json.loads(line)\n"
+            "    method = msg.get('method')\n"
+            "    req_id = msg.get('id')\n"
+            "    if method == 'initialize':\n"
+            "        print(json.dumps({'id': req_id, 'result': {}}), flush=True)\n"
+            "    elif method == 'initialized':\n"
+            "        continue\n"
+            "    elif method == 'model/list':\n"
+            "        if mode == 'error':\n"
+            "            print(json.dumps({'id': req_id, 'error': {'code': -32000, 'message': 'boom'}}), flush=True)\n"
+            "        elif mode == 'loop':\n"
+            "            print(json.dumps({'id': req_id, 'result': {'data': [], 'nextCursor': 'repeat'}}), flush=True)\n"
+            "        elif mode == 'empty':\n"
+            "            print(json.dumps({'id': req_id, 'result': {'data': []}}), flush=True)\n"
+            "        elif mode == 'timeout':\n"
+            "            time.sleep(10)\n"));
 
         const auto originalPath = qgetenv("PATH");
         const auto restoreEnv = qScopeGuard([&] {
@@ -358,15 +358,15 @@ for raw in sys.stdin:
         QVERIFY(tools.isValid());
         const auto fakeCodex = tools.filePath(QStringLiteral("codex"));
         const auto argsFile = tools.filePath(QStringLiteral("argv.json"));
-        QVERIFY(writeExecutable(fakeCodex, R"PY(#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-
-Path(os.environ["WAYPOINT_ARGV_FILE"]).write_text(json.dumps(sys.argv[1:]))
-sys.stdin.read()
-output = Path(sys.argv[sys.argv.index("--output-last-message") + 1])
-output.write_text(json.dumps({"answer": "ok"}))
-)PY"));
+        QVERIFY(writeExecutable(fakeCodex,
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "\n"
+            "Path(os.environ['WAYPOINT_ARGV_FILE']).write_text(json.dumps(sys.argv[1:]))\n"
+            "sys.stdin.read()\n"
+            "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "output.write_text(json.dumps({'answer': 'ok'}))\n"));
 
         const auto originalPath = qgetenv("PATH");
         const auto restoreEnv = qScopeGuard([&] {
@@ -439,16 +439,16 @@ output.write_text(json.dumps({"answer": "ok"}))
         const auto run2Dir = tools.filePath(QStringLiteral("run2"));
         QVERIFY(QDir().mkpath(run1Dir));
         QVERIFY(QDir().mkpath(run2Dir));
-        QVERIFY(writeExecutable(fakeCodex, R"PY(#!/usr/bin/env python3
-import json, os, sys, uuid
-from pathlib import Path
-
-log_dir = Path(os.environ["WAYPOINT_ARGV_DIR"])
-(log_dir / f"{os.getpid()}_{uuid.uuid4().hex}.json").write_text(json.dumps(sys.argv[1:]))
-sys.stdin.read()
-output = Path(sys.argv[sys.argv.index("--output-last-message") + 1])
-output.write_text(json.dumps({"answer": "Verified research evidence."}))
-)PY"));
+        QVERIFY(writeExecutable(fakeCodex,
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, uuid\n"
+            "from pathlib import Path\n"
+            "\n"
+            "log_dir = Path(os.environ['WAYPOINT_ARGV_DIR'])\n"
+            "(log_dir / f'{os.getpid()}_{uuid.uuid4().hex}.json').write_text(json.dumps(sys.argv[1:]))\n"
+            "sys.stdin.read()\n"
+            "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "output.write_text(json.dumps({'answer': 'Verified research evidence.'}))\n"));
 
         const auto originalPath = qgetenv("PATH");
         const auto restoreEnv = qScopeGuard([&] {

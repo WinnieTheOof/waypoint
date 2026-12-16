@@ -328,29 +328,30 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
 
-        const QByteArray json = R"({
-            "version": 1,
-            "roots": {
-                "bookmark_bar": {
-                    "type": "folder",
-                    "name": "Bookmarks Bar",
-                    "children": [
-                        { "type": "url", "name": "Example", "url": "https://example.com/home" },
-                        { "type": "url", "name": "Duplicate", "url": "https://example.com/home" },
-                        { "type": "url", "name": "Unsafe JS", "url": "javascript:alert(1)" },
-                        { "type": "url", "name": "Unsafe File", "url": "file:///etc/passwd" },
-                        { "type": "url", "name": "Unsafe Creds", "url": "https://user:pass@example.com/secret" },
-                        {
-                            "type": "folder",
-                            "name": "Dev",
-                            "children": [
-                                { "type": "url", "name": "Qt Docs", "url": "https://doc.qt.io/qt-6/" }
-                            ]
-                        }
-                    ]
-                }
-            }
-        })";
+        const QByteArray json =
+            "{"
+            "\"version\": 1,"
+            "\"roots\": {"
+            "  \"bookmark_bar\": {"
+            "    \"type\": \"folder\","
+            "    \"name\": \"Bookmarks Bar\","
+            "    \"children\": ["
+            "      { \"type\": \"url\", \"name\": \"Example\", \"url\": \"https://example.com/home\" },"
+            "      { \"type\": \"url\", \"name\": \"Duplicate\", \"url\": \"https://example.com/home\" },"
+            "      { \"type\": \"url\", \"name\": \"Unsafe JS\", \"url\": \"javascript:alert(1)\" },"
+            "      { \"type\": \"url\", \"name\": \"Unsafe File\", \"url\": \"file:///etc/passwd\" },"
+            "      { \"type\": \"url\", \"name\": \"Unsafe Creds\", \"url\": \"https://user:pass@example.com/secret\" },"
+            "      {"
+            "        \"type\": \"folder\","
+            "        \"name\": \"Dev\","
+            "        \"children\": ["
+            "          { \"type\": \"url\", \"name\": \"Qt Docs\", \"url\": \"https://doc.qt.io/qt-6/\" }"
+            "        ]"
+            "      }"
+            "    ]"
+            "  }"
+            "}"
+            "}";
 
         const QString filePath = dir.filePath(QStringLiteral("Bookmarks"));
         QVERIFY(writeBytes(filePath, json));
@@ -377,23 +378,24 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
 
-        const QByteArray html = R"(<!DOCTYPE NETSCAPE-Bookmark-file-1>
-<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
-<TITLE>Bookmarks</TITLE>
-<H1>Bookmarks</H1>
-<DL><p>
-    <DT><H3>Reading</H3>
-    <DL><p>
-        <DT><A HREF="https://example.org/a?x=1&amp;y=2">News &amp; Notes</A>
-        <DT><H3>Tech</H3>
-        <DL><p>
-            <DT><A HREF="https://kernel.org">Linux &#39;Kernel&#39;</A>
-        </DL><p>
-    </DL><p>
-    <DT><A HREF="javascript:void(0)">Bookmarklet</A>
-    <DT><A HREF="about:blank">Blank</A>
-    <DT><A HREF="data:text/plain,hello">Data</A>
-</DL><p>)";
+        const QByteArray html =
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n"
+            "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n"
+            "<TITLE>Bookmarks</TITLE>\n"
+            "<H1>Bookmarks</H1>\n"
+            "<DL><p>\n"
+            "    <DT><H3>Reading</H3>\n"
+            "    <DL><p>\n"
+            "        <DT><A HREF=\"https://example.org/a?x=1&amp;y=2\">News &amp; Notes</A>\n"
+            "        <DT><H3>Tech</H3>\n"
+            "        <DL><p>\n"
+            "            <DT><A HREF=\"https://kernel.org\">Linux &#39;Kernel&#39;</A>\n"
+            "        </DL><p>\n"
+            "    </DL><p>\n"
+            "    <DT><A HREF=\"javascript:void(0)\">Bookmarklet</A>\n"
+            "    <DT><A HREF=\"about:blank\">Blank</A>\n"
+            "    <DT><A HREF=\"data:text/plain,hello\">Data</A>\n"
+            "</DL><p>";
 
         const QString filePath = dir.filePath(QStringLiteral("bookmarks.html"));
         QVERIFY(writeBytes(filePath, html));
@@ -417,22 +419,23 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
 
-        const QByteArray firefoxJson = R"({
-            "title": "",
-            "typeCode": 2,
-            "root": "placesRoot",
-            "children": [
-                {
-                    "title": "Bookmarks Menu",
-                    "typeCode": 2,
-                    "children": [
-                        { "title": "Rust", "typeCode": 1, "uri": "https://www.rust-lang.org/" },
-                        { "title": "Smart Query", "typeCode": 1, "uri": "place:type=6&sort=14" },
-                        { "title": "Chrome Internal", "typeCode": 1, "uri": "chrome://extensions" }
-                    ]
-                }
-            ]
-        })";
+        const QByteArray firefoxJson =
+            "{"
+            "\"title\": \"\","
+            "\"typeCode\": 2,"
+            "\"root\": \"placesRoot\","
+            "\"children\": ["
+            "  {"
+            "    \"title\": \"Bookmarks Menu\","
+            "    \"typeCode\": 2,"
+            "    \"children\": ["
+            "      { \"title\": \"Rust\", \"typeCode\": 1, \"uri\": \"https://www.rust-lang.org/\" },"
+            "      { \"title\": \"Smart Query\", \"typeCode\": 1, \"uri\": \"place:type=6&sort=14\" },"
+            "      { \"title\": \"Chrome Internal\", \"typeCode\": 1, \"uri\": \"chrome://extensions\" }"
+            "    ]"
+            "  }"
+            "]"
+            "}";
 
         const QString ffPath = dir.filePath(QStringLiteral("bookmarks-2025.json"));
         QVERIFY(writeBytes(ffPath, firefoxJson));
@@ -446,12 +449,13 @@ private slots:
         QCOMPARE(ffBookmarks.at(0).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://www.rust-lang.org/"));
         QCOMPARE(ffBookmarks.at(0).toMap().value(QStringLiteral("folder")).toString(), QStringLiteral("Bookmarks Menu"));
 
-        const QByteArray historyJson = R"([
-            { "url": "https://example.com/1", "title": "One", "visitedAt": "2025-03-01T08:30:00Z" },
-            { "url": "https://example.com/1", "title": "One Dup", "visitedAt": "2025-03-01T08:00:00Z" },
-            { "url": "http://example.com/2", "title": "Two", "lastVisitTime": 1738404000000 },
-            { "url": "file:///home/user/secret.txt", "title": "Secret", "visitedAt": "2025-03-01T09:00:00Z" }
-        ])";
+        const QByteArray historyJson =
+            "["
+            "  { \"url\": \"https://example.com/1\", \"title\": \"One\", \"visitedAt\": \"2025-03-01T08:30:00Z\" },"
+            "  { \"url\": \"https://example.com/1\", \"title\": \"One Dup\", \"visitedAt\": \"2025-03-01T08:00:00Z\" },"
+            "  { \"url\": \"http://example.com/2\", \"title\": \"Two\", \"lastVisitTime\": 1738404000000 },"
+            "  { \"url\": \"file:///home/user/secret.txt\", \"title\": \"Secret\", \"visitedAt\": \"2025-03-01T09:00:00Z\" }"
+            "]";
 
         const QString histPath = dir.filePath(QStringLiteral("history.json"));
         QVERIFY(writeBytes(histPath, historyJson));
@@ -475,7 +479,8 @@ private slots:
         const QString chromeProfile = dir.filePath(QStringLiteral("chrome-profile"));
         QVERIFY(QDir().mkpath(chromeProfile));
         QVERIFY(writeBytes(QDir(chromeProfile).filePath(QStringLiteral("Bookmarks")),
-            R"({"roots":{"bookmark_bar":{"type":"folder","name":"Bar","children":[{"type":"url","name":"Way","url":"https://waypoint.example/"}]}}})"));
+            "{\"roots\":{\"bookmark_bar\":{\"type\":\"folder\",\"name\":\"Bar\","
+            "\"children\":[{\"type\":\"url\",\"name\":\"Way\",\"url\":\"https://waypoint.example/\"}]}}}"));
         const QString chromeHistoryPath = QDir(chromeProfile).filePath(QStringLiteral("History"));
         QVERIFY(createChromeHistoryDb(chromeHistoryPath));
 
@@ -530,7 +535,7 @@ private slots:
 
         QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral(".config/google-chrome/Default/Bookmarks")), "{}"));
         QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral(".config/google-chrome/Default/Preferences")),
-            R"({"profile":{"name":"Personal"}})"));
+            "{\"profile\":{\"name\":\"Personal\"}}"));
         QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral(".config/chromium/Profile 1/History")), "stub"));
         QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral(".config/BraveSoftware/Brave-Browser/Default/Bookmarks")), "{}"));
         QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral(".config/vivaldi/Default/Bookmarks")), "{}"));
