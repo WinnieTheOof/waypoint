@@ -100,6 +100,10 @@ public:
     Q_INVOKABLE QString pageControlDescription(const QVariantMap &action, const QVariantList &controls) const;
     Q_INVOKABLE QString exportReport(const QString &title, const QString &body, bool pdf = false,
                                      const QVariantMap &table = {}) const;
+    Q_INVOKABLE QString exportReportHtml(const QString &title, const QString &body,
+                                         const QVariantMap &table = {}) const;
+    Q_INVOKABLE QString exportReportSlides(const QString &title, const QString &body,
+                                           const QVariantMap &table = {}) const;
     Q_INVOKABLE QString tableText(const QVariantMap &table) const;
     Q_INVOKABLE QString tableCsv(const QVariantMap &table) const;
     Q_INVOKABLE QString exportTable(const QVariantMap &table) const;

@@ -39,6 +39,8 @@ ApplicationWindow {
     property int permissionTabId: -1
     property int permissionRevision: -1
     property string browserStatus: ""
+    property int lifecycleRevision: 0
+    property var pendingJsDialog: null
     readonly property bool browserVisible: chatLayout !== "full" || !companionVisible || libraryVisible
     readonly property bool companionRunning: companion.running
     readonly property var page: viewEpoch > 0 && browserVisible && !libraryVisible ? viewAt(activeIndex) : null
@@ -418,6 +420,47 @@ ApplicationWindow {
         browserStatus = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
     }
 
+    function exportSelectedReportHtml(slides) {
+        const table = selectedReport.table || {}
+        const path = slides
+            ? workspace.exportReportSlides(selectedReport.title, selectedReport.body, table)
+            : workspace.exportReportHtml(selectedReport.title, selectedReport.body, table)
+        browserStatus = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
+    }
+
+    function handleJsDialog(request) {
+        if (!request)
+            return
+        if (pendingJsDialog) {
+            pendingJsDialog.dialogReject()
+            pendingJsDialog = null
+        }
+        request.accepted = true
+        pendingJsDialog = request
+        jsDialogPromptField.text = request.defaultText || ""
+        jsDialog.open()
+    }
+
+    function evaluateIdleTabs() {
+        if (typeof tabLifecycle === "undefined" || !tabLifecycle)
+            return
+        const entries = []
+        for (let i = 0; i < tabs.count; i++) {
+            const row = tabs.get(i)
+            const view = viewAt(i)
+            entries.push({
+                tabId: row.tabId,
+                active: row.tabId === activeTabId,
+                split: splitVisible && row.tabId === splitTabId,
+                pinned: Boolean(row.pinned),
+                audible: Boolean(view?.audible),
+                worker: Boolean(row.workerOrigin),
+                initialized: Boolean(row.initialized)
+            })
+        }
+        tabLifecycle.evaluateTabs(entries)
+    }
+
     function matchesLibrary(items, query, includeBody) {
         const word = query.trim().toLowerCase()
         return word ? items.filter(entry => [entry.title, entry.url, entry.goal, includeBody ? entry.body : "",
@@ -743,6 +786,8 @@ ApplicationWindow {
         const selected = row.tabId === activeTabId
         if (tabs.count === 1)
             openTab("", false, null)
+        if (typeof tabLifecycle !== "undefined" && tabLifecycle)
+            tabLifecycle.removeTab(row.tabId)
         const previousIndex = activeIndex
         tabs.remove(index)
         activeIndex = Math.max(0, Math.min(tabs.count - 1, previousIndex - (index < previousIndex ? 1 : 0)))
@@ -1333,6 +1378,13 @@ ApplicationWindow {
                                 url: tabLoader.initialUrl
                                 profile: tabLoader.workerOrigin && !tabLoader.workerUsesSignIns ? workerProfile : regularProfile
                                 scopeUrl: tabLoader.workerOrigin
+                                desiredLifecycle: {
+                                    void win.lifecycleRevision
+                                    if (tabLoader.tabId === win.activeTabId || tabLoader.secondary || tabLoader.workerOrigin)
+                                        return "active"
+                                    return typeof tabLifecycle !== "undefined" && tabLifecycle
+                                        ? tabLifecycle.tabState(tabLoader.tabId) : "active"
+                                }
                                 onTitleChanged: {
                                     const index = win.tabIndex(tabLoader.tabId)
                                     if (index >= 0)
@@ -1350,6 +1402,7 @@ ApplicationWindow {
                                     win.openTab("", !owner || owner === companion.chatId, request, "", false, false, null, owner)
                                 }
                                 onSitePermissionRequested: function(permission) { win.requestSitePermission(permission, tabLoader.tabId) }
+                                onJsDialogRequested: function(request) { win.handleJsDialog(request) }
                             }
                         }
                     }
@@ -1703,6 +1756,8 @@ ApplicationWindow {
                                 id: reportFormats
                                 MenuItem { text: qsTr("Markdown"); onTriggered: win.exportSelectedReport(false) }
                                 MenuItem { text: qsTr("PDF"); onTriggered: win.exportSelectedReport(true) }
+                                MenuItem { objectName: "exportReportHtml"; text: qsTr("HTML"); onTriggered: win.exportSelectedReportHtml(false) }
+                                MenuItem { objectName: "exportReportSlides"; text: qsTr("Slides (HTML)"); onTriggered: win.exportSelectedReportHtml(true) }
                             }
                         }
                         Button {
@@ -1747,6 +1802,92 @@ ApplicationWindow {
             onChatIdChanged: {
                 if (win.activeOwner && win.activeOwner !== chatId)
                     win.chatLayout = "full"
+            }
+        }
+    }
+
+    Connections {
+        target: typeof tabLifecycle !== "undefined" ? tabLifecycle : null
+        function onChanged() { win.lifecycleRevision++ }
+    }
+
+    onActiveTabIdChanged: {
+        if (typeof tabLifecycle !== "undefined" && tabLifecycle && activeTabId >= 0)
+            tabLifecycle.touchTab(activeTabId)
+    }
+
+    Timer {
+        interval: 60000
+        repeat: true
+        running: true
+        onTriggered: win.evaluateIdleTabs()
+    }
+
+    Dialog {
+        id: jsDialog
+        objectName: "jsDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(440, win.width - 40)
+        title: {
+            if (!win.pendingJsDialog)
+                return qsTr("Page dialog")
+            if (win.pendingJsDialog.type === JavaScriptDialogRequest.DialogTypeUnload)
+                return qsTr("Leave page?")
+            if (win.pendingJsDialog.type === JavaScriptDialogRequest.DialogTypeConfirm)
+                return qsTr("Confirm action")
+            if (win.pendingJsDialog.type === JavaScriptDialogRequest.DialogTypePrompt)
+                return qsTr("Page prompt")
+            return qsTr("Page message")
+        }
+        onRejected: {
+            if (win.pendingJsDialog) {
+                const req = win.pendingJsDialog
+                win.pendingJsDialog = null
+                req.dialogReject()
+            }
+        }
+        ColumnLayout {
+            width: parent.width
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                text: win.pendingJsDialog?.message || (win.pendingJsDialog?.type === JavaScriptDialogRequest.DialogTypeUnload
+                    ? qsTr("Changes you made on this page may not be saved.") : "")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            TextField {
+                id: jsDialogPromptField
+                Layout.fillWidth: true
+                visible: win.pendingJsDialog?.type === JavaScriptDialogRequest.DialogTypePrompt
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    visible: win.pendingJsDialog?.type !== JavaScriptDialogRequest.DialogTypeAlert
+                    text: win.pendingJsDialog?.type === JavaScriptDialogRequest.DialogTypeUnload
+                        ? qsTr("Stay") : qsTr("Cancel")
+                    onClicked: jsDialog.reject()
+                }
+                Button {
+                    highlighted: true
+                    text: win.pendingJsDialog?.type === JavaScriptDialogRequest.DialogTypeUnload
+                        ? qsTr("Leave") : qsTr("OK")
+                    onClicked: {
+                        if (win.pendingJsDialog) {
+                            const req = win.pendingJsDialog
+                            win.pendingJsDialog = null
+                            if (req.type === JavaScriptDialogRequest.DialogTypePrompt)
+                                req.dialogAccept(jsDialogPromptField.text)
+                            else
+                                req.dialogAccept()
+                        }
+                        jsDialog.close()
+                    }
+                }
             }
         }
     }

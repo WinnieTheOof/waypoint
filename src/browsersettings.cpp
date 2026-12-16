@@ -162,6 +162,13 @@ void BrowserSettings::loadFromDisk() {
     if (!savedHomepage.isEmpty() && isValidHomepage(savedHomepage, &normalizedHomepage))
         m_homepage = normalizedHomepage;
 
+    if (settings.contains(QStringLiteral("tabs/idleSuspendMinutes"))) {
+        bool ok = false;
+        const int mins = settings.value(QStringLiteral("tabs/idleSuspendMinutes")).toInt(&ok);
+        if (ok)
+            m_idleTabSuspendMinutes = std::clamp(mins, 0, 1440);
+    }
+
     QHash<QString, QString> loadedShortcuts = m_shortcuts;
     QList<QPair<QString, QString>> pendingOverrides;
     settings.beginGroup(QStringLiteral("shortcuts"));
@@ -205,6 +212,7 @@ void BrowserSettings::persist() const {
     settings.setValue(QStringLiteral("search/customUrl"), m_customSearchUrl);
     settings.setValue(QStringLiteral("startup/behavior"), m_startupBehavior);
     settings.setValue(QStringLiteral("startup/homepage"), m_homepage);
+    settings.setValue(QStringLiteral("tabs/idleSuspendMinutes"), m_idleTabSuspendMinutes);
 
     settings.beginGroup(QStringLiteral("shortcuts"));
     settings.remove(QString());
@@ -473,6 +481,19 @@ void BrowserSettings::resetShortcuts() {
     emit changed();
 }
 
+int BrowserSettings::idleTabSuspendMinutes() const {
+    return m_idleTabSuspendMinutes;
+}
+
+void BrowserSettings::setIdleTabSuspendMinutes(int minutes) {
+    const int clamped = std::clamp(minutes, 0, 1440);
+    if (m_idleTabSuspendMinutes == clamped)
+        return;
+    m_idleTabSuspendMinutes = clamped;
+    persist();
+    emit changed();
+}
+
 void BrowserSettings::reset() {
     m_searchEngine = QStringLiteral("duckduckgo");
     m_customSearchUrl.clear();
@@ -480,6 +501,7 @@ void BrowserSettings::reset() {
     m_startupBehavior = QStringLiteral("restore");
     m_homepage.clear();
     m_homepageError.clear();
+    m_idleTabSuspendMinutes = 30;
     for (const auto &spec : kShortcutSpecs) {
         const QString action = QString::fromLatin1(spec.id);
         m_shortcuts[action] = defaultShortcutFor(action);
@@ -502,6 +524,15 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
             QStringLiteral("waypoint://settings"),
             {QStringLiteral("general"), QStringLiteral("startup"), QStringLiteral("homepage"),
              QStringLiteral("restore"), QStringLiteral("session"), QStringLiteral("blank"), QStringLiteral("launch")},
+        },
+        {
+            QStringLiteral("tab-lifecycle"),
+            tr("Idle tab suspension"),
+            tr("Pause inactive background tabs to save memory while keeping pinned, active, and audio tabs awake."),
+            tr("General"),
+            QStringLiteral("waypoint://settings"),
+            {QStringLiteral("tabs"), QStringLiteral("suspend"), QStringLiteral("sleep"),
+             QStringLiteral("freeze"), QStringLiteral("memory"), QStringLiteral("idle"), QStringLiteral("performance")},
         },
         {
             QStringLiteral("search-engine"),

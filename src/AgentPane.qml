@@ -1583,6 +1583,14 @@ Rectangle {
                     pane.status = qsTr("Saved to Reports.")
                 }
             }
+            Button {
+                objectName: "exportCompanionSlides"
+                text: qsTr("Export slides")
+                onClicked: {
+                    const path = workspace.exportReportSlides(pane.goal, pane.resultText, pane.replyTable)
+                    pane.status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
+                }
+            }
         }
 
         RowLayout {
