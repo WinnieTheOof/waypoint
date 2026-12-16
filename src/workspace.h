@@ -1,9 +1,12 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QSettings>
 #include <QUrl>
 #include <QVariantList>
+
+class BrowserSettings;
 
 class Workspace : public QObject {
     Q_OBJECT
@@ -61,6 +64,16 @@ public:
     Q_INVOKABLE bool sameOrigin(const QUrl &left, const QUrl &right) const;
     Q_INVOKABLE QString researchScript(bool selectionOnly = false, bool includeLinks = true) const;
     Q_INVOKABLE QVariantMap documentExcerpt(const QUrl &fileUrl) const;
+    Q_INVOKABLE QVariantMap folderExcerpt(const QUrl &folderUrl) const;
+    Q_INVOKABLE int importBookmarks(const QVariantList &entries);
+    Q_INVOKABLE int importHistory(const QVariantList &entries);
+    Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void clearSitePermissions();
+    Q_INVOKABLE void clearDownloadHistory();
+    Q_INVOKABLE void clearReports();
+    Q_INVOKABLE void reset();
+    void setBrowserSettings(BrowserSettings *browserSettings);
+    void setPrivateMode(bool enabled);
     Q_INVOKABLE bool isMeetingPage(const QUrl &url) const;
     Q_INVOKABLE bool isWebUrl(const QUrl &url) const;
     Q_INVOKABLE bool isBookmarked(const QUrl &url) const;
@@ -112,6 +125,8 @@ signals:
     void tokenUsageChanged();
 private:
     QSettings settings;
+    QPointer<BrowserSettings> m_browserSettings;
+    bool m_privateMode = false;
     bool hasCompanion(const QString &name) const;
     void remember(const QString &key, const QVariantMap &entry, int maximum);
 };

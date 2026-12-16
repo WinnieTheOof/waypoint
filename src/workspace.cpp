@@ -1,6 +1,8 @@
 #include "workspace.h"
 
 #include "backend.h"
+#include "browsersettings.h"
+#include "documentattachments.h"
 #include "reportexport.h"
 #include "resulttable.h"
 #include <QClipboard>
@@ -17,6 +19,7 @@
 #include <QMetaEnum>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QUuid>
@@ -337,11 +340,138 @@ QUrl Workspace::destination(const QString &text) const {
         return Backend::address(value);
     if (value.contains(QRegularExpression(R"(^[A-Za-z][A-Za-z0-9+.-]*:)")))
         return {};
+    if (m_browserSettings) {
+        const QUrl configured = m_browserSettings->searchUrl(value);
+        if (isWebUrl(configured))
+            return configured;
+    }
     QUrl search("https://duckduckgo.com/");
     QUrlQuery query;
     query.addQueryItem("q", value);
     search.setQuery(query);
     return search;
+}
+
+void Workspace::setBrowserSettings(BrowserSettings *browserSettings) {
+    m_browserSettings = browserSettings;
+}
+
+void Workspace::setPrivateMode(bool enabled) {
+    m_privateMode = enabled;
+}
+
+QVariantMap Workspace::folderExcerpt(const QUrl &folderUrl) const {
+    return DocumentAttachments::readFolder(folderUrl);
+}
+
+int Workspace::importBookmarks(const QVariantList &entries) {
+    if (m_privateMode || entries.isEmpty())
+        return 0;
+    auto existing = bookmarks();
+    QSet<QString> seen;
+    for (const auto &entry : existing)
+        seen.insert(entry.toMap().value("url").toString());
+    int added = 0;
+    for (const auto &item : entries) {
+        if (existing.size() >= 5000)
+            break;
+        const auto row = item.toMap();
+        const QUrl url(row.value("url").toString().trimmed(), QUrl::StrictMode);
+        if (!isWebUrl(url))
+            continue;
+        const auto canonical = url.toString();
+        if (seen.contains(canonical))
+            continue;
+        seen.insert(canonical);
+        existing.append(pageEntry(url, row.value("title").toString()));
+        ++added;
+    }
+    if (added > 0) {
+        settings.setValue("bookmarks", existing);
+        settings.sync();
+        emit changed();
+    }
+    return added;
+}
+
+int Workspace::importHistory(const QVariantList &entries) {
+    if (m_privateMode || entries.isEmpty())
+        return 0;
+    auto existing = history();
+    QSet<QString> seen;
+    for (const auto &entry : existing)
+        seen.insert(entry.toMap().value("url").toString());
+    int added = 0;
+    for (const auto &item : entries) {
+        if (existing.size() >= 5000)
+            break;
+        const auto row = item.toMap();
+        const QUrl url(row.value("url").toString().trimmed(), QUrl::StrictMode);
+        if (!isWebUrl(url))
+            continue;
+        const auto canonical = url.toString();
+        if (seen.contains(canonical))
+            continue;
+        seen.insert(canonical);
+        existing.append(pageEntry(url, row.value("title").toString()));
+        ++added;
+    }
+    if (added > 0) {
+        settings.setValue("history", existing);
+        settings.sync();
+        emit changed();
+    }
+    return added;
+}
+
+void Workspace::clearHistory() {
+    if (m_privateMode)
+        return;
+    settings.remove("history");
+    settings.sync();
+    emit changed();
+}
+
+void Workspace::clearSitePermissions() {
+    if (m_privateMode)
+        return;
+    settings.remove("sitePermissions");
+    settings.sync();
+    emit sitePermissionsChanged();
+}
+
+void Workspace::clearDownloadHistory() {
+    if (m_privateMode)
+        return;
+    settings.remove("downloads");
+    settings.sync();
+    emit downloadHistoryChanged();
+}
+
+void Workspace::clearReports() {
+    if (m_privateMode)
+        return;
+    settings.remove("reports");
+    settings.sync();
+    emit changed();
+}
+
+void Workspace::reset() {
+    if (m_privateMode)
+        return;
+    const QString path = settings.fileName();
+    settings.clear();
+    settings.sync();
+    if (!path.isEmpty())
+        QFile::remove(path);
+    emit changed();
+    emit memoryChanged();
+    emit savedDelegationsChanged();
+    emit downloadPreferencesChanged();
+    emit downloadHistoryChanged();
+    emit sitePermissionsChanged();
+    emit browserPermissionsChanged();
+    emit tokenUsageChanged();
 }
 
 bool Workspace::sameOrigin(const QUrl &left, const QUrl &right) const {

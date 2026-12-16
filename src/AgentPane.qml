@@ -48,6 +48,15 @@ Rectangle {
     property bool sendingFollowups: false
     property var nextAction: null
     property var snapshot: null
+    property int modelPrefsRevision: 0
+    property int companionExtrasRevision: 0
+    property string companionExtrasNotice: ""
+    readonly property var companionProfile: {
+        void pane.companionExtrasRevision
+        return !shell.privateWindow && typeof companionExtras !== "undefined" && companionExtras && workspace.selectedCompanion
+            ? companionExtras.profile(workspace.selectedCompanion)
+            : ({ name: "", badge: "", color: "", files: [] })
+    }
     readonly property bool running: phase !== "idle"
     readonly property bool ready: !running && !backend.busy && !researchGroup.busy
     readonly property bool canSwitchChat: !running || (!shell.privateWindow && phase === "delegated")
@@ -71,6 +80,27 @@ Rectangle {
     readonly property var savedPlan: !shell.privateWindow && chatId
         ? workspace.savedDelegations.find(entry => entry.chatId === chatId) || null : null
 
+    function activeModelOptions() {
+        return typeof modelPrefs !== "undefined" && modelPrefs ? modelPrefs.effectiveOptions(chatId) : ({})
+    }
+
+    function activeModelLabel() {
+        void pane.modelPrefsRevision
+        const catalogModels = typeof codexCatalog !== "undefined" && codexCatalog ? codexCatalog.models : []
+        void catalogModels
+        const opts = activeModelOptions()
+        if (!opts.model && !opts.effort)
+            return qsTr("Model")
+        const resolved = typeof codexCatalog !== "undefined" && codexCatalog ? codexCatalog.resolveSelection(opts) : null
+        const modelName = resolved?.modelLabel || opts.model || qsTr("Codex default")
+        return opts.effort ? modelName + " · " + (resolved?.effortLabel || opts.effort) : modelName
+    }
+
+    function openModelPicker(preferChatScope = true) {
+        if (typeof modelPrefs !== "undefined" && modelPrefs && typeof codexCatalog !== "undefined" && codexCatalog)
+            modelPickerDialog.showFor(chatId, preferChatScope)
+    }
+
     function persistDraft() {
         draftTimer.stop()
         if (shell.privateWindow || (!chatId && !prompt.text.trim()))
@@ -80,6 +110,8 @@ Rectangle {
             status = qsTr("Could not save this chat to the profile.")
             return
         }
+        if (workspace.selectedCompanion)
+            chatHistory.setCompanion(id, workspace.selectedCompanion)
         if (id !== chatId) {
             chatId = id
             chatHistory.select(id)
@@ -140,6 +172,28 @@ Rectangle {
         if (chatId === id)
             openChat("", false)
         delete heldFollowups[id]
+    }
+
+    function clearActiveChatAfterReset() {
+        draftTimer.stop()
+        heldFollowups = {}
+        followups = []
+        sendingFollowups = false
+        chatId = ""
+        chatTitle = ""
+        conversation = []
+        phase = "idle"
+        goal = ""
+        resultText = ""
+        status = ""
+        trace = []
+        suggestedUrl = ""
+        suggestedFind = ""
+        workflowMode = ""
+        attachedPages = []
+        loadingChat = true
+        prompt.text = ""
+        loadingChat = false
     }
 
     function startNewChat() {
@@ -515,6 +569,11 @@ Rectangle {
         runMemoryOwner = request.memoryOwner || ""
         runMemory = runUsesMemory ? workspace.memoryContext(runMemoryOwner) : ""
         runSources = request.sources
+        if (!shell.privateWindow && typeof companionExtras !== "undefined" && companionExtras && runMemoryOwner) {
+            const filesText = companionExtras.filesContext(runMemoryOwner)
+            if (filesText)
+                runSources = [{ name: runMemoryOwner, page: "", text: filesText }, ...runSources]
+        }
         visiblePagesToRead = request.visiblePages
         taskTab = request.tabId
         trace = []
@@ -554,6 +613,7 @@ Rectangle {
         phase = "delegated"
         run.requestedMode = requestMode
         run.browserPermissions = runPermissions
+        run.modelOptions = activeModelOptions()
         if (proposed) {
             run.setContext(goal, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
             run.presentPlan(proposed.summary, proposed.assignments)
@@ -577,6 +637,7 @@ Rectangle {
         }
         sendingFollowups = false
         run.planId = plan.planId
+        run.modelOptions = activeModelOptions()
         goal = plan.goal
         mode = "delegate"
         requestMode = run.requestedMode
@@ -750,11 +811,12 @@ Rectangle {
     }
 
     function askModel(data) {
+        const modelOpts = activeModelOptions()
         if (mode === "research") {
             phase = "research"
             snapshot = data
             status = qsTr("Researching primary and independent sources…")
-            researchGroup.start(goal, previousTurns(), runInstructions, chatId)
+            researchGroup.start(goal, previousTurns(), runInstructions, chatId, modelOpts)
             return
         }
         phase = "thinking"
@@ -765,6 +827,8 @@ Rectangle {
         backend.askWithContext({
             question: goal,
             usage_chat: chatId,
+            model: modelOpts.model || "",
+            effort: modelOpts.effort || "",
             browser_role: automatic ? "auto" : "",
             operate_tab: mode === "operate",
             result_table: mode !== "operate",
@@ -927,6 +991,8 @@ Rectangle {
         draftTimer.stop()
         const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer, prompt.text, table)
         if (id) {
+            if (runMemoryOwner || workspace.selectedCompanion)
+                chatHistory.setCompanion(id, runMemoryOwner || workspace.selectedCompanion)
             chatId = id
             chatHistory.select(id)
             chatTitle = chatHistory.chat(id).title
@@ -997,11 +1063,14 @@ Rectangle {
                 return
             pane.phase = "thinking"
             pane.status = qsTr("Comparing the research reports…")
+            const modelOpts = pane.activeModelOptions()
             backend.askWithContext({
                 question: ("Synthesize the supplied research reports for this task. "
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
                 usage_chat: pane.chatId,
                 usage_category: "research",
+                model: modelOpts.model || "",
+                effort: modelOpts.effort || "",
                 sources: [...reports, ...pane.runSources],
                 result_table: true,
                 page: pane.snapshot?.url || "",
@@ -1041,6 +1110,15 @@ Rectangle {
         }
     }
 
+    Connections {
+        target: typeof modelPrefs !== "undefined" ? modelPrefs : null
+        function onChanged() { pane.modelPrefsRevision++ }
+    }
+    Connections {
+        target: typeof companionExtras !== "undefined" ? companionExtras : null
+        function onChanged() { pane.companionExtrasRevision++ }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 16
@@ -1050,6 +1128,22 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
+            Rectangle {
+                objectName: "companionAvatarBadge"
+                visible: Boolean(pane.companionProfile.badge)
+                implicitWidth: 28
+                implicitHeight: 28
+                radius: 14
+                color: pane.companionProfile.color || theme.accent
+                Label {
+                    anchors.centerIn: parent
+                    text: pane.companionProfile.badge || ""
+                    textFormat: Text.PlainText
+                    color: "#ffffff"
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 text: workspace.selectedCompanion || qsTr("Companion")
@@ -1146,6 +1240,11 @@ Rectangle {
                         objectName: "openBrowserActionPermissions"
                         text: qsTr("Browser permissions")
                         onTriggered: shell.openBrowserPermissions(pane.running)
+                    }
+                    MenuItem {
+                        objectName: "openModelPickerMenu"
+                        text: qsTr("Model and reasoning…")
+                        onTriggered: pane.openModelPicker(true)
                     }
                 }
             }
@@ -1484,6 +1583,11 @@ Rectangle {
                 text: qsTr("Permissions")
                 onClicked: shell.openBrowserPermissions(pane.running)
             }
+            ToolButton {
+                objectName: "modelPickerButton"
+                text: pane.activeModelLabel()
+                onClicked: pane.openModelPicker(true)
+            }
             Button {
                 objectName: "queueFollowup"
                 text: qsTr("Queue follow-up")
@@ -1527,6 +1631,15 @@ Rectangle {
         id: planReview
         shell: pane.shell
         parent: Overlay.overlay
+    }
+
+    ModelPickerDialog {
+        id: modelPickerDialog
+        parent: Overlay.overlay
+        shell: pane.shell
+        catalog: typeof codexCatalog !== "undefined" ? codexCatalog : null
+        prefs: typeof modelPrefs !== "undefined" ? modelPrefs : null
+        privateWindow: pane.shell.privateWindow
     }
 
     Dialog {
@@ -1678,8 +1791,102 @@ Rectangle {
                     companionDialog.close()
                 }
             }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: Boolean(workspace.selectedCompanion) && typeof companionExtras !== "undefined" && Boolean(companionExtras)
+                spacing: 6
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Avatar and reference files")
+                    font.weight: Font.DemiBold
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: companionBadgeField
+                        objectName: "companionBadgeField"
+                        Layout.preferredWidth: 80
+                        maximumLength: 8
+                        placeholderText: qsTr("Badge")
+                        text: pane.companionProfile.badge || ""
+                    }
+                    TextField {
+                        id: companionColorField
+                        objectName: "companionColorField"
+                        Layout.fillWidth: true
+                        maximumLength: 7
+                        placeholderText: "#638fdb"
+                        text: pane.companionProfile.color || ""
+                    }
+                    Button {
+                        objectName: "saveCompanionAvatar"
+                        text: qsTr("Save avatar")
+                        onClicked: {
+                            if (companionExtras.setAvatar(workspace.selectedCompanion,
+                                    companionBadgeField.text, companionColorField.text || "#638fdb")) {
+                                pane.companionExtrasNotice = qsTr("Companion avatar saved.")
+                            } else {
+                                pane.companionExtrasNotice = qsTr("Use up to 4 characters and a #RRGGBB color.")
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: companionFilePathField
+                        objectName: "companionFilePathField"
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Local file or folder path")
+                    }
+                    Button {
+                        objectName: "addCompanionFile"
+                        text: qsTr("Add file")
+                        enabled: Boolean(companionFilePathField.text.trim())
+                        onClicked: {
+                            const raw = companionFilePathField.text.trim()
+                            const url = raw.startsWith("file://") ? raw : "file://" + raw
+                            const res = companionExtras.addFile(workspace.selectedCompanion, url)
+                            if (res.ok) {
+                                companionFilePathField.clear()
+                                pane.companionExtrasNotice = ""
+                            } else {
+                                pane.companionExtrasNotice = res.error || qsTr("Could not attach reference file.")
+                            }
+                        }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: Boolean(pane.companionExtrasNotice)
+                    text: pane.companionExtrasNotice
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                Repeater {
+                    model: pane.companionProfile.files || []
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.name
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                        }
+                        ToolButton {
+                            text: "×"
+                            Accessible.name: qsTr("Remove reference file")
+                            onClicked: companionExtras.removeFile(workspace.selectedCompanion, modelData.id)
+                        }
+                    }
+                }
+            }
         }
-        onOpened: companionChoices.currentIndex = Math.max(0, companionChoices.indexOfValue(workspace.selectedCompanion))
+        onOpened: {
+            companionChoices.currentIndex = Math.max(0, companionChoices.indexOfValue(workspace.selectedCompanion))
+            pane.companionExtrasNotice = ""
+        }
     }
 
     Dialog {

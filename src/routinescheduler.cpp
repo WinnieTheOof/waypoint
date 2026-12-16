@@ -1,8 +1,12 @@
 #include "routinescheduler.h"
+#include "chathistory.h"
+#include "modelprefs.h"
 #include "workspace.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QUuid>
 #include <algorithm>
 #include <limits>
@@ -28,12 +32,18 @@ RoutineScheduler::RoutineScheduler(Workspace &store, const QString &path, bool a
             return;
         const auto row = entries[index].toMap();
         const auto question = row.value("question").toString();
-        synthesis.askWithContext({
+        const auto modelOpts = modelPrefs ? modelPrefs->defaults() : QVariantMap{};
+        QJsonObject request{
             {"question", "Write a concise routine report from this supplied research. Cite sources, "
                          "mention uncertainty, and distinguish confirmed facts.\n\n" + question},
             {"sources", reports},
             {"user_instructions", row.value("instructions").toString()}
-        });
+        };
+        if (const auto model = modelOpts.value("model").toString(); !model.isEmpty())
+            request["model"] = model;
+        if (const auto effort = modelOpts.value("effort").toString(); !effort.isEmpty())
+            request["effort"] = effort;
+        synthesis.askWithContext(request);
     });
     connect(&synthesis, &Backend::completed, this, [this] {
         if (!currentId.isEmpty())
@@ -123,6 +133,14 @@ void RoutineScheduler::stop() {
     arm();
 }
 
+void RoutineScheduler::setChatHistory(ChatHistory *history) {
+    chatHistory = history;
+}
+
+void RoutineScheduler::setModelPrefs(ModelPrefs *prefs) {
+    modelPrefs = prefs;
+}
+
 bool RoutineScheduler::persist() {
     settings.setValue("routines", entries);
     settings.sync();
@@ -188,7 +206,8 @@ void RoutineScheduler::start(qsizetype index, bool scheduled) {
         emit changed();
         return;
     }
-    research.start(row.value("question").toString());
+    const auto modelOpts = modelPrefs ? modelPrefs->defaults() : QVariantMap{};
+    research.start(row.value("question").toString(), {}, row.value("instructions").toString(), {}, modelOpts);
 }
 
 void RoutineScheduler::finish(const QString &state, const QString &answer) {
@@ -196,14 +215,43 @@ void RoutineScheduler::finish(const QString &state, const QString &answer) {
     if (index < 0)
         return;
     auto row = entries[index].toMap();
+    const auto routineId = currentId;
     currentId.clear();
     row["state"] = state;
     row["last"] = QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
     entries[index] = row;
     statusMessage = state == "finished" ? tr("Saved a routine report to the library.") : answer;
-    if (state == "finished")
-        workspace.saveReport(row.value("name").toString(), answer);
-    workspace.recordRun(row.value("question").toString(), "research", state, answer);
+    QString routineChatId;
+    if (state == "finished") {
+        if (chatHistory && enabled) {
+            routineChatId = chatHistory->appendExchange({}, row.value("question").toString(), answer);
+            if (!routineChatId.isEmpty()) {
+                chatHistory->rename(routineChatId, row.value("name").toString());
+                chatHistory->markRoutine(routineChatId, routineId);
+                if (chatHistory->selected() != routineChatId)
+                    chatHistory->setUnread(routineChatId, true);
+            }
+        }
+        workspace.saveReport(row.value("name").toString(), answer, routineChatId);
+    }
+    workspace.recordRun(row.value("question").toString(), "research", state, answer, routineChatId);
     persist();
     arm();
+}
+
+void RoutineScheduler::reset() {
+    stop();
+    timer.stop();
+    entries.clear();
+    currentId.clear();
+    statusMessage.clear();
+    writingFailed = false;
+    if (enabled) {
+        const QString path = settings.fileName();
+        settings.clear();
+        settings.sync();
+        if (!path.isEmpty())
+            QFile::remove(path);
+    }
+    emit changed();
 }

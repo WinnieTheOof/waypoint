@@ -9,27 +9,37 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMimeData>
+#include <QNetworkCookie>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
+#include <QQuickWebEngineProfile>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QWebEngineCookieStore>
 #include <QWebEnginePermission>
 #include <QtTest>
 
 #include "backend.h"
+#include "browserimport.h"
+#include "browsersettings.h"
 #include "chathistory.h"
+#include "codexcatalog.h"
+#include "companionextras.h"
+#include "contentblocker.h"
 #include "documentattachments.h"
 #include "filepicker.h"
 #include "meetings.h"
+#include "modelprefs.h"
 #include "reportexport.h"
 #include "resulttable.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
+#include "sitedatamanager.h"
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
@@ -1164,9 +1174,17 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         Backend backend;
+        CodexCatalog codexCatalog;
+        ModelPrefs modelPrefs(dir.path(), false);
+        BrowserSettings browserSettings(dir.path(), false);
+        BrowserImport browserImport;
+        ContentBlocker contentBlocker(dir.path(), false);
+        SiteDataManager siteDataManager(dir.path(), false);
+        CompanionExtras companionExtras(dir.path(), false);
         ResearchGroup researchGroup;
 
         Workspace workspace(dir.filePath("workspace.ini"));
+        workspace.setBrowserSettings(&browserSettings);
         connect(&backend, &Backend::tokenUsage, &workspace, &Workspace::recordTokenUsage);
         connect(&researchGroup, &ResearchGroup::tokenUsage, &workspace, &Workspace::recordTokenUsage);
         DocumentAttachments documentAttachments(workspace);
@@ -1183,6 +1201,15 @@ private slots:
         ChatHistory chatHistory(chatsPath, true);
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
         Meetings meetings(workspace, dir.filePath("meetings"), true);
+        siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
+        siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("companions"), [&companionExtras] { companionExtras.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&workspace] { workspace.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&routines] { routines.reset(); });
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -1191,10 +1218,18 @@ private slots:
         });
         const auto configureWindow = [&](QQmlApplicationEngine &target, Workspace &store, ChatHistory &chats,
                                          const QString &profile) {
+            store.setBrowserSettings(&browserSettings);
             auto *context = target.rootContext();
             context->setContextProperty("translator", &translator);
             context->setContextProperty("theme", &theme);
             context->setContextProperty("backend", &backend);
+            context->setContextProperty("codexCatalog", &codexCatalog);
+            context->setContextProperty("modelPrefs", &modelPrefs);
+            context->setContextProperty("browserSettings", &browserSettings);
+            context->setContextProperty("browserImport", &browserImport);
+            context->setContextProperty("contentBlocker", &contentBlocker);
+            context->setContextProperty("siteDataManager", &siteDataManager);
+            context->setContextProperty("companionExtras", &companionExtras);
             context->setContextProperty("researchGroup", &researchGroup);
             context->setContextProperty("workspace", &store);
             context->setContextProperty("documentAttachments", &documentAttachments);
@@ -1205,6 +1240,7 @@ private slots:
             context->setContextProperty("meetings", &meetings);
             context->setContextProperty("privateSession", false);
             context->setContextProperty("profileName", profile);
+            context->setContextProperty("profileDirectory", dir.path());
             context->setContextProperty("startupPages", QStringList());
         };
         configureWindow(engine, workspace, chatHistory, QDir(dir.path()).dirName());
@@ -3089,6 +3125,39 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(resetPermission, "click"));
         QTRY_COMPARE(permissionList->property("count").toInt(), 0);
         QVERIFY(restoredWorkspace.sitePermission(permissionSite, location).isEmpty());
+
+        // Verify Privacy pane accurately labels cookie clearing and clears cookies on the live WebEngine profile.
+        const QVariant privacyAddress("waypoint://settings/privacy");
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, privacyAddress)));
+        auto *privacyPane = item(restoredWindow->contentItem(), "privacyPane");
+        QTRY_VERIFY(privacyPane && privacyPane->isVisible());
+        auto *clearCookiesCheck = item(privacyPane, "clearCookiesCheck");
+        QVERIFY(clearCookiesCheck);
+        QCOMPARE(clearCookiesCheck->property("text").toString(), QStringLiteral("Cookies"));
+        auto *clearBrowsingDataButton = item(privacyPane, "clearBrowsingDataButton");
+        QVERIFY(clearBrowsingDataButton);
+
+        auto *liveProfile = restoredWindow->findChild<QQuickWebEngineProfile *>(QStringLiteral("regularProfile"));
+        QVERIFY(liveProfile);
+        auto *cookieStore = liveProfile->cookieStore();
+        QVERIFY(cookieStore);
+        const auto hasTestCookie = [](const QSignalSpy &spy) {
+            for (const QList<QVariant> &args : spy) {
+                if (!args.isEmpty() && args.first().value<QNetworkCookie>().name() == QByteArrayLiteral("waypoint_clear_test"))
+                    return true;
+            }
+            return false;
+        };
+        QSignalSpy cookieAddedSpy(cookieStore, &QWebEngineCookieStore::cookieAdded);
+        QSignalSpy cookieRemovedSpy(cookieStore, &QWebEngineCookieStore::cookieRemoved);
+        cookieStore->loadAllCookies();
+        QNetworkCookie testCookie(QByteArrayLiteral("waypoint_clear_test"), QByteArrayLiteral("1"));
+        testCookie.setDomain(QStringLiteral("example.com"));
+        testCookie.setPath(QStringLiteral("/"));
+        cookieStore->setCookie(testCookie, QUrl(QStringLiteral("https://example.com/")));
+        QTRY_VERIFY_WITH_TIMEOUT(hasTestCookie(cookieAddedSpy), 5000);
+        QVERIFY(QMetaObject::invokeMethod(clearBrowsingDataButton, "click"));
+        QTRY_VERIFY_WITH_TIMEOUT(hasTestCookie(cookieRemovedSpy), 5000);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

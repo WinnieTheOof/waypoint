@@ -3,7 +3,11 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLatin1String>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QtGlobal>
+#include <utility>
 
 namespace {
 const QRegularExpression modelId(R"(\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}\z)");
@@ -67,9 +71,118 @@ void CodexCatalog::refresh() {
     process.setProcessEnvironment(environment);
     process.setWorkingDirectory(directory.path());
     process.setStandardErrorFile(QProcess::nullDevice());
-    timeout.start(15000);
+    timeout.start(timeoutMs);
     process.start("codex", {"app-server", "--listen", "stdio://", "-c", "model_provider=\"openai\"",
         "-c", "sandbox_mode=\"read-only\"", "-c", "mcp_servers={}", "--disable", "plugins", "--disable", "shell_tool"});
+}
+
+QString CodexCatalog::defaultModelId() const {
+    for (const auto &entry : available) {
+        const auto row = entry.toMap();
+        if (row.value("default").toBool())
+            return row.value("id").toString();
+    }
+    return available.isEmpty() ? QString() : available.constFirst().toMap().value("id").toString();
+}
+
+QVariantMap CodexCatalog::modelInfo(const QString &modelId) const {
+    if (modelId.isEmpty())
+        return {};
+    for (const auto &entry : available) {
+        const auto row = entry.toMap();
+        if (row.value("id").toString() == modelId)
+            return row;
+    }
+    return {};
+}
+
+QVariantList CodexCatalog::effortsForModel(const QString &modelId) const {
+    const auto target = modelId.isEmpty() ? defaultModelId() : modelId;
+    return modelInfo(target).value("efforts").toList();
+}
+
+QVariantMap CodexCatalog::resolveSelection(const QVariantMap &saved) const {
+    const auto effortLabel = [](const QString &id) -> QString {
+        if (id.isEmpty())
+            return tr("Default");
+        if (id == QLatin1String("minimal"))
+            return tr("Minimal");
+        if (id == QLatin1String("low"))
+            return tr("Low");
+        if (id == QLatin1String("medium"))
+            return tr("Medium");
+        if (id == QLatin1String("high"))
+            return tr("High");
+        if (id == QLatin1String("xhigh"))
+            return tr("Extra high");
+        return id;
+    };
+
+    const auto rawModel = saved.value("model").toString();
+    const auto rawEffort = saved.value("effort").toString();
+    const auto normalized = normalizeModelOptions(saved);
+    const auto savedModel = normalized.value("model").toString();
+    const auto savedEffort = normalized.value("effort").toString();
+    const bool rawInvalid = (!rawModel.isEmpty() && savedModel.isEmpty())
+        || (!rawEffort.isEmpty() && savedEffort.isEmpty());
+
+    if (available.isEmpty()) {
+        const bool isDefault = savedModel.isEmpty() && savedEffort.isEmpty();
+        return {
+            {"model", savedModel},
+            {"effort", savedEffort},
+            {"modelLabel", savedModel.isEmpty() ? tr("Codex default") : savedModel},
+            {"effortLabel", effortLabel(savedEffort)},
+            {"valid", !rawInvalid && isDefault}
+        };
+    }
+
+    QString resolvedModel;
+    QString resolvedModelLabel = tr("Codex default");
+    bool modelValid = true;
+    if (!savedModel.isEmpty()) {
+        const auto info = modelInfo(savedModel);
+        if (!info.isEmpty()) {
+            resolvedModel = savedModel;
+            const auto label = info.value("label").toString();
+            resolvedModelLabel = label.isEmpty() ? savedModel : label;
+        } else {
+            modelValid = false;
+        }
+    }
+
+    QString resolvedEffort;
+    bool effortValid = true;
+    if (!savedEffort.isEmpty()) {
+        if (!modelValid) {
+            effortValid = false;
+        } else {
+            const auto supported = effortsForModel(resolvedModel);
+            bool found = false;
+            for (const auto &entry : supported) {
+                if (entry.toMap().value("id").toString() == savedEffort) {
+                    found = true;
+                    break;
+                }
+            }
+            if (found)
+                resolvedEffort = savedEffort;
+            else
+                effortValid = false;
+        }
+    }
+
+    return {
+        {"model", resolvedModel},
+        {"effort", resolvedEffort},
+        {"modelLabel", resolvedModelLabel},
+        {"effortLabel", effortLabel(resolvedEffort)},
+        {"valid", !rawInvalid && modelValid && effortValid}
+    };
+}
+
+void CodexCatalog::setTimeoutMs(int milliseconds) {
+    timeoutMs = qBound(50, milliseconds, 120000);
 }
 
 void CodexCatalog::send(const QJsonObject &message) {
@@ -129,7 +242,10 @@ void CodexCatalog::receive(const QJsonObject &reply) {
             if (effortId.match(id).hasMatch())
                 efforts.append(QVariantMap{{"id", id}, {"description", option.value("description").toString().left(300)}});
         }
-        discovered.append(QVariantMap{{"id", model}, {"label", row.value("displayName").toString(model).left(120)},
+        auto label = row.value("displayName").toString().trimmed().left(120);
+        if (label.isEmpty())
+            label = model;
+        discovered.append(QVariantMap{{"id", model}, {"label", label},
             {"default", row.value("isDefault").toBool()}, {"efforts", efforts}});
     }
     const auto cursor = result.value("nextCursor").toString();

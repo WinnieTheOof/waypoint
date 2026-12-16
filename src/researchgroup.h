@@ -1,8 +1,10 @@
 #pragma once
 
 #include "backend.h"
-#include <QObject>
 #include <QJsonArray>
+#include <QObject>
+#include <QString>
+#include <QVariantMap>
 
 class ResearchGroup : public QObject {
     Q_OBJECT
@@ -14,7 +16,8 @@ public:
     int completedCount() const { return int(primaryDone) + int(independentDone); }
 
     Q_INVOKABLE void start(const QString &question, const QString &previousTurns = {},
-                           const QString &instructions = {}, const QString &chatId = {});
+                           const QString &instructions = {}, const QString &chatId = {},
+                           const QVariantMap &modelOptions = {});
     Q_INVOKABLE void stop();
 
 signals:

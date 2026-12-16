@@ -135,6 +135,28 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function openSettings(section = "") {
+        libraryMode = "settings"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("settings")
+        settingsPane.initialSection = section || ""
+        libraryVisible = true
+        if (section)
+            settingsPane.openSection(section)
+    }
+
+    function openPrivacy() {
+        libraryMode = "privacy"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("privacy")
+        libraryVisible = true
+    }
+
+    function configuredShortcut(action, fallback) {
+        return typeof browserSettings !== "undefined" && browserSettings && browserSettings.shortcuts[action]
+            ? browserSettings.shortcuts[action] : fallback
+    }
+
     function sitePermissionLabel(type) {
         switch (type) {
         case WebEnginePermission.MediaAudioCapture: return qsTr("Microphone")
@@ -406,6 +428,7 @@ ApplicationWindow {
     ListModel { id: tabs }
     WebEngineProfile {
         id: regularProfile
+        objectName: "regularProfile"
         offTheRecord: win.privateWindow
         storageName: "Waypoint-" + profileName
         persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
@@ -784,6 +807,27 @@ ApplicationWindow {
             openSkills()
             return
         }
+        if (address === "waypoint://settings") {
+            openSettings("")
+            return
+        }
+        if (address === "waypoint://settings/import") {
+            openSettings("import")
+            return
+        }
+        if (address === "waypoint://settings/privacy") {
+            openPrivacy()
+            return
+        }
+        if (address === "waypoint://settings/models") {
+            companionVisible = true
+            companion.openModelPicker(false)
+            return
+        }
+        if (address === "waypoint://chats") {
+            openChats()
+            return
+        }
         const url = workspace.destination(value)
         if (!workspace.isWebUrl(url)) {
             addressField.selectAll()
@@ -801,15 +845,24 @@ ApplicationWindow {
         }
     }
     Component.onCompleted: {
-        const restored = privateWindow ? [] : workspace.sessionTabs
+        if (typeof contentBlocker !== "undefined" && contentBlocker) {
+            contentBlocker.attachToProfile(regularProfile)
+            contentBlocker.attachToProfile(workerProfile)
+        }
+        const startupBehavior = !privateWindow && typeof browserSettings !== "undefined" && browserSettings
+            ? browserSettings.startupBehavior : "restore"
+        const restored = privateWindow || startupBehavior !== "restore" ? [] : workspace.sessionTabs
         for (const tab of restored) {
             const owner = tab.ownerChat && chatHistory.chat(tab.ownerChat).id ? tab.ownerChat : ""
             openTab(tab.url, false, null, "", false, tab.pinned, tab.group, owner)
         }
         for (const address of startupPages)
             openTab(workspace.destination(address), true, null)
-        if (!tabs.count)
-            openTab("", true, null)
+        if (!tabs.count) {
+            const home = startupBehavior === "homepage" && typeof browserSettings !== "undefined" && browserSettings
+                ? browserSettings.homepage : ""
+            openTab(home, true, null)
+        }
         if (!startupPages.length && firstTabFor("") >= 0)
             activeIndex = firstTabFor("")
         if (activeOwner)
@@ -829,7 +882,7 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequence: "Ctrl+L"
+        sequence: win.configuredShortcut("addressBar", "Ctrl+L")
         onActivated: {
             if (!win.browserVisible)
                 win.showRegularTab()
@@ -837,8 +890,8 @@ ApplicationWindow {
             addressField.selectAll()
         }
     }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.browserVisible && tabs.count > 1; onActivated: win.toggleSplit() }
-    Shortcut { sequence: "Ctrl+J"; onActivated: win.toggleCompanion() }
+    Shortcut { sequence: win.configuredShortcut("split", "Ctrl+Shift+S"); enabled: win.browserVisible && tabs.count > 1; onActivated: win.toggleSplit() }
+    Shortcut { sequence: win.configuredShortcut("companion", "Ctrl+J"); onActivated: win.toggleCompanion() }
     Shortcut { sequence: "Ctrl+E"; enabled: chatTabsRow.visible; onActivated: win.toggleChatPages() }
     Shortcut {
         sequence: "Ctrl+Shift+E"
@@ -846,12 +899,14 @@ ApplicationWindow {
             && win.activeOwner === companion.chatId
         onActivated: win.toggleWidePages()
     }
-    Shortcut { sequence: "Ctrl+Shift+J"; enabled: !win.privateWindow; onActivated: win.openChats() }
-    Shortcut { sequence: "Ctrl+Shift+Y"; onActivated: win.openDownloads(false) }
-    Shortcut { sequence: "Ctrl+Shift+M"; onActivated: win.openMeetings() }
-    Shortcut { sequence: "Ctrl+T"; onActivated: win.openTab("", true, null) }
+    Shortcut { sequence: win.configuredShortcut("chats", "Ctrl+Shift+J"); enabled: !win.privateWindow; onActivated: win.openChats() }
+    Shortcut { sequence: win.configuredShortcut("downloads", "Ctrl+Shift+Y"); onActivated: win.openDownloads(false) }
+    Shortcut { sequence: win.configuredShortcut("meetings", "Ctrl+Shift+M"); onActivated: win.openMeetings() }
+    Shortcut { sequence: win.configuredShortcut("universalSearch", "Ctrl+K"); onActivated: universalSearch.openSearch() }
+    Shortcut { sequence: win.configuredShortcut("settings", "Ctrl+,"); onActivated: win.openSettings("") }
+    Shortcut { sequence: win.configuredShortcut("newTab", "Ctrl+T"); onActivated: win.openTab("", true, null) }
     Shortcut {
-        sequence: "Ctrl+W"
+        sequence: win.configuredShortcut("closeTab", "Ctrl+W")
         onActivated: {
             if (win.libraryVisible)
                 win.libraryVisible = false
@@ -862,7 +917,7 @@ ApplicationWindow {
         }
     }
     Shortcut {
-        sequence: "Ctrl+Shift+T"
+        sequence: win.configuredShortcut("reopenTab", "Ctrl+Shift+T")
         enabled: win.closedTabs.length > 0
         onActivated: {
             const tab = win.closedTabs[win.closedTabs.length - 1]
@@ -873,12 +928,41 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut { sequence: "Ctrl+R"; enabled: win.page !== null; onActivated: win.page.reload() }
-    Shortcut { sequence: "Ctrl+F"; enabled: win.page !== null; onActivated: { findBar.visible = true; findField.forceActiveFocus() } }
+    Shortcut { sequence: win.configuredShortcut("reload", "Ctrl+R"); enabled: win.page !== null; onActivated: win.page.reload() }
+    Shortcut { sequence: win.configuredShortcut("find", "Ctrl+F"); enabled: win.page !== null; onActivated: { findBar.visible = true; findField.forceActiveFocus() } }
     Shortcut { sequence: "Alt+Left"; enabled: win.page?.canGoBack ?? false; onActivated: win.page.goBack() }
     Shortcut { sequence: "Alt+Right"; enabled: win.page?.canGoForward ?? false; onActivated: win.page.goForward() }
-    Shortcut { sequence: "Ctrl+D"; enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
+    Shortcut { sequence: win.configuredShortcut("bookmark", "Ctrl+D"); enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.browserVisible && tabs.count > 1; onActivated: win.nextVisibleTab() }
+
+    UniversalSearchDialog {
+        id: universalSearch
+        shell: win
+        tabsModel: tabs
+        privateWindow: win.privateWindow
+        onActivateResult: function(kind, payload) {
+            if (kind === "tab") {
+                const idx = win.tabIndex(payload.tabId)
+                if (idx >= 0) {
+                    win.libraryVisible = false
+                    win.selectIndex(idx)
+                }
+            } else if (kind === "chat") {
+                win.resumeChat(payload.id)
+            } else if (kind === "url") {
+                win.openTab(payload.url, true, null)
+            } else if (kind === "report") {
+                win.libraryMode = "reports"
+                librarySection.currentIndex = librarySection.indexOfValue("reports")
+                win.selectedReport = payload
+                win.libraryVisible = true
+            } else if (kind === "skill") {
+                win.useSkill(payload)
+            } else if (kind === "route") {
+                win.navigate(payload.route)
+            }
+        }
+    }
 
     Dialog {
         id: permissionDialog
@@ -1169,6 +1253,7 @@ ApplicationWindow {
                     onClicked: workspace.toggleBookmark(win.page.url, win.page.title)
                 }
                 ToolButton { text: qsTr("Library"); onClicked: win.libraryVisible = !win.libraryVisible }
+                ToolButton { objectName: "openSettingsButton"; text: qsTr("Settings"); onClicked: win.openSettings("") }
                 ToolButton { text: qsTr("Companion"); highlighted: win.companionVisible; onClicked: win.toggleCompanion() }
             }
 
@@ -1306,7 +1391,9 @@ ApplicationWindow {
                                 { label: qsTr("Task history"), key: "runs" },
                                 { label: qsTr("Routines"), key: "routines" },
                                 { label: qsTr("Meetings"), key: "meetings" },
-                                { label: qsTr("Downloads"), key: "downloads" }
+                                { label: qsTr("Downloads"), key: "downloads" },
+                                { label: qsTr("Settings"), key: "settings" },
+                                { label: qsTr("Privacy"), key: "privacy" }
                             ].filter(entry => !win.privateWindow || entry.key !== "workflows").concat(win.privateWindow ? [] : [
                                 { label: qsTr("Chats"), key: "chats" },
                                 { label: qsTr("Site permissions"), key: "permissions" },
@@ -1391,6 +1478,61 @@ ApplicationWindow {
                         privateWindow: win.privateWindow
                         onStatusChanged: function(message) { win.browserStatus = message }
                     }
+                    SettingsPane {
+                        id: settingsPane
+                        objectName: "settingsPane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.libraryMode === "settings"
+                        privateWindow: win.privateWindow
+                        shell: win
+                        onImportRequested: function(bookmarks, history) {
+                            workspace.importBookmarks(bookmarks)
+                            workspace.importHistory(history)
+                        }
+                        onNavigateRequested: function(route) { win.navigate(route) }
+                        onStatusChanged: function(message) { win.browserStatus = message }
+                    }
+                    PrivacyPane {
+                        id: privacyPane
+                        objectName: "privacyPane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.libraryMode === "privacy"
+                        privateWindow: win.privateWindow
+                        profileDir: win.privateWindow ? "" : (typeof profileDirectory !== "undefined" ? profileDirectory : "")
+                        onClearRequested: function(options) {
+                            if (typeof siteDataManager !== "undefined" && siteDataManager) {
+                                siteDataManager.clearWebEngineData(
+                                    regularProfile,
+                                    Boolean(options.httpCache),
+                                    Boolean(options.cookies),
+                                    Boolean(options.visitedLinks))
+                            }
+                            if (options.history && !win.privateWindow)
+                                workspace.clearHistory()
+                            if (options.sitePermissions && !win.privateWindow)
+                                workspace.clearSitePermissions()
+                            if (options.downloadHistory && !win.privateWindow)
+                                workspace.clearDownloadHistory()
+                        }
+                        onLocalResetCompleted: function(result) {
+                            if (!result || !result.ok)
+                                return
+                            const scopes = result.resetScopes || []
+                            const removed = result.removedPaths || []
+                            if (scopes.indexOf("chats") >= 0)
+                                companion.clearActiveChatAfterReset()
+                            if (scopes.indexOf("reports") >= 0 || scopes.indexOf("workspace") >= 0)
+                                win.selectedReport = null
+                            if ((scopes.indexOf("cache") >= 0 || removed.indexOf("cache") >= 0
+                                        || privacyPane.selectedResetScopes().cache)
+                                    && typeof siteDataManager !== "undefined" && siteDataManager) {
+                                siteDataManager.clearWebEngineData(regularProfile, true, false, false)
+                            }
+                        }
+                        onStatusChanged: function(message) { win.browserStatus = message }
+                    }
                     Label {
                         Layout.fillWidth: true
                         visible: !win.privateWindow && win.libraryMode === "permissions" && workspace.sitePermissions.length === 0
@@ -1428,7 +1570,7 @@ ApplicationWindow {
                         id: libraryFilter
                         objectName: "libraryFilter"
                         visible: !win.selectedReport &&
-                            !["routines", "meetings", "chats", "downloads", "permissions", "workflows", "memory", "usage"].includes(win.libraryMode)
+                            !["routines", "meetings", "chats", "downloads", "permissions", "workflows", "memory", "usage", "settings", "privacy"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }

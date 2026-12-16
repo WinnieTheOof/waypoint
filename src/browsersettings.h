@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
+
+class BrowserSettings : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString searchEngine READ searchEngine WRITE setSearchEngine NOTIFY changed)
+    Q_PROPERTY(QString customSearchUrl READ customSearchUrl WRITE setCustomSearchUrl NOTIFY changed)
+    Q_PROPERTY(QString customSearchUrlError READ customSearchUrlError NOTIFY changed)
+    Q_PROPERTY(QVariantList searchEngines READ searchEngines CONSTANT)
+    Q_PROPERTY(QString startupBehavior READ startupBehavior WRITE setStartupBehavior NOTIFY changed)
+    Q_PROPERTY(QString homepage READ homepage WRITE setHomepage NOTIFY changed)
+    Q_PROPERTY(QString homepageError READ homepageError NOTIFY changed)
+    Q_PROPERTY(QVariantMap shortcuts READ shortcuts NOTIFY changed)
+    Q_PROPERTY(QString shortcutError READ shortcutError NOTIFY changed)
+    Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
+
+public:
+    explicit BrowserSettings(const QString &profileDirectory = {}, bool privateMode = false, QObject *parent = nullptr);
+
+    QString searchEngine() const;
+    Q_INVOKABLE void setSearchEngine(const QString &engineId);
+
+    QString customSearchUrl() const;
+    Q_INVOKABLE void setCustomSearchUrl(const QString &urlTemplate);
+    QString customSearchUrlError() const;
+
+    QVariantList searchEngines() const;
+    Q_INVOKABLE QUrl searchUrl(const QString &query) const;
+
+    QString startupBehavior() const;
+    Q_INVOKABLE void setStartupBehavior(const QString &behavior);
+
+    QString homepage() const;
+    Q_INVOKABLE void setHomepage(const QString &url);
+    QString homepageError() const;
+
+    QVariantMap shortcuts() const;
+    Q_INVOKABLE QVariantList shortcutEntries() const;
+    Q_INVOKABLE QString shortcut(const QString &action) const;
+    Q_INVOKABLE bool setShortcut(const QString &action, const QString &sequence);
+    Q_INVOKABLE void resetShortcuts();
+    Q_INVOKABLE QString shortcutError() const;
+
+    Q_INVOKABLE QVariantList searchSettings(const QString &query) const;
+    Q_INVOKABLE void reset();
+
+    bool privateMode() const;
+
+signals:
+    void changed();
+
+private:
+    void loadFromDisk();
+    void persist() const;
+    static bool isValidSearchEngine(const QString &engineId);
+    static bool isValidSearchTemplate(const QString &urlTemplate);
+    static bool isValidStartupBehavior(const QString &behavior);
+    static bool isValidHomepage(const QString &url, QString *normalized = nullptr);
+    static QString normalizeShortcut(const QString &sequence);
+
+    QString m_settingsPath;
+    bool m_privateMode = false;
+    QString m_searchEngine;
+    QString m_customSearchUrl;
+    QString m_customSearchUrlError;
+    QString m_startupBehavior;
+    QString m_homepage;
+    QString m_homepageError;
+    QHash<QString, QString> m_shortcuts;
+    QString m_shortcutError;
+};
