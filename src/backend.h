@@ -17,6 +17,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString findText READ findText NOTIFY changed)
     Q_PROPERTY(QUrl proposal READ proposal NOTIFY changed)
     Q_PROPERTY(QJsonArray assignments READ assignments NOTIFY changed)
+    Q_PROPERTY(QString route READ route NOTIFY changed)
     Q_PROPERTY(QJsonObject action READ action NOTIFY changed)
     Q_PROPERTY(QVariantMap resultTable READ resultTable NOTIFY changed)
     Q_PROPERTY(bool succeeded READ succeeded NOTIFY changed)
@@ -26,6 +27,7 @@ public:
     bool busy() const { return process.state() != QProcess::NotRunning; }
     QString findText() const { return pageSearch; }
     QJsonArray assignments() const { return browserAssignments; }
+    QString route() const { return responseRoute; }
     QJsonObject action() const { return pageAction; }
     QVariantMap resultTable() const { return tableData; }
     bool succeeded() const { return validReply; }
@@ -52,6 +54,7 @@ private:
     QString pageSearch;
     QJsonObject pageAction;
     QJsonArray browserAssignments;
+    QString responseRoute;
     QVariantMap tableData;
     QSet<QString> tableSourceUrls;
     bool expectsTable = false;

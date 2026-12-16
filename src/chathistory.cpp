@@ -126,7 +126,7 @@ QString ChatHistory::saveQueue(const QString &id, const QVariantList &queue, con
         const auto request = item.toMap();
         const auto text = request.value("text").toString().trimmed().left(4000);
         const auto mode = request.value("mode").toString();
-        if (text.isEmpty() || !QStringList{"ask", "research", "delegate", "operate"}.contains(mode))
+        if (text.isEmpty() || !QStringList{"auto", "ask", "research", "delegate", "operate"}.contains(mode))
             continue;
         const bool usesPage = !request.value("pageUrl").toString().isEmpty() && (mode == "operate" || mode == "delegate");
         const bool reviewPage = request.value("reviewPage").toBool() || usesPage

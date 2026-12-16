@@ -17,10 +17,12 @@ When a page asks for a permission, Waypoint shows the site and the capability. F
 
 ## Work with the companion
 
+Describe the outcome and press **Enter** or **Send**. In the default **Auto** mode, Codex can answer from your context, propose a page action, research the public web, or draft a plan for parallel workers. Review browser actions and worker plans before they start. Use the mode picker to choose a workflow yourself. **Shift+Enter** adds a new line in the composer.
+
 - **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.
 - Use **Companion menu → Switch companion** to create or choose a named set of instructions. **Attach sources** adds page excerpts from open tabs to a question or research synthesis. The delegated workers read their assigned pages separately.
 - Type `@` and part of a tab or saved chat title in the companion composer. Use **↑** and **↓** to select a result, then **Enter** to attach an excerpt. **Esc** dismisses the picker. Tab mentions leave your current page open, and chat mentions use recent exchanges from the selected chat.
-- **Ask**, **Research**, and **Delegate across tabs** include an excerpt of the visible browser page by default in regular profiles. In split view the same control includes both visible pages. Clear **Include the visible page** or **Include both visible pages** to send only the sources you attach. Private windows start with this control cleared. **Operate** reads the page it is working on and can inspect other tabs you approve.
+- **Auto**, **Ask**, **Research**, and **Delegate across tabs** include an excerpt of the visible browser page by default in regular profiles. In split view the same control includes both visible pages. Clear **Include the visible page** or **Include both visible pages** to send only the sources you attach. Private windows start with this control cleared. Choosing **Operate** explicitly gives the companion access to its starting page. It can inspect additional tabs you approve.
 - To send a passage, select it in the page, open **Attach sources**, choose the tab, and click **Attach selected text**. Clear the visible-page control to use the selected passage as its page context.
 - In **Attach sources**, choose **Choose files…** or drop UTF-8 text files and PDFs onto the drop area. The chooser uses the Linux desktop portal. Waypoint includes the filename and up to 4,000 characters from each document when you send the message. PDF extraction uses `pdftotext` from Poppler (`poppler` on Arch and `poppler-utils` on Debian). It reads the first 12 pages of PDFs up to 32 MB. Attach text-based PDFs for this workflow.
 - **Delegate across tabs** asks Codex to split a goal into two or three assignments. Review the starting addresses and select **Start workers**. Each worker opens a separate tab, reads up to three live pages on its approved site, and sends findings to a final comparison turn. Workers can request approval to use a search field, dropdown, button, or scroll. They use a temporary guest profile by default. Choose **Use this profile’s site sign-ins** in the plan review to let this run read pages using your existing browser session. Select a worker in the companion to see its tab. This runs multiple Codex turns and uses the signed-in account’s allowance.
@@ -131,6 +133,8 @@ Set `WAYPOINT_LIVE_WORKER_CONTROLS=1` to exercise approved search, filter and bu
 Set `WAYPOINT_LIVE_PLAN_REVISION=1` to first revise the delegated plan through signed-in Codex, then run the same catalog workflow after approving it.
 
 Set `WAYPOINT_LIVE_MENTIONS=1` to check a signed-in Codex answer that uses a mentioned tab and a mentioned chat while a different tab stays open.
+
+Set `WAYPOINT_LIVE_AUTO=1` to verify that the default composer chooses a delegated plan and returns prices and source links after approval on an authenticated local catalog fixture.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

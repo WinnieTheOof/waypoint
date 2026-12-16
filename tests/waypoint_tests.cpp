@@ -1235,6 +1235,37 @@ private slots:
             "sys.excepthook = crash\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "schema = json.loads(Path(sys.argv[sys.argv.index('--output-schema') + 1]).read_text())\n"
+            "if 'route' in schema['properties']:\n"
+            "    question = input['question']\n"
+            "    reply = dict(route='answer', action=dict(kind='done', target=0, value=''),\n"
+            "                 assignments=[], result_table=None, open_url='', find_text='')\n"
+            "    if question == 'What did Alpha cost?':\n"
+            "        assert json.loads(input['previous_turns'])[-1]['text'] == 'Alpha is 79 EUR.'\n"
+            "        reply['answer'] = 'Alpha cost 79 EUR.'\n"
+            "    elif question == 'Answer without visible pages':\n"
+            "        assert not input['page_text'] and not input['page_url'] and not input['sources']\n"
+            "        reply['answer'] = 'Visible pages excluded.'\n"
+            "    elif question == 'Open the form, save marigold and return':\n"
+            "        assert 'Workflow start' in input['page_text']\n"
+            "        reply.update(route='operate', answer='Open the fixture form',\n"
+            "                     action=dict(kind='navigate', target=0, value=input['page_url'].rsplit('/', 1)[0] + '/form'))\n"
+            "    elif question == 'Open a second chat page':\n"
+            "        assert 'Beta' in input['page_text']\n"
+            "        reply.update(route='operate', answer='Inspect the open page')\n"
+            "    elif question == 'Compare two sources':\n"
+            "        reply.update(route='research', answer='Research the question')\n"
+            "    elif question == 'Run the recovered document request':\n"
+            "        assert not input['page_text'] and not input['page_url']\n"
+            "        assert input['sources'] == [dict(name='Fit note', page='', text='Recorded clearance is 42 mm.')]\n"
+            "        reply['answer'] = 'Recovered the fit note.'\n"
+            "    else:\n"
+            "        assert question == 'Delegate a catalog comparison', question\n"
+            "        home = input['page_url'].rsplit('/', 1)[0] + '/catalog'\n"
+            "        reply.update(route='delegate', answer='Catalog plan', assignments=[\n"
+            "            dict(name=name, objective='Inspect ' + name, url=home) for name in ('Alpha', 'Beta')])\n"
+            "    output.write_text(json.dumps(reply))\n"
+            "    sys.exit(0)\n"
             "if input['question'] == 'Run the recovered document request':\n"
             "    assert not input['page_text'] and not input['page_url']\n"
             "    assert input['sources'] == [dict(name='Fit note', page='', text='Recorded clearance is 42 mm.')]\n"
@@ -1413,6 +1444,7 @@ private slots:
             "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=0, value=''))))\n"
             "    sys.exit(0)\n"
             "if input['question'] in ('Delegate a catalog comparison', 'Compare member prices'):\n"
+            "    assert input['question'] != 'Delegate a catalog comparison', 'Auto already provided a plan'\n"
             "    signed_in = input['question'] == 'Compare member prices'\n"
             "    home = input['page_url'].rsplit('/', 1)[0] + ('/member-catalog' if signed_in else '/catalog')\n"
             "    objective = 'Inspect member ' if signed_in else 'Inspect '\n"
@@ -1540,7 +1572,11 @@ private slots:
         QVERIFY(includePage);
         QCOMPARE(companion->property("chatId").toString(), savedChat);
         QCOMPARE(prompt->property("text").toString(), QString("What did Alpha cost?"));
-        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        auto *modePicker = item(companion, "companionMode");
+        auto *sendMessage = item(companion, "sendCompanionMessage");
+        QVERIFY(modePicker && modePicker->property("currentValue").toString() == "auto");
+        QVERIFY(sendMessage && sendMessage->isVisible() && sendMessage->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Alpha cost 79 EUR."), 12000);
         QCOMPARE(chatHistory.chat(savedChat).value("turns").toList().size(), 4);
         QVERIFY(prompt->property("text").toString().isEmpty());
@@ -1623,7 +1659,8 @@ private slots:
         }
         QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
         prompt->setProperty("text", "Open the form, save marigold and return");
-        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("operate"))));
+        prompt->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
         for (int step = 0; step < 5; ++step) {
             QTRY_VERIFY_WITH_TIMEOUT(companion->property("phase") == "approval" || companion->property("phase") == "idle", 12000);
             QVERIFY2(companion->property("phase") == "approval", qPrintable(companion->property("status").toString()));
@@ -1652,7 +1689,7 @@ private slots:
         }
         includePage->setProperty("checked", false);
         prompt->setProperty("text", "Answer without visible pages");
-        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Visible pages excluded."), 12000);
         includePage->setProperty("checked", true);
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
@@ -1667,14 +1704,15 @@ private slots:
         QTRY_COMPARE(companion->property("sourceTab").toInt(), -1);
         QCOMPARE(companion->property("sourceMessage").toString(), QString("Page attached."));
         prompt->setProperty("text", "Compare two sources");
-        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("research"))));
+        QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Combined evidence"), 12000);
         prompt->setProperty("text", "Delegate a catalog comparison");
-        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+        QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         const auto team = [&]() { return companion->property("browserTeam").value<QObject *>(); };
         const auto teamPhase = [&]() { return team() ? team()->property("phase").toString() : QString("idle"); };
         QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
         QCOMPARE(window->property("tabCount").toInt(), 2);
+        QCOMPARE(workspace.savedDelegations().first().toMap().value("requestedMode").toString(), QString("auto"));
         QVERIFY(QMetaObject::invokeMethod(team(), "acceptPlan"));
         QElapsedTimer teamTimer;
         teamTimer.start();
@@ -1733,7 +1771,9 @@ private slots:
                 && !csvText.contains("invalid.example"));
         QVERIFY(workspace.setDownloadFolder());
         prompt->setProperty("text", "Compare member prices");
-        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+        modePicker->setProperty("currentIndex", 4);
+        QCOMPARE(modePicker->property("currentValue").toString(), QString("delegate"));
+        QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
         auto *siteSignIns = item(companion, "useWorkerSiteSignIns");
         auto *startWorkers = item(companion, "startBrowserWorkers");
@@ -1746,7 +1786,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
                                   QString("Both member prices verified."), 12000);
         QCOMPARE(window->property("tabCount").toInt(), 6);
-        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_SIGNED_IN_TABS")) {
+        modePicker->setProperty("currentIndex", 0);
+        const bool verifyAuto = qEnvironmentVariableIsSet("WAYPOINT_LIVE_AUTO");
+        if (verifyAuto || qEnvironmentVariableIsSet("WAYPOINT_LIVE_SIGNED_IN_TABS")) {
             qputenv("PATH", savedPath);
             QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
             const auto entrance = QString("http://127.0.0.1:%1/member-catalog").arg(server.serverPort());
@@ -1754,11 +1796,13 @@ private slots:
                 "Compare the member prices using this browser fixture at %1. Use two workers starting at exactly %1, "
                 "one for each named item Alpha and Beta. Follow each item link and report both actual EUR prices "
                 "with direct URLs. Include a comparison table with a numeric EUR price and one direct URL per item.").arg(entrance));
-            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+            if (verifyAuto)
+                QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
+            else
+                QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
             QElapsedTimer liveTimer;
             liveTimer.start();
-            while ((companion->property("phase") == "context" || teamPhase() == "planning")
-                   && liveTimer.elapsed() < 45000)
+            while (companion->property("phase") != "idle" && teamPhase() != "approval" && liveTimer.elapsed() < 45000)
                 QTest::qWait(50);
             QVERIFY2(teamPhase() == "approval", qPrintable(companion->property("status").toString()));
             const auto plans = team()->property("assignments").value<QJSValue>().toVariant().toList();
@@ -1788,6 +1832,8 @@ private slots:
                      qPrintable(companion->property("status").toString() + " " + liveResult
                                 + "\n" + workspace.tableText(liveTable)));
             qInfo("Signed-in Codex compared both authenticated product pages.");
+            if (verifyAuto)
+                qInfo("The composer selected delegation from the request and waited for plan review.");
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
         if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_DELEGATION")) {
@@ -2134,7 +2180,7 @@ private slots:
         QTRY_COMPARE(window->property("chatLayout").toString(), QString("pages"));
         QCOMPARE(activePage(), secondGroupView);
         prompt->setProperty("text", "Open a second chat page");
-        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("operate"))));
+        QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("approval"), 12000);
         QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 12000);
@@ -2619,7 +2665,7 @@ private slots:
 
         auto restartQueue = queueBeforeEdit;
         restartQueue.append(QVariantMap{
-            {"text", "Run the recovered document request"}, {"mode", "ask"},
+            {"text", "Run the recovered document request"}, {"mode", "auto"},
             {"sources", QVariantList{QVariantMap{{"name", "Fit note"}, {"page", ""},
                                                   {"text", "Recorded clearance is 42 mm."}}}}
         });

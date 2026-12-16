@@ -462,7 +462,7 @@ void Workspace::visit(const QUrl &url, const QString &title) {
 bool Workspace::saveWorkflow(const QString &title, const QString &goal, const QString &mode,
                              const QString &scope, const QString &id) {
     const auto name = title.trimmed().left(160);
-    if (name.isEmpty() || goal.trimmed().isEmpty() || !QStringList{"operate", "ask", "research", "delegate"}.contains(mode)
+    if (name.isEmpty() || goal.trimmed().isEmpty() || !QStringList{"auto", "operate", "ask", "research", "delegate"}.contains(mode)
             || (!scope.isEmpty() && !hasCompanion(scope)))
         return false;
     auto entries = workflows();
@@ -586,6 +586,7 @@ QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
     history.removeIf([&](const QVariant &entry) { return entry.toMap().value("planId").toString() == planId; });
     history.prepend(QVariantMap{{"planId", planId}, {"chatId", chatId}, {"goal", goal},
         {"title", goal.simplified().left(160)}, {"mode", "delegate"}, {"date", QDateTime::currentDateTime()},
+        {"requestedMode", plan.value("requestedMode").toString() == "auto" ? "auto" : "delegate"},
         {"body", plan.value("body").toString().left(42000)}, {"summary", plan.value("summary").toString().left(8000)},
         {"instructions", plan.value("instructions").toString().left(4000)},
         {"previousTurns", plan.value("previousTurns").toString().left(12000)},

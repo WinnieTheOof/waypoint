@@ -8,7 +8,7 @@ ColumnLayout {
     required property var scopes
     property var selected: null
     property string notice: ""
-    readonly property var modes: ["ask", "research", "delegate", "operate"]
+    readonly property var modes: ["ask", "research", "delegate", "operate", "auto"]
     readonly property var starters: [
         { title: qsTr("Compare products"), category: qsTr("Shopping"), mode: "delegate",
             goal: qsTr("Ask what I am buying, where I can buy it, and which constraints matter. Compare exact models and availability across the sites I approve. Show price, shipping, relevant specifications, and direct source links in a table. Mark unknown costs and explain which option best fits the constraints.") },
@@ -164,7 +164,7 @@ ColumnLayout {
                 }
                 ComboBox {
                     id: mode
-                    model: [qsTr("Ask"), qsTr("Research"), qsTr("Delegate across tabs"), qsTr("Operate")]
+                    model: [qsTr("Ask"), qsTr("Research"), qsTr("Delegate across tabs"), qsTr("Operate"), qsTr("Auto")]
                 }
             }
             ScrollView {

@@ -8,6 +8,7 @@ Item {
     required property int runKey
     visible: false
     property string phase: "idle"
+    property string requestedMode: "delegate"
     property string instructions: ""
     property string previousTurns: ""
     property bool useMemory: false
@@ -66,6 +67,7 @@ Item {
         if (busy || (plan.assignments || []).length < 2)
             return false
         setContext(plan.goal, plan.instructions, plan.previousTurns, plan.sources || [], plan.useMemory, plan.memoryOwner)
+        requestedMode = plan.requestedMode || "delegate"
         summary = plan.summary
         checkpoints = plan.assignments.map(entry => entry.checkpoint)
         assignments = plan.assignments
@@ -78,6 +80,21 @@ Item {
         return typeof entry?.name === "string" && Boolean(entry.name.trim())
             && typeof entry.objective === "string" && Boolean(entry.objective.trim())
             && typeof entry.url === "string" && entry.url.length <= 2000 && workspace.isWebUrl(entry.url)
+    }
+
+    function presentPlan(overview, entries) {
+        const proposed = Array.from(entries).filter(validAssignment).slice(0, 3)
+        if (proposed.length < 2) {
+            reject(overview)
+            return
+        }
+        assignments = proposed.map(entry => ({ name: entry.name.trim().slice(0, 80),
+            objective: entry.objective.trim().slice(0, 2400), url: entry.url }))
+        checkpoints = assignments.map(() => null)
+        summary = overview
+        phase = "approval"
+        status = qsTr("Review the starting pages before the workers begin.")
+        checkpointChanged()
     }
 
     function replacePlan(overview, entries) {
@@ -264,21 +281,7 @@ Item {
                 team.completed(coordinator.answer, coordinator.resultTable)
                 return
             }
-            const proposed = Array.from(coordinator.assignments).filter(team.validAssignment).slice(0, 3)
-            if (proposed.length < 2) {
-                team.reject(coordinator.answer)
-                return
-            }
-            team.assignments = proposed.map(entry => ({
-                name: entry.name.trim().slice(0, 80),
-                objective: entry.objective.trim().slice(0, 2400),
-                url: entry.url
-            }))
-            team.checkpoints = team.assignments.map(() => null)
-            team.summary = coordinator.answer
-            team.phase = "approval"
-            team.status = qsTr("Review the starting pages before the workers begin.")
-            team.checkpointChanged()
+            team.presentPlan(coordinator.answer, coordinator.assignments)
         }
     }
 

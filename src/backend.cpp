@@ -104,6 +104,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
             pageSearch = reply.value("find_text").toString().trimmed().left(160);
             pageAction = reply.value("action").toObject();
             browserAssignments = reply.value("assignments").toArray();
+            responseRoute = reply.value("route").toString();
             if (expectsTable) {
                 tableData = ResultTable::normalize(reply.value("result_table").toObject().toVariantMap());
                 if (restrictTableSources && !tableData.isEmpty()) {
@@ -154,23 +155,34 @@ void Backend::askWithContext(const QJsonObject &request) {
 
     const bool research = request.value("research").toBool();
     const auto browserRole = request.value("browser_role").toString();
+    const bool automatic = browserRole == "auto";
     QFile schema(directory.filePath("schema.json"));
     const QByteArray planSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"assignments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"objective":{"type":"string"},"url":{"type":"string"}},"required":["name","objective","url"],"additionalProperties":false}}},"required":["answer","assignments"],"additionalProperties":false})";
     const QByteArray actionSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","click","type","select","scroll","navigate","switch_tab"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
     const QByteArray workerSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","navigate","click","type","select","scroll","ask_user","manual_step"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
     auto outputSchema = browserRole == "plan" ? planSchema : browserRole == "worker" ? workerSchema : actionSchema;
-    expectsTable = browserRole.isEmpty() && !request.value("operate_tab").toBool() && request.value("result_table").toBool();
+    expectsTable = (automatic || browserRole.isEmpty()) && !request.value("operate_tab").toBool()
+        && request.value("result_table").toBool();
     restrictTableSources = expectsTable && request.value("table_source_urls").isArray();
     tableSourceUrls.clear();
     const auto allowedSources = request.value("table_source_urls").toArray();
-    if (expectsTable) {
-        const auto tableSchema = QJsonDocument::fromJson(R"({"anyOf":[{"type":"null"},{"type":"object","properties":{"title":{"type":"string"},"columns":{"type":"array","items":{"type":"string"}},"rows":{"type":"array","items":{"type":"object","properties":{"cells":{"type":"array","items":{"type":"string"}},"url":{"type":"string"}},"required":["cells","url"],"additionalProperties":false}}},"required":["title","columns","rows"],"additionalProperties":false}]})").object();
+    if (automatic || expectsTable) {
         auto document = QJsonDocument::fromJson(outputSchema).object();
         auto properties = document.value("properties").toObject();
-        properties["result_table"] = tableSchema;
-        document["properties"] = properties;
         auto required = document.value("required").toArray();
-        required.append("result_table");
+        if (automatic) {
+            const auto plan = QJsonDocument::fromJson(planSchema).object().value("properties").toObject();
+            properties["assignments"] = plan.value("assignments");
+            properties["route"] = QJsonObject{{"type", "string"},
+                {"enum", QJsonArray{"answer", "operate", "research", "delegate"}}};
+            required.append("assignments");
+            required.append("route");
+        }
+        if (expectsTable) {
+            properties["result_table"] = QJsonDocument::fromJson(R"({"anyOf":[{"type":"null"},{"type":"object","properties":{"title":{"type":"string"},"columns":{"type":"array","items":{"type":"string"}},"rows":{"type":"array","items":{"type":"object","properties":{"cells":{"type":"array","items":{"type":"string"}},"url":{"type":"string"}},"required":["cells","url"],"additionalProperties":false}}},"required":["title","columns","rows"],"additionalProperties":false}]})").object();
+            required.append("result_table");
+        }
+        document["properties"] = properties;
         document["required"] = required;
         outputSchema = QJsonDocument(document).toJson(QJsonDocument::Compact);
         for (const auto &source : allowedSources) {
@@ -220,7 +232,21 @@ void Backend::askWithContext(const QJsonObject &request) {
         "Propose at most one action. Use open_url for an absolute HTTP(S) destination, or find_text "
         "for an exact phrase from the current page that Waypoint should reveal. Use empty strings "
         "for unused actions. The user must approve actions. Never claim an action has happened. ";
-    if (browserRole == "plan") {
+    if (automatic) {
+        prompt += "Choose the workflow that fits the current question. For answer, reply using the available evidence or "
+                  "ask for missing information, including when a browser task lacks an essential starting point. For operate, "
+                  "use the active page's controller when the person wants to interact with the current page. If the person "
+                  "explicitly gives a destination and asks to open it first, return action.kind navigate with its absolute "
+                  "HTTP(S) URL in action.value. Otherwise use done and the app will inspect the approved starting page. "
+                  "Use delegate when complementary workers can read or investigate sites in separate tabs, including requests "
+                  "that explicitly ask for workers or comparisons across named sites. Give two or three distinct assignments "
+                  "with names, objectives and starting HTTP(S) URLs drawn from the request or the supplied relevant pages. "
+                  "Localhost addresses explicitly supplied by the user are available in their browser. The answer should "
+                  "summarize the plan. Use research for a broad search for new public information when starting sites are "
+                  "unspecified and workers reading specific sites are unnecessary. The app performs research after this reply. "
+                  "For routes other than delegate return an empty assignments array. For routes other than operate always "
+                  "use action.kind done, target 0 and an empty value. Use empty open_url and find_text for non-answer routes. ";
+    } else if (browserRole == "plan") {
         prompt += "Plan a delegated read-only browser task. Return two complementary assignments, "
                   "each with a short name, a focused objective and an HTTP(S) starting URL. "
                   "Workers use Waypoint on the user's own computer. A localhost fixture explicitly "
@@ -276,6 +302,8 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "comparable numeric columns with units in the header, and keep unavailable values blank. "
                   "Include one direct evidence URL per row when known, or use an empty URL. When table_source_urls "
                   "is present, use only those exact URLs. Keep the written answer useful alongside the table. ";
+        if (automatic)
+            prompt += "In automatic mode return a table only for the answer route. ";
     }
     if (research) {
         prompt += "Run live web searches using the user's public search terms. Check multiple independent "
@@ -301,6 +329,7 @@ void Backend::askWithContext(const QJsonObject &request) {
     pageSearch.clear();
     pageAction = {};
     browserAssignments = {};
+    responseRoute.clear();
     response.clear();
     pendingPrompt = prompt;
     timeout.start(research ? 240000 : 120000);

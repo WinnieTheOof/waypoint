@@ -20,6 +20,7 @@ Rectangle {
     property string runMemory: ""
     property string goal: ""
     property string mode: "operate"
+    property string requestMode: "auto"
     property string status: ""
     property string workflowMode: ""
     property string suggestedUrl: ""
@@ -107,6 +108,7 @@ Rectangle {
         conversation = entry.turns || []
         phase = run ? "delegated" : "idle"
         mode = run ? "delegate" : "operate"
+        requestMode = run?.requestedMode || "auto"
         goal = run ? run.goal : conversation[conversation.length - 2]?.text || ""
         resultText = run ? "" : conversation[conversation.length - 1]?.text || ""
         status = ""
@@ -400,6 +402,10 @@ Rectangle {
         startRequest(request)
     }
 
+    function sendDraft() {
+        start(workflowMode || modePicker.currentValue)
+    }
+
     function clearPrompt() {
         loadingChat = true
         prompt.clear()
@@ -409,7 +415,7 @@ Rectangle {
     }
 
     function queueFollowup(first = false) {
-        const request = draftRequest(workflowMode || mode)
+        const request = draftRequest(workflowMode || (running ? requestMode : modePicker.currentValue))
         if (!request.text || !sourcesReady)
             return
         if (!replaceFollowups(first ? [request, ...followups] : [...followups, request], ""))
@@ -494,6 +500,7 @@ Rectangle {
         generation++
         workflowMode = ""
         mode = request.mode
+        requestMode = request.mode
         goal = request.text
         runInstructions = request.instructions
         runUsesMemory = Boolean(request.useMemory) && !shell.privateWindow
@@ -526,7 +533,7 @@ Rectangle {
         }
     }
 
-    function startDelegation(address) {
+    function startDelegation(address, proposed = null) {
         if (!shell.privateWindow && !ensureSavedChat()) {
             stopWith(qsTr("Could not save this chat to the profile."))
             return
@@ -537,7 +544,13 @@ Rectangle {
             return
         }
         phase = "delegated"
-        run.start(goal, address, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
+        run.requestedMode = requestMode
+        if (proposed) {
+            run.setContext(goal, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
+            run.presentPlan(proposed.summary, proposed.assignments)
+        } else {
+            run.start(goal, address, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
+        }
     }
 
     function reviewSavedPlan(id) {
@@ -557,6 +570,7 @@ Rectangle {
         run.planId = plan.planId
         goal = plan.goal
         mode = "delegate"
+        requestMode = run.requestedMode
         trace = []
         resultText = ""
         suggestedUrl = ""
@@ -626,7 +640,7 @@ Rectangle {
         taskTab = entries[0].id
         pageRevision = entries[0].revision
         runSources = [...runSources, ...excerpts.slice(1)]
-        askModel({ url: excerpts[0].page, text: excerpts[0].text })
+        askModel({ url: excerpts[0].page, text: excerpts[0].text, name: excerpts[0].name })
     }
 
     Timer {
@@ -674,7 +688,7 @@ Rectangle {
                 recordRun("blocked", message)
             if (!prompt.text.trim()) {
                 prompt.text = goal
-                workflowMode = mode
+                workflowMode = requestMode
             }
         }
     }
@@ -725,14 +739,19 @@ Rectangle {
             return
         }
         phase = "thinking"
-        status = qsTr("Waiting for Codex…")
+        const automatic = mode === "auto"
+        if (automatic)
+            snapshot = data
+        status = automatic ? qsTr("Considering the request…") : qsTr("Waiting for Codex…")
         backend.askWithContext({
             question: goal,
+            browser_role: automatic ? "auto" : "",
             operate_tab: mode === "operate",
             result_table: mode !== "operate",
             browser_state: data && mode === "operate" ? {
                 page: data.url, text: data.text, controls: data.controls,
-                tabs: shell.tabMetadata(), steps: trace, remaining: actionLimit - trace.length
+                tabs: requestMode !== "auto" || pageRevision >= 0 ? shell.tabMetadata() : [],
+                steps: trace, remaining: actionLimit - trace.length
             } : "",
             page: data?.url || "",
             content: data && mode !== "operate" ? data.text : "",
@@ -743,8 +762,44 @@ Rectangle {
         })
     }
 
+    function routeAutomaticReply() {
+        switch (backend.route) {
+        case "answer":
+            mode = "ask"
+            return false
+        case "delegate":
+            mode = "delegate"
+            if (snapshot?.url)
+                runSources = [...runSources, { name: snapshot.name, page: snapshot.url, text: snapshot.text.slice(0, 4000) }]
+            startDelegation(snapshot?.url || "", { summary: backend.answer, assignments: backend.assignments })
+            break
+        case "research":
+            mode = "research"
+            askModel(snapshot)
+            break
+        case "operate":
+            mode = "operate"
+            if (backend.action.kind === "navigate") {
+                resultText = backend.answer
+                propose(backend.action)
+            } else if (visiblePagesToRead.length) {
+                if (contextPageMatches(visiblePagesToRead[0]))
+                    inspect()
+                else
+                    stopWith(qsTr("The page changed. Start again to review fresh controls."))
+            } else {
+                snapshot = { url: "", text: "", controls: [] }
+                askModel(snapshot)
+            }
+            break
+        default:
+            stopWith(qsTr("Codex did not choose a workflow. Try again or select a mode."))
+        }
+        return true
+    }
+
     function propose(action) {
-        let description = workspace.pageControlDescription(action, snapshot.controls)
+        let description = snapshot?.id ? workspace.pageControlDescription(action, snapshot.controls) : ""
         let address = ""
         if (action.kind === "navigate" && workspace.isWebUrl(action.value)) {
             address = action.value
@@ -773,7 +828,7 @@ Rectangle {
         phase = "acting"
         status = qsTr("Running the approved step…")
         const page = shell.tabPage(taskTab)
-        if (shell.tabIndex(taskTab) < 0 || (pageRevision !== -1 && (!page || page.revision !== pageRevision))) {
+        if (pageRevision !== -1 && (!page || !shell.canUseTab(taskTab) || page.revision !== pageRevision)) {
             stopWith(qsTr("The page changed. Start again to review fresh controls."))
             return
         }
@@ -920,6 +975,8 @@ Rectangle {
                 pane.stopWith(backend.answer)
                 return
             }
+            if (pane.mode === "auto" && pane.routeAutomaticReply())
+                return
             if (pane.mode !== "operate" || backend.action.kind === "done") {
                 if (pane.mode !== "operate") {
                     pane.suggestedUrl = String(backend.proposal)
@@ -1026,7 +1083,8 @@ Rectangle {
                         enabled: !pane.running && Boolean(pane.workflowGoal) && !shell.privateWindow
                         onTriggered: shell.openSkills({
                             title: pane.workflowGoal.split("\n")[0].slice(0, 100),
-                            goal: pane.workflowGoal, mode: pane.workflowMode || pane.mode,
+                            goal: pane.workflowGoal, mode: pane.workflowMode || (prompt.text.trim()
+                                ? modePicker.currentValue : pane.requestMode),
                             scope: workspace.selectedCompanion
                         })
                     }
@@ -1293,13 +1351,18 @@ Rectangle {
             Keys.onReturnPressed: function(event) {
                 if (event.modifiers === Qt.NoModifier && mentions.select()) {
                     event.accepted = true
-                } else if (event.modifiers & Qt.ShiftModifier
-                    || (!pane.running && (!pane.followups.length || (text.trim() && !(event.modifiers & Qt.ControlModifier))))) {
+                } else if (event.modifiers & Qt.ShiftModifier) {
                     event.accepted = false
                 } else if (text.trim()) {
-                    pane.queueFollowup(Boolean(event.modifiers & Qt.ControlModifier))
+                    const priority = Boolean(event.modifiers & Qt.ControlModifier)
+                    if (pane.running || (priority && pane.followups.length))
+                        pane.queueFollowup(priority)
+                    else
+                        pane.sendDraft()
                 } else if (pane.followups.length) {
                     pane.steer(0)
+                } else {
+                    event.accepted = false
                 }
             }
             Keys.onUpPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(-1)
@@ -1366,30 +1429,33 @@ Rectangle {
             }
         }
 
-        Button {
-            visible: !pane.running
-            text: qsTr("Delegate across tabs")
-            enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
-            onClicked: pane.start("delegate")
-        }
-
-        Button {
-            objectName: "runLoadedSkill"
-            visible: !pane.running && Boolean(pane.workflowMode)
-            enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
-            text: qsTr("Run workflow")
-            onClicked: pane.start(pane.workflowMode)
-        }
-
         RowLayout {
             visible: !pane.running
-            Button {
-                text: qsTr("Operate")
-                enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
-                onClicked: pane.start("operate")
+            Layout.fillWidth: true
+            ComboBox {
+                id: modePicker
+                objectName: "companionMode"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Companion mode")
+                textRole: "label"
+                valueRole: "mode"
+                model: [
+                    { mode: "auto", label: qsTr("Auto") },
+                    { mode: "ask", label: qsTr("Ask") },
+                    { mode: "operate", label: qsTr("Operate") },
+                    { mode: "research", label: qsTr("Research") },
+                    { mode: "delegate", label: qsTr("Delegate across tabs") }
+                ]
+                displayText: pane.workflowMode
+                    ? (model.find(entry => entry.mode === pane.workflowMode)?.label || currentText) : currentText
+                onActivated: pane.workflowMode = ""
             }
-            Button { text: qsTr("Ask"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
-            Button { text: qsTr("Research"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
+            Button {
+                objectName: pane.workflowMode ? "runLoadedSkill" : "sendCompanionMessage"
+                text: pane.workflowMode ? qsTr("Run workflow") : qsTr("Send")
+                enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
+                onClicked: pane.sendDraft()
+            }
         }
     }
 
