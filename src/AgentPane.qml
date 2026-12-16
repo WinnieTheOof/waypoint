@@ -29,6 +29,7 @@ Rectangle {
     property var attachedPages: []
     property var sourceTabs: []
     property string sourceMessage: ""
+    property bool mentionFeedback: false
     property int sourceGeneration: 0
     property int sourceTab: -1
     property var conversation: []
@@ -119,6 +120,8 @@ Rectangle {
         filePicker.cancel()
         documentAttachments.cancel()
         sourceMessage = ""
+        mentionFeedback = false
+        mentions.dismissed = ""
         attachedPages = []
         includePage.checked = !shell.privateWindow
         includeMemory.checked = !shell.privateWindow
@@ -208,7 +211,7 @@ Rectangle {
         collectPageSource(id, true)
     }
 
-    function collectPageSource(id, selectionOnly) {
+    function collectPageSource(id, selectionOnly, onAttached = null) {
         const page = shell.tabPage(id)
         if (!page || page.loading || !workspace.isWebUrl(page.url)) {
             sourceMessage = qsTr("Choose a page that has finished loading.")
@@ -243,7 +246,64 @@ Rectangle {
                 page: data.page, text: data.text.slice(0, 4000)
             }]
             sourceMessage = selectionOnly ? qsTr("Selected text attached.") : qsTr("Page attached.")
+            if (onAttached)
+                onAttached(title)
         })
+    }
+
+    function mentionChoices(query) {
+        const tabs = shell.tabMetadata(true, query).map(entry => ({
+            kind: "tab", id: entry.id, title: entry.title || entry.page, page: entry.page
+        }))
+        const chats = shell.privateWindow ? [] : chatHistory.search(query, false, true)
+            .filter(entry => entry.id !== chatId).slice(0, 8).map(entry => ({
+                kind: "chat", id: entry.id, title: entry.title
+            }))
+        return tabs.concat(chats)
+    }
+
+    function attachMention(entry, token) {
+        mentionFeedback = true
+        const draft = prompt.text
+        const insertTitle = title => {
+            if (prompt.text !== draft)
+                return
+            const name = title.trim().replace(/\s+/g, " ")
+            const label = name.slice(0, Math.min(100, 4000 - draft.length + token.end - token.start))
+            prompt.text = draft.slice(0, token.start) + label + draft.slice(token.end)
+            prompt.cursorPosition = token.start + label.length
+            mentions.dismissed = prompt.text.slice(0, prompt.cursorPosition)
+        }
+        if (entry.kind === "tab") {
+            const page = shell.tabPage(entry.id)
+            if (!page || String(page.url).split(/[?#]/)[0].slice(0, 450) !== entry.page) {
+                sourceMessage = qsTr("The selected tab changed. Choose it again.")
+                return
+            }
+            collectPageSource(entry.id, false, insertTitle)
+            return
+        }
+        if (shell.privateWindow)
+            return
+        const chat = chatHistory.chat(entry.id)
+        if (!chat.id || chat.archived || !chat.turns.length) {
+            sourceMessage = qsTr("That chat is no longer available to attach.")
+            return
+        }
+        const key = "chat:" + chat.id
+        const others = attachedPages.filter(source => source.tabId !== key)
+        if (others.length >= 4) {
+            sourceMessage = qsTr("Remove a source before attaching another.")
+            return
+        }
+        const excerpt = chat.turns.slice(-6).map(turn => {
+            const speaker = turn.role === "user" ? qsTr("You") : qsTr("Companion")
+            const table = turn.table ? workspace.tableText(turn.table).slice(0, 320) : ""
+            return speaker + "\n" + turn.text.slice(0, 600) + table
+        }).join("\n\n").slice(0, 4000)
+        attachedPages = [...others, { tabId: key, title: chat.title, page: "", text: excerpt }]
+        sourceMessage = qsTr("Chat excerpt attached.")
+        insertTitle(chat.title)
     }
 
     function insertDictation(words) {
@@ -344,6 +404,8 @@ Rectangle {
         loadingChat = true
         prompt.clear()
         loadingChat = false
+        mentionFeedback = false
+        mentions.dismissed = ""
     }
 
     function queueFollowup(first = false) {
@@ -1229,7 +1291,9 @@ Rectangle {
                     draftTimer.restart()
             }
             Keys.onReturnPressed: function(event) {
-                if (event.modifiers & Qt.ShiftModifier
+                if (event.modifiers === Qt.NoModifier && mentions.select()) {
+                    event.accepted = true
+                } else if (event.modifiers & Qt.ShiftModifier
                     || (!pane.running && (!pane.followups.length || (text.trim() && !(event.modifiers & Qt.ControlModifier))))) {
                     event.accepted = false
                 } else if (text.trim()) {
@@ -1238,6 +1302,25 @@ Rectangle {
                     pane.steer(0)
                 }
             }
+            Keys.onUpPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(-1)
+            Keys.onDownPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(1)
+            Keys.onEscapePressed: event => event.accepted = mentions.dismiss()
+        }
+
+        MentionPicker {
+            id: mentions
+            composer: prompt
+            enabled: pane.sourcesReady
+            lookup: query => pane.mentionChoices(query)
+            onChosen: (entry, token) => pane.attachMention(entry, token)
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: pane.mentionFeedback && Boolean(text)
+            text: pane.sourceMessage
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
         }
 
         ComboBox {

@@ -1272,6 +1272,18 @@ private slots:
             "               'Priority follow-up': 'Queued second', 'Older follow-up': 'Priority follow-up',\n"
             "               'Wait for navigation': 'Older follow-up'}\n"
             "question = input['question']\n"
+            "if question in ('Use mention Alpha', 'Use mention Prior Cooling Decision'):\n"
+            "    assert not input['page_text'] and len(input['sources']) == 1\n"
+            "    source = input['sources'][0]\n"
+            "    if question.endswith('Alpha'):\n"
+            "        assert source['page'].endswith('/alpha') and '79 EUR' in source['text']\n"
+            "        answer = 'Read the mentioned Alpha tab.'\n"
+            "    else:\n"
+            "        assert not source['page'] and source['name'] == 'Prior Cooling Decision'\n"
+            "        assert 'Maximum radiator length is 280 mm.' in source['text']\n"
+            "        answer = 'Read the mentioned chat.'\n"
+            "    output.write_text(json.dumps(dict(answer=answer)))\n"
+            "    sys.exit(0)\n"
             "if question in ('Check scoped memory', 'Run my fit checklist', 'Check disabled memory'):\n"
             "    memory = input['user_memory']\n"
             "    if question == 'Check disabled memory':\n"
@@ -2487,6 +2499,77 @@ private slots:
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
 
+        const auto notedChat = chatHistory.appendExchange({}, "What is the maximum radiator length?",
+                                                          "Maximum radiator length is 280 mm.");
+        QVERIFY(!notedChat.isEmpty() && chatHistory.rename(notedChat, "Prior Cooling Decision"));
+        const auto otherNote = chatHistory.appendExchange({}, "Use mention Prior Cooling Decision", "No measurements in this chat.");
+        QVERIFY(!otherNote.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        enterAddress(QString("http://127.0.0.1:%1/alpha").arg(server.serverPort()));
+        QTRY_VERIFY(activePage() && activePage()->property("title").toString() == "Alpha");
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        enterAddress(QString("http://127.0.0.1:%1/beta").arg(server.serverPort()));
+        QTRY_VERIFY(activePage() && activePage()->property("title").toString() == "Beta");
+        const auto betaTab = window->property("activeTabId");
+        auto *mentionPicker = item(companion, "mentionPicker");
+        QVERIFY(mentionPicker);
+        const auto writeMention = [&](const QString &text) {
+            prompt->setProperty("text", text);
+            prompt->setProperty("cursorPosition", text.size());
+            prompt->forceActiveFocus();
+        };
+        writeMention("Address sample@example.com");
+        QVERIFY(!mentionPicker->isVisible());
+        writeMention("Use mention @Alp");
+        QTRY_VERIFY(mentionPicker->isVisible() && mentionPicker->property("count").toInt() >= 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!mentionPicker->isVisible());
+        writeMention("Use mention @Alph");
+        QTRY_VERIFY(mentionPicker->isVisible());
+        const auto firstMention = [&]() {
+            return mentionPicker->property("choices").value<QJSValue>().toVariant().toList().value(0).toMap();
+        };
+        QCOMPARE(firstMention().value("title").toString(), QString("Alpha"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(prompt->property("text").toString(), QString("Use mention Alpha"));
+        QCOMPARE(window->property("activeTabId"), betaTab);
+        includePage->setProperty("checked", false);
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Read the mentioned Alpha tab."), 12000);
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        writeMention("Use mention @Prior");
+        QTRY_VERIFY(mentionPicker->isVisible());
+        QCOMPARE(firstMention().value("id").toString(), notedChat);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(prompt->property("text").toString(), QString("Use mention Prior Cooling Decision"));
+        includePage->setProperty("checked", false);
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Read the mentioned chat."), 12000);
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_MENTIONS")) {
+            QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+            writeMention("Give the exact price from @Alph");
+            QTRY_VERIFY(mentionPicker->isVisible());
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(prompt->property("text").toString(), QString("Give the exact price from Alpha"));
+            writeMention(prompt->property("text").toString() + " and the maximum radiator length from @Prior");
+            QTRY_VERIFY(mentionPicker->isVisible());
+            QCOMPARE(firstMention().value("id").toString(), notedChat);
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(prompt->property("text").toString(),
+                         QString("Give the exact price from Alpha and the maximum radiator length from Prior Cooling Decision"));
+            includePage->setProperty("checked", false);
+            qputenv("PATH", savedPath);
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 45000);
+            const auto response = companion->property("resultText").toString();
+            QVERIFY2(response.contains("79") && response.contains("280"),
+                     qPrintable(companion->property("status").toString() + " " + response));
+            QCOMPARE(window->property("activeTabId"), betaTab);
+            qInfo("Signed-in Codex answered from a mentioned tab and saved chat without switching pages.");
+            qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        }
+
         workspace.saveCompanion("Build adviser", "Check product specifications.");
         workspace.saveCompanion("Writing", "Draft short paragraphs.");
         QVERIFY(workspace.saveMemory("Writing", "Writing-only fact"));
@@ -2747,6 +2830,12 @@ private slots:
         auto *privateMemory = item(privateCompanion, "includeSavedMemory");
         auto *privatePrompt = item(privateCompanion, "prompt");
         QVERIFY(privateMemory && !privateMemory->isVisible() && privatePrompt);
+        auto *privateMentions = item(privateCompanion, "mentionPicker");
+        QVERIFY(privateMentions);
+        privatePrompt->setProperty("text", "@Prior");
+        privatePrompt->setProperty("cursorPosition", 6);
+        privatePrompt->forceActiveFocus();
+        QVERIFY(!privateMentions->isVisible());
         privatePrompt->setProperty("text", "Check disabled memory");
         QVERIFY(QMetaObject::invokeMethod(privateCompanion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(privateCompanion->property("resultText").toString(),

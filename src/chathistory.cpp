@@ -29,7 +29,7 @@ QVariantMap ChatHistory::chat(const QString &id) const {
     return settings.value(threadKey(id)).toMap();
 }
 
-QVariantList ChatHistory::search(const QString &query, bool archived) const {
+QVariantList ChatHistory::search(const QString &query, bool archived, bool transcriptsOnly) const {
     QVariantList matches;
     if (!enabled)
         return matches;
@@ -42,8 +42,10 @@ QVariantList ChatHistory::search(const QString &query, bool archived) const {
         if (entry.value("archived").toBool() != archived)
             continue;
         const auto title = entry.value("title").toString();
-        const auto draft = entry.value("draft").toString();
-        if (!text.isEmpty() && !title.contains(text, Qt::CaseInsensitive) && !draft.contains(text, Qt::CaseInsensitive)) {
+        const bool titleMatches = text.isEmpty() || title.contains(text, Qt::CaseInsensitive);
+        if (transcriptsOnly && (!titleMatches || entry.value("turns").toList().isEmpty()))
+            continue;
+        if (!titleMatches && !entry.value("draft").toString().contains(text, Qt::CaseInsensitive)) {
             const auto turns = entry.value("turns").toList();
             if (std::none_of(turns.cbegin(), turns.cend(), [&text](const QVariant &turn) {
                     const auto message = turn.toMap();
@@ -57,9 +59,15 @@ QVariantList ChatHistory::search(const QString &query, bool archived) const {
             {"updated", entry.value("updated")}
         });
     }
-    std::sort(matches.begin(), matches.end(), [](const QVariant &left, const QVariant &right) {
+    std::sort(matches.begin(), matches.end(), [&text, transcriptsOnly](const QVariant &left, const QVariant &right) {
         const auto a = left.toMap();
         const auto b = right.toMap();
+        if (transcriptsOnly && !text.isEmpty()) {
+            const bool aStartsWithQuery = a.value("title").toString().startsWith(text, Qt::CaseInsensitive);
+            const bool bStartsWithQuery = b.value("title").toString().startsWith(text, Qt::CaseInsensitive);
+            if (aStartsWithQuery != bStartsWithQuery)
+                return aStartsWithQuery;
+        }
         if (a.value("pinned") != b.value("pinned"))
             return a.value("pinned").toBool();
         if (a.value("updated") != b.value("updated"))

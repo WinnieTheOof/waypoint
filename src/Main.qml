@@ -422,17 +422,27 @@ ApplicationWindow {
         }).filter(Boolean)
     }
 
-    function tabMetadata() {
-        let result = []
+    function tabMetadata(topLevelOnly = false, query = "") {
+        const result = []
+        const addressMatches = []
         for (let i = 0; i < tabs.count; i++) {
             const row = tabs.get(i)
+            if (topLevelOnly && (row.ownerChat || row.workerOrigin))
+                continue
             const view = viewAt(i)
             if ((!row.ownerChat || row.ownerChat === companion.chatId) && view && workspace.isWebUrl(view.url)) {
                 const url = String(view.url).split(/[?#]/)[0]
-                result.push({ id: row.tabId, title: row.heading.slice(0, 100), page: url.slice(0, 450) })
+                const title = topLevelOnly ? view.title || row.heading : row.heading
+                const entry = { id: row.tabId, title: title.slice(0, 100), page: url.slice(0, 450) }
+                if (!query || title.toLowerCase().includes(query))
+                    result.push(entry)
+                else if (url.toLowerCase().includes(query))
+                    addressMatches.push(entry)
+                if (result.length === 16)
+                    break
             }
         }
-        return result.slice(0, 16)
+        return result.concat(addressMatches).slice(0, 16)
     }
     function toggleSplit() {
         if (splitTabId >= 0) {

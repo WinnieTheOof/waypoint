@@ -19,6 +19,7 @@ When a page asks for a permission, Waypoint shows the site and the capability. F
 
 - **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.
 - Use **Companion menu → Switch companion** to create or choose a named set of instructions. **Attach sources** adds page excerpts from open tabs to a question or research synthesis. The delegated workers read their assigned pages separately.
+- Type `@` and part of a tab or saved chat title in the companion composer. Use **↑** and **↓** to select a result, then **Enter** to attach an excerpt. **Esc** dismisses the picker. Tab mentions leave your current page open, and chat mentions use recent exchanges from the selected chat.
 - **Ask**, **Research**, and **Delegate across tabs** include an excerpt of the visible browser page by default in regular profiles. In split view the same control includes both visible pages. Clear **Include the visible page** or **Include both visible pages** to send only the sources you attach. Private windows start with this control cleared. **Operate** reads the page it is working on and can inspect other tabs you approve.
 - To send a passage, select it in the page, open **Attach sources**, choose the tab, and click **Attach selected text**. Clear the visible-page control to use the selected passage as its page context.
 - In **Attach sources**, choose **Choose files…** or drop UTF-8 text files and PDFs onto the drop area. The chooser uses the Linux desktop portal. Waypoint includes the filename and up to 4,000 characters from each document when you send the message. PDF extraction uses `pdftotext` from Poppler (`poppler` on Arch and `poppler-utils` on Debian). It reads the first 12 pages of PDFs up to 32 MB. Attach text-based PDFs for this workflow.
@@ -128,6 +129,8 @@ Set `WAYPOINT_LIVE_MEMORY=1` to check a signed-in Codex reply against synthetic 
 Set `WAYPOINT_LIVE_WORKER_CONTROLS=1` to exercise approved search, filter and button actions on a local catalog with signed-in Codex.
 
 Set `WAYPOINT_LIVE_PLAN_REVISION=1` to first revise the delegated plan through signed-in Codex, then run the same catalog workflow after approving it.
+
+Set `WAYPOINT_LIVE_MENTIONS=1` to check a signed-in Codex answer that uses a mentioned tab and a mentioned chat while a different tab stays open.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

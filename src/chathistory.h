@@ -13,7 +13,7 @@ public:
 
     QString selected() const;
     Q_INVOKABLE QVariantMap chat(const QString &id) const;
-    Q_INVOKABLE QVariantList search(const QString &query, bool archived) const;
+    Q_INVOKABLE QVariantList search(const QString &query, bool archived, bool transcriptsOnly = false) const;
     Q_INVOKABLE bool select(const QString &id);
     Q_INVOKABLE QString createChat();
     Q_INVOKABLE QString saveDraft(const QString &id, const QString &draft);

@@ -13,6 +13,7 @@
         <file alias="ResultTableCard.qml">ResultTableCard.qml</file>
         <file alias="research-page.js">research-page.js</file>
         <file alias="AgentPane.qml">AgentPane.qml</file>
+        <file alias="MentionPicker.qml">MentionPicker.qml</file>
         <file alias="ChatsPane.qml">ChatsPane.qml</file>
         <file alias="MemoryPane.qml">MemoryPane.qml</file>
         <file alias="SkillsPane.qml">SkillsPane.qml</file>
