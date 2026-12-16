@@ -78,7 +78,7 @@ QUrl sanitizeWebUrl(const QString &raw) {
 QString formatIsoFromEpochMs(qint64 msecs) {
     if (msecs <= 0)
         return {};
-    const QDateTime dt = QDateTime::fromMSecsSinceEpoch(msecs, QTimeZone::utc());
+    const QDateTime dt = QDateTime::fromMSecsSinceEpoch(msecs, QTimeZone::utc()).toUTC();
     return dt.isValid() ? dt.toString(Qt::ISODate) : QString();
 }
 
