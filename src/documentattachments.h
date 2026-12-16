@@ -1,10 +1,13 @@
 #pragma once
 
+#include <QByteArray>
+#include <QList>
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
+#include <QVariantMap>
 
 class Workspace;
 
@@ -16,6 +19,8 @@ public:
     bool busy() const { return reading; }
     Q_INVOKABLE bool read(const QVariantList &urls);
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE static QVariantMap readFile(const QUrl &url);
+    Q_INVOKABLE static QVariantMap readFolder(const QUrl &folderUrl);
 
 signals:
     void busyChanged();
@@ -28,7 +33,6 @@ private:
     void addResult(const QUrl &url, QVariantMap result);
     void finishBatch();
 
-    const Workspace &workspace;
     QProcess pdf;
     QTimer timeout;
     QList<QUrl> pending;

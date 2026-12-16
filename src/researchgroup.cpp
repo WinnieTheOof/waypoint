@@ -1,6 +1,8 @@
 #include "researchgroup.h"
+#include "codexcatalog.h"
 
 #include <QJsonArray>
+#include <QJsonObject>
 
 ResearchGroup::ResearchGroup(QObject *parent) : QObject(parent) {
     connect(&primary, &Backend::changed, this, &ResearchGroup::changed);
@@ -18,28 +20,33 @@ ResearchGroup::ResearchGroup(QObject *parent) : QObject(parent) {
 }
 
 void ResearchGroup::start(const QString &question, const QString &previousTurns, const QString &instructions,
-                          const QString &chatId) {
+                          const QString &chatId, const QVariantMap &modelOptions) {
     if (busy() || question.trimmed().isEmpty())
         return;
     running = true;
     primaryDone = independentDone = false;
     emit changed();
-    primary.askWithContext({
-        {"question", "Find first-party evidence and original sources for this research task. "
-                     "Report direct links and information unavailable to the public.\n\n" + question},
-        {"previous_turns", previousTurns},
-        {"user_instructions", instructions},
-        {"usage_chat", chatId},
-        {"research", true}
-    });
-    independent.askWithContext({
-        {"question", "Check independent sources for this research task. Look for discrepancies, "
-                     "coverage gaps and relevant alternatives. Give direct links.\n\n" + question},
-        {"previous_turns", previousTurns},
-        {"user_instructions", instructions},
-        {"usage_chat", chatId},
-        {"research", true}
-    });
+    const auto normalized = normalizeModelOptions(modelOptions);
+    const auto buildRequest = [&](const QString &prompt) {
+        QJsonObject request{
+            {"question", prompt},
+            {"previous_turns", previousTurns},
+            {"user_instructions", instructions},
+            {"usage_chat", chatId},
+            {"research", true}
+        };
+        if (normalized.contains("model"))
+            request["model"] = normalized.value("model").toString();
+        if (normalized.contains("effort"))
+            request["effort"] = normalized.value("effort").toString();
+        return request;
+    };
+    primary.askWithContext(buildRequest(
+        QStringLiteral("Find first-party evidence and original sources for this research task. "
+                       "Report direct links and information unavailable to the public.\n\n") + question));
+    independent.askWithContext(buildRequest(
+        QStringLiteral("Check independent sources for this research task. Look for discrepancies, "
+                       "coverage gaps and relevant alternatives. Give direct links.\n\n") + question));
 }
 
 void ResearchGroup::stop() {

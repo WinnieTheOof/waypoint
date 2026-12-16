@@ -22,14 +22,21 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "browserimport.h"
+#include "browsersettings.h"
 #include "chathistory.h"
+#include "codexcatalog.h"
+#include "companionextras.h"
+#include "contentblocker.h"
 #include "documentattachments.h"
 #include "filepicker.h"
 #include "meetings.h"
+#include "modelprefs.h"
 #include "reportexport.h"
 #include "resulttable.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
+#include "sitedatamanager.h"
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
@@ -1164,9 +1171,17 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         Backend backend;
+        CodexCatalog codexCatalog;
+        ModelPrefs modelPrefs(dir.path(), false);
+        BrowserSettings browserSettings(dir.path(), false);
+        BrowserImport browserImport;
+        ContentBlocker contentBlocker(dir.path(), false);
+        SiteDataManager siteDataManager(dir.path(), false);
+        CompanionExtras companionExtras(dir.path(), false);
         ResearchGroup researchGroup;
 
         Workspace workspace(dir.filePath("workspace.ini"));
+        workspace.setBrowserSettings(&browserSettings);
         connect(&backend, &Backend::tokenUsage, &workspace, &Workspace::recordTokenUsage);
         connect(&researchGroup, &ResearchGroup::tokenUsage, &workspace, &Workspace::recordTokenUsage);
         DocumentAttachments documentAttachments(workspace);
@@ -1191,10 +1206,18 @@ private slots:
         });
         const auto configureWindow = [&](QQmlApplicationEngine &target, Workspace &store, ChatHistory &chats,
                                          const QString &profile) {
+            store.setBrowserSettings(&browserSettings);
             auto *context = target.rootContext();
             context->setContextProperty("translator", &translator);
             context->setContextProperty("theme", &theme);
             context->setContextProperty("backend", &backend);
+            context->setContextProperty("codexCatalog", &codexCatalog);
+            context->setContextProperty("modelPrefs", &modelPrefs);
+            context->setContextProperty("browserSettings", &browserSettings);
+            context->setContextProperty("browserImport", &browserImport);
+            context->setContextProperty("contentBlocker", &contentBlocker);
+            context->setContextProperty("siteDataManager", &siteDataManager);
+            context->setContextProperty("companionExtras", &companionExtras);
             context->setContextProperty("researchGroup", &researchGroup);
             context->setContextProperty("workspace", &store);
             context->setContextProperty("documentAttachments", &documentAttachments);
@@ -1205,6 +1228,7 @@ private slots:
             context->setContextProperty("meetings", &meetings);
             context->setContextProperty("privateSession", false);
             context->setContextProperty("profileName", profile);
+            context->setContextProperty("profileDirectory", dir.path());
             context->setContextProperty("startupPages", QStringList());
         };
         configureWindow(engine, workspace, chatHistory, QDir(dir.path()).dirName());

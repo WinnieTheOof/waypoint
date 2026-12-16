@@ -10,6 +10,7 @@ Item {
     property string phase: "idle"
     property string requestedMode: "delegate"
     property var browserPermissions: workspace.defaultBrowserPermissions()
+    property var modelOptions: ({})
     property string instructions: ""
     property string previousTurns: ""
     property bool useMemory: false
@@ -57,6 +58,8 @@ Item {
             question: goal,
             browser_role: "plan",
             usage_chat: chatId,
+            model: modelOptions?.model || "",
+            effort: modelOptions?.effort || "",
             user_instructions: instructions,
             user_memory: memoryContext,
             previous_turns: previousTurns,
@@ -142,6 +145,8 @@ Item {
             question: revision,
             browser_role: "plan",
             usage_chat: chatId,
+            model: modelOptions?.model || "",
+            effort: modelOptions?.effort || "",
             browser_state: { plan_revision: true, goal, overview: summary,
                 assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective, url: entry.url })) },
             user_instructions: instructions,
@@ -261,6 +266,8 @@ Item {
                 + goal,
             usage_category: "delegated",
             usage_chat: chatId,
+            model: modelOptions?.model || "",
+            effort: modelOptions?.effort || "",
             browser_state: { reviewed_plan: summary,
                 assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective })) },
             user_instructions: instructions,
@@ -310,6 +317,7 @@ Item {
             shell: team.shell
             chatId: team.chatId
             browserPermissions: team.browserPermissions
+            modelOptions: team.modelOptions
             assignment: modelData
             onPhaseChanged: team.refreshProgress()
             onStatusChanged: team.refreshProgress()

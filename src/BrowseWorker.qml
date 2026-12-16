@@ -7,6 +7,7 @@ Item {
     required property string chatId
     required property var browserPermissions
     required property var assignment
+    property var modelOptions: ({})
     visible: false
 
     property string status: ""
@@ -268,6 +269,8 @@ Item {
                 question: assignment.objective,
                 browser_role: "worker",
                 usage_chat: chatId,
+                model: modelOptions?.model || "",
+                effort: modelOptions?.effort || "",
                 browser_state: {
                     page: data.page,
                     text: data.text,

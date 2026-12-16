@@ -1,10 +1,13 @@
 #pragma once
 
 #include "researchgroup.h"
+#include <QPointer>
 #include <QSettings>
 #include <QDateTime>
 #include <QTimer>
 
+class ChatHistory;
+class ModelPrefs;
 class Workspace;
 
 class RoutineScheduler : public QObject {
@@ -24,12 +27,16 @@ public:
     Q_INVOKABLE void remove(const QString &id);
     Q_INVOKABLE void runNow(const QString &id);
     Q_INVOKABLE void stop();
+    void setChatHistory(ChatHistory *history);
+    void setModelPrefs(ModelPrefs *prefs);
 
 signals:
     void changed();
 
 private:
     Workspace &workspace;
+    QPointer<ChatHistory> chatHistory;
+    QPointer<ModelPrefs> modelPrefs;
     QSettings settings;
     QTimer timer;
     ResearchGroup research;

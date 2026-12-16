@@ -1,10 +1,12 @@
 #include "backend.h"
+#include "codexcatalog.h"
 #include "resulttable.h"
 
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
+#include <QStringList>
 #include <algorithm>
 
 namespace {
@@ -393,12 +395,25 @@ void Backend::askWithContext(const QJsonObject &request) {
     reportedUsage = {};
     response.clear();
     pendingPrompt = prompt;
+    const auto modelOptions = normalizeModelOptions(request.toVariantMap());
+    const auto model = modelOptions.value("model").toString();
+    const auto effort = modelOptions.value("effort").toString();
+    QStringList arguments{QStringLiteral("exec"), QStringLiteral("--ephemeral"),
+                          QStringLiteral("--ignore-user-config"), QStringLiteral("--json"),
+                          QStringLiteral("--skip-git-repo-check"), QStringLiteral("--sandbox"),
+                          QStringLiteral("read-only"), QStringLiteral("--disable"),
+                          QStringLiteral("shell_tool"), QStringLiteral("--disable"),
+                          QStringLiteral("plugins"), QStringLiteral("-c"),
+                          research ? QStringLiteral("web_search=\"live\"") : QStringLiteral("web_search=\"disabled\"")};
+    if (!model.isEmpty())
+        arguments << QStringLiteral("--model") << model;
+    if (!effort.isEmpty())
+        arguments << QStringLiteral("-c") << QStringLiteral("model_reasoning_effort=\"%1\"").arg(effort);
+    arguments << QStringLiteral("--output-schema") << schema.fileName()
+              << QStringLiteral("--output-last-message") << reply
+              << QStringLiteral("-");
     timeout.start(research ? 240000 : 120000);
-    process.start("codex", {"exec", "--ephemeral", "--ignore-user-config", "--json",
-                           "--skip-git-repo-check", "--sandbox", "read-only",
-                           "--disable", "shell_tool", "--disable", "plugins",
-                           "-c", research ? "web_search=\"live\"" : "web_search=\"disabled\"", "--output-schema", schema.fileName(),
-                           "--output-last-message", reply, "-"});
+    process.start(QStringLiteral("codex"), arguments);
 }
 
 void Backend::stop() {

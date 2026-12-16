@@ -8,6 +8,10 @@
         <file alias="BrowseTeam.qml">BrowseTeam.qml</file>
         <file alias="PlanReviewDialog.qml">PlanReviewDialog.qml</file>
         <file alias="BrowserPermissionsDialog.qml">BrowserPermissionsDialog.qml</file>
+        <file alias="ModelPickerDialog.qml">ModelPickerDialog.qml</file>
+        <file alias="SettingsPane.qml">SettingsPane.qml</file>
+        <file alias="PrivacyPane.qml">PrivacyPane.qml</file>
+        <file alias="UniversalSearchDialog.qml">UniversalSearchDialog.qml</file>
         <file alias="DelegatedRuns.qml">DelegatedRuns.qml</file>
         <file alias="BrowseWorker.qml">BrowseWorker.qml</file>
         <file alias="WorkerRequests.qml">WorkerRequests.qml</file>

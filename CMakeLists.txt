@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 6.9 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test WebEngineQuick)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Sql Test WebEngineQuick)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -18,7 +18,7 @@ list(REMOVE_ITEM waypoint_sources ${CMAKE_SOURCE_DIR}/src/main.cpp ${CMAKE_SOURC
 add_library(waypoint_core STATIC ${waypoint_sources})
 target_include_directories(waypoint_core PUBLIC src)
 target_link_libraries(waypoint_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::WebEngineQuick)
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Sql Qt6::WebEngineQuick)
 target_compile_options(waypoint_core PUBLIC -Wall -Wextra)
 
 add_executable(waypoint src/main.cpp src/resources.qrc)
@@ -32,6 +32,26 @@ add_executable(waypoint_tests tests/waypoint_tests.cpp src/resources.qrc)
 target_link_libraries(waypoint_tests PRIVATE waypoint_core Qt6::Test)
 add_test(NAME waypoint_tests COMMAND waypoint_tests)
 set_tests_properties(waypoint_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+add_executable(model_options_tests tests/model_options_tests.cpp)
+target_link_libraries(model_options_tests PRIVATE waypoint_core Qt6::Test)
+add_test(NAME model_options_tests COMMAND model_options_tests)
+set_tests_properties(model_options_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+add_executable(settings_import_tests tests/settings_import_tests.cpp)
+target_link_libraries(settings_import_tests PRIVATE waypoint_core Qt6::Test)
+add_test(NAME settings_import_tests COMMAND settings_import_tests)
+set_tests_properties(settings_import_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+add_executable(privacy_blocker_tests tests/privacy_blocker_tests.cpp)
+target_link_libraries(privacy_blocker_tests PRIVATE waypoint_core Qt6::Test)
+add_test(NAME privacy_blocker_tests COMMAND privacy_blocker_tests)
+set_tests_properties(privacy_blocker_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+add_executable(chat_knowledge_tests tests/chat_knowledge_tests.cpp)
+target_link_libraries(chat_knowledge_tests PRIVATE waypoint_core Qt6::Test)
+add_test(NAME chat_knowledge_tests COMMAND chat_knowledge_tests)
+set_tests_properties(chat_knowledge_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 find_program(DBUS_RUN_SESSION dbus-run-session)
 if(DBUS_RUN_SESSION)
   add_executable(waypoint_portal_tests tests/portal_tests.cpp)

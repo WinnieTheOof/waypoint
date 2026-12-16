@@ -96,6 +96,12 @@ Item {
             if (outcome === "finished") {
                 const draft = chatHistory.chat(run.chatId).draft || ""
                 saved = Boolean(chatHistory.appendExchange(run.chatId, run.goal, message, draft, table))
+                if (saved) {
+                    if (run.memoryOwner)
+                        chatHistory.setCompanion(run.chatId, run.memoryOwner)
+                    if (chatHistory.selected !== run.chatId)
+                        chatHistory.setUnread(run.chatId, true)
+                }
                 if (saved && run.allWorkersCompleted)
                     workspace.forgetDelegations(run.planId)
             }

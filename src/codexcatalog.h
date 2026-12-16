@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QSet>
+#include <QString>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QVariantList>
@@ -24,6 +25,11 @@ public:
     bool busy() const { return process.state() != QProcess::NotRunning; }
     QString notice() const { return status; }
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE QString defaultModelId() const;
+    Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
+    Q_INVOKABLE QVariantList effortsForModel(const QString &modelId) const;
+    Q_INVOKABLE QVariantMap resolveSelection(const QVariantMap &saved) const;
+    void setTimeoutMs(int milliseconds);
 
 signals:
     void changed();
@@ -39,6 +45,7 @@ private:
     QSet<QString> cursors;
     QString status;
     int pendingId = 0;
+    int timeoutMs = 15000;
 
     void send(const QJsonObject &message);
     void requestModels(const QString &cursor = {});

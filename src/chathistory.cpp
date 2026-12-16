@@ -3,6 +3,7 @@
 #include "resulttable.h"
 
 #include <QDateTime>
+#include <QSet>
 #include <QUuid>
 #include <algorithm>
 
@@ -15,6 +16,16 @@ bool validId(const QString &id) {
     const auto uuid = QUuid::fromString(id);
     return !uuid.isNull() && id == uuid.toString(QUuid::WithoutBraces);
 }
+
+QVariantMap withMetadataDefaults(QVariantMap entry) {
+    if (entry.isEmpty())
+        return entry;
+    entry["companion"] = entry.value("companion").toString();
+    entry["unread"] = entry.value("unread").toBool();
+    entry["routine"] = entry.value("routine").toBool();
+    entry["routineId"] = entry.value("routineId").toString();
+    return entry;
+}
 }
 
 ChatHistory::ChatHistory(const QString &path, bool enabled, QObject *parent)
@@ -24,23 +35,58 @@ QString ChatHistory::selected() const {
     return enabled ? settings.value("selected").toString() : QString();
 }
 
+int ChatHistory::unreadCount() const {
+    if (!enabled)
+        return 0;
+    int count = 0;
+    for (const auto &key : settings.allKeys()) {
+        if (!key.startsWith("threads/"))
+            continue;
+        const auto entry = settings.value(key).toMap();
+        if (!entry.value("archived").toBool() && entry.value("unread").toBool())
+            ++count;
+    }
+    return count;
+}
+
 QVariantMap ChatHistory::chat(const QString &id) const {
     if (!enabled || !validId(id))
         return {};
-    return settings.value(threadKey(id)).toMap();
+    return withMetadataDefaults(settings.value(threadKey(id)).toMap());
+}
+
+QVariantMap ChatHistory::activeChat() const {
+    const auto id = selected();
+    return id.isEmpty() ? QVariantMap{} : chat(id);
 }
 
 QVariantList ChatHistory::search(const QString &query, bool archived, bool transcriptsOnly) const {
+    return searchFiltered(query, archived, transcriptsOnly, {}, false, false);
+}
+
+QVariantList ChatHistory::searchFiltered(const QString &query, bool archived, bool transcriptsOnly,
+                                         const QString &companionFilter, bool unreadOnly, bool routinesOnly) const {
     QVariantList matches;
     if (!enabled)
         return matches;
 
     const auto text = query.trimmed();
+    const auto wantedCompanion = companionFilter.simplified();
     for (const auto &key : settings.allKeys()) {
         if (!key.startsWith("threads/"))
             continue;
         const auto entry = settings.value(key).toMap();
         if (entry.value("archived").toBool() != archived)
+            continue;
+        const auto companion = entry.value("companion").toString();
+        const bool unread = entry.value("unread").toBool();
+        const bool routine = entry.value("routine").toBool();
+        const auto routineId = entry.value("routineId").toString();
+        if (!wantedCompanion.isEmpty() && companion != wantedCompanion)
+            continue;
+        if (unreadOnly && !unread)
+            continue;
+        if (routinesOnly && !routine)
             continue;
         const auto title = entry.value("title").toString();
         const bool titleMatches = text.isEmpty() || title.contains(text, Qt::CaseInsensitive);
@@ -57,7 +103,8 @@ QVariantList ChatHistory::search(const QString &query, bool archived, bool trans
         }
         matches.append(QVariantMap{
             {"id", entry.value("id")}, {"title", title}, {"pinned", entry.value("pinned").toBool()},
-            {"updated", entry.value("updated")}
+            {"updated", entry.value("updated")}, {"companion", companion}, {"unread", unread},
+            {"routine", routine}, {"routineId", routineId}
         });
     }
     std::sort(matches.begin(), matches.end(), [&text, transcriptsOnly](const QVariant &left, const QVariant &right) {
@@ -83,7 +130,8 @@ QVariantMap ChatHistory::editableChat(const QString &id, const QString &firstTex
         return {};
     if (id.isEmpty())
         return {{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"title", firstText.simplified().left(100)},
-                {"turns", QVariantList{}}, {"draft", QString()}, {"archived", false}, {"pinned", false}};
+                {"turns", QVariantList{}}, {"draft", QString()}, {"archived", false}, {"pinned", false},
+                {"companion", QString()}, {"unread", false}, {"routine", false}, {"routineId", QString()}};
     const auto entry = chat(id);
     return entry.value("archived").toBool() ? QVariantMap{} : entry;
 }
@@ -91,14 +139,20 @@ QVariantMap ChatHistory::editableChat(const QString &id, const QString &firstTex
 bool ChatHistory::select(const QString &id) {
     if (!enabled)
         return false;
+    QVariantMap entry;
     if (!id.isEmpty()) {
-        const auto entry = chat(id);
+        entry = chat(id);
         if (entry.isEmpty() || entry.value("archived").toBool())
             return false;
     }
-    if (selected() == id)
+    const bool clearUnread = !entry.isEmpty() && entry.value("unread").toBool();
+    if (selected() == id && !clearUnread)
         return true;
     settings.setValue("selected", id);
+    if (clearUnread) {
+        entry["unread"] = false;
+        settings.setValue(threadKey(id), entry);
+    }
     return sync();
 }
 
@@ -210,6 +264,61 @@ bool ChatHistory::setPinned(const QString &id, bool pinned) {
         return false;
     entry["pinned"] = pinned;
     return save(entry);
+}
+
+bool ChatHistory::setCompanion(const QString &id, const QString &companion) {
+    auto entry = chat(id);
+    if (entry.isEmpty())
+        return false;
+    const auto normalized = companion.simplified().left(60);
+    if (entry.value("companion").toString() == normalized)
+        return true;
+    entry["companion"] = normalized;
+    settings.setValue(threadKey(id), entry);
+    return sync();
+}
+
+bool ChatHistory::setUnread(const QString &id, bool unread) {
+    auto entry = chat(id);
+    if (entry.isEmpty())
+        return false;
+    if (entry.value("unread").toBool() == unread)
+        return true;
+    entry["unread"] = unread;
+    settings.setValue(threadKey(id), entry);
+    return sync();
+}
+
+bool ChatHistory::markRoutine(const QString &id, const QString &routineId) {
+    auto entry = chat(id);
+    if (entry.isEmpty())
+        return false;
+    const auto normalizedId = routineId.trimmed().left(120);
+    if (entry.value("routine").toBool() && entry.value("routineId").toString() == normalizedId)
+        return true;
+    entry["routine"] = true;
+    entry["routineId"] = normalizedId;
+    settings.setValue(threadKey(id), entry);
+    return sync();
+}
+
+QStringList ChatHistory::companions() const {
+    if (!enabled)
+        return {};
+    QSet<QString> names;
+    for (const auto &key : settings.allKeys()) {
+        if (!key.startsWith("threads/"))
+            continue;
+        const auto name = settings.value(key).toMap().value("companion").toString().trimmed();
+        if (!name.isEmpty())
+            names.insert(name);
+    }
+    QStringList list(names.cbegin(), names.cend());
+    std::sort(list.begin(), list.end(), [](const QString &left, const QString &right) {
+        const int cmp = left.compare(right, Qt::CaseInsensitive);
+        return cmp != 0 ? cmp < 0 : left < right;
+    });
+    return list;
 }
 
 bool ChatHistory::remove(const QString &id) {

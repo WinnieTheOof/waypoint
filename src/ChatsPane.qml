@@ -9,10 +9,22 @@ ColumnLayout {
     property string selectedId: ""
     property var preview: ({})
     property string status: ""
+    property string companionFilterValue: ""
+    property var companionOptions: [{ value: "", label: qsTr("All companions") }]
     spacing: 8
 
     function refresh() {
-        const rows = chatHistory.search(filter.text, archived.checked)
+        const names = chatHistory.companions()
+        const options = [{ value: "", label: qsTr("All companions") }]
+            .concat(names.map(name => ({ value: name, label: name })))
+        companionOptions = options
+        if (companionFilterValue && !names.includes(companionFilterValue))
+            companionFilterValue = ""
+        const nextIndex = Math.max(0, options.findIndex(entry => entry.value === companionFilterValue))
+        if (companionFilter.currentIndex !== nextIndex)
+            companionFilter.currentIndex = nextIndex
+        const rows = chatHistory.searchFiltered(
+            filter.text, archived.checked, false, companionFilterValue, unreadOnly.checked, routinesOnly.checked)
         chats.model = rows
         if (selectedId && !rows.some(entry => entry.id === selectedId))
             selectedId = ""
@@ -71,6 +83,42 @@ ColumnLayout {
         }
     }
 
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 6
+        ComboBox {
+            id: companionFilter
+            objectName: "chatCompanionFilter"
+            Layout.fillWidth: true
+            Accessible.name: qsTr("Filter by companion")
+            model: pane.companionOptions
+            textRole: "label"
+            valueRole: "value"
+            onActivated: {
+                pane.companionFilterValue = currentValue || ""
+                pane.refresh()
+            }
+        }
+        Button {
+            id: unreadOnly
+            objectName: "unreadChatsFilter"
+            checkable: true
+            flat: !checked
+            highlighted: checked
+            text: chatHistory.unreadCount > 0 ? qsTr("Unread (%1)").arg(chatHistory.unreadCount) : qsTr("Unread")
+            onCheckedChanged: pane.refresh()
+        }
+        Button {
+            id: routinesOnly
+            objectName: "routineChatsFilter"
+            checkable: true
+            flat: !checked
+            highlighted: checked
+            text: qsTr("Routines")
+            onCheckedChanged: pane.refresh()
+        }
+    }
+
     ListView {
         id: chats
         objectName: "chatList"
@@ -80,11 +128,59 @@ ColumnLayout {
         Layout.preferredHeight: 170
         clip: true
         delegate: ItemDelegate {
+            id: row
             required property var modelData
             objectName: "chatRow"
             width: chats.width
             text: modelData.pinned ? qsTr("Pinned · %1").arg(modelData.title) : modelData.title
             highlighted: pane.selectedId === modelData.id
+            contentItem: RowLayout {
+                spacing: 8
+                Rectangle {
+                    objectName: "chatUnreadDot"
+                    visible: Boolean(row.modelData.unread)
+                    implicitWidth: 8
+                    implicitHeight: 8
+                    radius: 4
+                    color: theme.accent
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: row.text
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.bold: Boolean(row.modelData.unread)
+                    verticalAlignment: Text.AlignVCenter
+                }
+                Label {
+                    visible: Boolean(row.modelData.companion)
+                    Layout.maximumWidth: 140
+                    text: row.modelData.companion || ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    opacity: 0.72
+                    font.pixelSize: 12
+                    verticalAlignment: Text.AlignVCenter
+                }
+                Rectangle {
+                    objectName: "chatRoutineBadge"
+                    visible: Boolean(row.modelData.routine)
+                    radius: 8
+                    color: Qt.alpha(theme.accent, 0.18)
+                    border.color: Qt.alpha(theme.accent, 0.45)
+                    border.width: 1
+                    implicitWidth: routineLabel.implicitWidth + 12
+                    implicitHeight: routineLabel.implicitHeight + 4
+                    Label {
+                        id: routineLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Routine")
+                        textFormat: Text.PlainText
+                        font.pixelSize: 11
+                        color: theme.foreground
+                    }
+                }
+            }
             onClicked: {
                 pane.selectedId = modelData.id
                 pane.status = ""
@@ -137,6 +233,12 @@ ColumnLayout {
             onClicked: actions.open()
             Menu {
                 id: actions
+                MenuItem {
+                    objectName: "toggleUnreadChat"
+                    text: pane.preview.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
+                    onTriggered: if (!chatHistory.setUnread(pane.selectedId, !pane.preview.unread))
+                        pane.status = qsTr("Could not save this chat to the profile.")
+                }
                 MenuItem {
                     text: pane.preview.pinned ? qsTr("Unpin chat") : qsTr("Pin chat")
                     onTriggered: if (!chatHistory.setPinned(pane.selectedId, !pane.preview.pinned))

@@ -17,11 +17,18 @@
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include "backend.h"
+#include "browserimport.h"
+#include "browsersettings.h"
 #include "chathistory.h"
+#include "codexcatalog.h"
+#include "companionextras.h"
+#include "contentblocker.h"
 #include "documentattachments.h"
+#include "modelprefs.h"
 #include "portalfilepicker.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
+#include "sitedatamanager.h"
 #include "meetings.h"
 #include "theme.h"
 #include "translator.h"
@@ -77,8 +84,17 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    CodexCatalog codexCatalog;
+    ModelPrefs modelPrefs(profileDirectory, privateWindow);
+    BrowserSettings browserSettings(profileDirectory, privateWindow);
+    BrowserImport browserImport;
+    ContentBlocker contentBlocker(profileDirectory, privateWindow);
+    SiteDataManager siteDataManager(profileDirectory, privateWindow);
+    CompanionExtras companionExtras(profileDirectory, privateWindow);
     ResearchGroup researchGroup;
     Workspace workspace(profileDirectory + "/workspace.ini");
+    workspace.setBrowserSettings(&browserSettings);
+    workspace.setPrivateMode(privateWindow);
     if (!privateWindow) {
         QObject::connect(&backend, &Backend::tokenUsage, &workspace, &Workspace::recordTokenUsage);
         QObject::connect(&researchGroup, &ResearchGroup::tokenUsage, &workspace, &Workspace::recordTokenUsage);
@@ -88,6 +104,8 @@ int main(int argc, char *argv[]) {
     PortalFilePicker downloadPicker;
     ChatHistory chatHistory(profileDirectory + "/chats.ini", !privateWindow);
     RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
+    routines.setChatHistory(&chatHistory);
+    routines.setModelPrefs(&modelPrefs);
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
 
     QQmlApplicationEngine engine;
@@ -95,6 +113,13 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("codexCatalog", &codexCatalog);
+    engine.rootContext()->setContextProperty("modelPrefs", &modelPrefs);
+    engine.rootContext()->setContextProperty("browserSettings", &browserSettings);
+    engine.rootContext()->setContextProperty("browserImport", &browserImport);
+    engine.rootContext()->setContextProperty("contentBlocker", &contentBlocker);
+    engine.rootContext()->setContextProperty("siteDataManager", &siteDataManager);
+    engine.rootContext()->setContextProperty("companionExtras", &companionExtras);
     engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
     engine.rootContext()->setContextProperty("workspace", &workspace);
     engine.rootContext()->setContextProperty("documentAttachments", &documentAttachments);
@@ -105,6 +130,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("meetings", &meetings);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
     engine.rootContext()->setContextProperty("profileName", profileName);
+    engine.rootContext()->setContextProperty("profileDirectory", privateWindow ? QString() : profileDirectory);
     engine.rootContext()->setContextProperty("startupPages", arguments.positionalArguments());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
