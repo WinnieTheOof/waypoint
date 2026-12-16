@@ -257,10 +257,11 @@ function pageAgentStep(action, snapshotId) {
         element.dispatchEvent(new Event("input", { bubbles: true }));
         element.dispatchEvent(new Event("change", { bubbles: true }));
     } else if (action.kind === "type" && typeof action.value === "string" && action.value.length <= 500) {
+        const win = target.element.ownerDocument?.defaultView || window;
         target.element.focus();
-        if (target.element instanceof HTMLInputElement || target.element instanceof HTMLTextAreaElement) {
-            const prototype = target.element instanceof HTMLTextAreaElement
-                ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        if (target.element instanceof win.HTMLInputElement || target.element instanceof win.HTMLTextAreaElement) {
+            const prototype = target.element instanceof win.HTMLTextAreaElement
+                ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
             Object.getOwnPropertyDescriptor(prototype, "value").set.call(target.element, action.value);
             target.element.dispatchEvent(new Event("input", { bubbles: true }));
             target.element.dispatchEvent(new Event("change", { bubbles: true }));

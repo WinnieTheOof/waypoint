@@ -3196,8 +3196,8 @@ private slots:
             }
         });
         const QUrl richUrl(QStringLiteral("http://127.0.0.1:%1/deals").arg(richSite.serverPort()));
-        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openTab",
-            Q_ARG(QVariant, QVariant(richUrl)), Q_ARG(QVariant, QVariant(true)), Q_ARG(QVariant, QVariant())));
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate",
+            Q_ARG(QVariant, QVariant(richUrl.toString()))));
         QObject *richView = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
             (richView = restoredWindow->property("page").value<QObject *>())

@@ -34,10 +34,10 @@ QString formatIcsDate(int y, int m, int d) {
 }
 
 QString formatIcsDateTime(int y, int m, int d, int hh, int mm) {
-    return QStringLiteral("%1T%2%300")
+    return QStringLiteral("%1T%2%3")
         .arg(formatIcsDate(y, m, d))
         .arg(hh, 2, 10, QLatin1Char('0'))
-        .arg(mm, 2, 10, QLatin1Char('0'));
+        .arg(mm, 2, 10, QLatin1Char('0')) + QStringLiteral("00");
 }
 
 bool isCalendarEventItem(const QVariantMap &item) {
