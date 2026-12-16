@@ -3350,6 +3350,15 @@ private slots:
             QCOMPARE(companionTable->property("sortDescending").toBool(), true);
         }
 
+        // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
+        richView->setProperty("crashed", true);
+        auto *crashOverlay = item(qobject_cast<QQuickItem *>(richView), "tabCrashOverlay");
+        QTRY_VERIFY(crashOverlay && crashOverlay->isVisible());
+        auto *reloadCrashed = item(crashOverlay, "reloadCrashedTab");
+        QVERIFY(reloadCrashed && reloadCrashed->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(reloadCrashed, "click"));
+        QTRY_VERIFY(!richView->property("crashed").toBool());
+
         // Verify Quick workflows launcher renders on an empty chat and loads a showcase playbook.
         QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "startNewChat"));
         auto *starterCard = item(restoredCompanion, "starterWorkflowsCard");
@@ -3361,15 +3370,6 @@ private slots:
         QVERIFY(quickPrompt);
         QVERIFY(quickPrompt->property("text").toString().contains(QStringLiteral("laptop deals")));
         QCOMPARE(restoredCompanion->property("workflowMode").toString(), QStringLiteral("operate"));
-
-        // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
-        richView->setProperty("crashed", true);
-        auto *crashOverlay = item(qobject_cast<QQuickItem *>(richView), "tabCrashOverlay");
-        QTRY_VERIFY(crashOverlay && crashOverlay->isVisible());
-        auto *reloadCrashed = item(crashOverlay, "reloadCrashedTab");
-        QVERIFY(reloadCrashed && reloadCrashed->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(reloadCrashed, "click"));
-        QTRY_VERIFY(!richView->property("crashed").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
