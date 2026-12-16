@@ -3170,6 +3170,9 @@ private slots:
         connect(&richSite, &QTcpServer::newConnection, &richSite, [&richSite]() {
             while (auto *sock = richSite.nextPendingConnection()) {
                 connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                    const QByteArray peeked = sock->peek(8192);
+                    if (!peeked.contains("\r\n\r\n"))
+                        return;
                     const QByteArray req = sock->readAll();
                     QByteArray body;
                     if (req.startsWith("GET /moodle-frame ")) {
@@ -3195,12 +3198,18 @@ private slots:
                 });
             }
         });
+        restoredWindow->setProperty("chatLayout", QStringLiteral("side"));
+        restoredWindow->setProperty("libraryVisible", false);
         const QUrl richUrl(QStringLiteral("http://127.0.0.1:%1/deals").arg(richSite.serverPort()));
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate",
             Q_ARG(QVariant, QVariant(richUrl.toString()))));
+        auto getRichPage = [restoredWindow]() -> QObject * {
+            const QVariant value = restoredWindow->property("page");
+            return value.canConvert<QJSValue>() ? value.value<QJSValue>().toQObject() : value.value<QObject *>();
+        };
         QObject *richView = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
-            (richView = restoredWindow->property("page").value<QObject *>())
+            (richView = getRichPage())
                 && richView->property("url").toUrl() == richUrl
                 && !richView->property("loading").toBool(),
             10000);
