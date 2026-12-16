@@ -428,6 +428,7 @@ ApplicationWindow {
     ListModel { id: tabs }
     WebEngineProfile {
         id: regularProfile
+        objectName: "regularProfile"
         offTheRecord: win.privateWindow
         storageName: "Waypoint-" + profileName
         persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies

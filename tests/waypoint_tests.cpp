@@ -3126,7 +3126,7 @@ private slots:
         QTRY_COMPARE(permissionList->property("count").toInt(), 0);
         QVERIFY(restoredWorkspace.sitePermission(permissionSite, location).isEmpty());
 
-        // Verify Privacy pane accurately labels cookie clearing and SiteDataManager clears cookies on a real profile.
+        // Verify Privacy pane accurately labels cookie clearing and clears cookies on the live WebEngine profile.
         const QVariant privacyAddress("waypoint://settings/privacy");
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, privacyAddress)));
         auto *privacyPane = item(restoredWindow->contentItem(), "privacyPane");
@@ -3134,19 +3134,30 @@ private slots:
         auto *clearCookiesCheck = item(privacyPane, "clearCookiesCheck");
         QVERIFY(clearCookiesCheck);
         QCOMPARE(clearCookiesCheck->property("text").toString(), QStringLiteral("Cookies"));
+        auto *clearBrowsingDataButton = item(privacyPane, "clearBrowsingDataButton");
+        QVERIFY(clearBrowsingDataButton);
 
-        QQuickWebEngineProfile cookieTestProfile;
-        auto *cookieStore = cookieTestProfile.cookieStore();
+        auto *liveProfile = restoredWindow->findChild<QQuickWebEngineProfile *>(QStringLiteral("regularProfile"));
+        QVERIFY(liveProfile);
+        auto *cookieStore = liveProfile->cookieStore();
         QVERIFY(cookieStore);
+        const auto hasTestCookie = [](const QSignalSpy &spy) {
+            for (const QList<QVariant> &args : spy) {
+                if (!args.isEmpty() && args.first().value<QNetworkCookie>().name() == QByteArrayLiteral("waypoint_clear_test"))
+                    return true;
+            }
+            return false;
+        };
         QSignalSpy cookieAddedSpy(cookieStore, &QWebEngineCookieStore::cookieAdded);
         QSignalSpy cookieRemovedSpy(cookieStore, &QWebEngineCookieStore::cookieRemoved);
+        cookieStore->loadAllCookies();
         QNetworkCookie testCookie(QByteArrayLiteral("waypoint_clear_test"), QByteArrayLiteral("1"));
         testCookie.setDomain(QStringLiteral("example.com"));
         testCookie.setPath(QStringLiteral("/"));
         cookieStore->setCookie(testCookie, QUrl(QStringLiteral("https://example.com/")));
-        QTRY_VERIFY_WITH_TIMEOUT(!cookieAddedSpy.isEmpty(), 5000);
-        QVERIFY(siteDataManager.clearWebEngineData(&cookieTestProfile, true, true, true));
-        QTRY_VERIFY_WITH_TIMEOUT(!cookieRemovedSpy.isEmpty(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(hasTestCookie(cookieAddedSpy), 5000);
+        QVERIFY(QMetaObject::invokeMethod(clearBrowsingDataButton, "click"));
+        QTRY_VERIFY_WITH_TIMEOUT(hasTestCookie(cookieRemovedSpy), 5000);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
