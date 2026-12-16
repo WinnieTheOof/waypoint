@@ -22,7 +22,7 @@ When a page asks for a permission, Waypoint shows the site and the capability. F
 - **Ask**, **Research**, and **Delegate across tabs** include an excerpt of the visible browser page by default in regular profiles. In split view the same control includes both visible pages. Clear **Include the visible page** or **Include both visible pages** to send only the sources you attach. Private windows start with this control cleared. **Operate** reads the page it is working on and can inspect other tabs you approve.
 - To send a passage, select it in the page, open **Attach sources**, choose the tab, and click **Attach selected text**. Clear the visible-page control to use the selected passage as its page context.
 - In **Attach sources**, choose **Choose files…** or drop UTF-8 text files and PDFs onto the drop area. The chooser uses the Linux desktop portal. Waypoint includes the filename and up to 4,000 characters from each document when you send the message. PDF extraction uses `pdftotext` from Poppler (`poppler` on Arch and `poppler-utils` on Debian). It reads the first 12 pages of PDFs up to 32 MB. Attach text-based PDFs for this workflow.
-- **Delegate across tabs** asks Codex to split a goal into two or three assignments. Review the starting addresses and select **Start workers**. Each worker opens a separate tab, reads up to three live pages on its approved site, and sends findings to a final comparison turn. Workers use a temporary guest profile by default. Choose **Use this profile’s site sign-ins** in the plan review to let this run read pages using your existing browser session. Select a worker in the companion to see its tab. This runs multiple Codex turns and uses the signed-in account’s allowance.
+- **Delegate across tabs** asks Codex to split a goal into two or three assignments. Review the starting addresses and select **Start workers**. Each worker opens a separate tab, reads up to three live pages on its approved site, and sends findings to a final comparison turn. Workers can request approval to use a search field, dropdown, button, or scroll. They use a temporary guest profile by default. Choose **Use this profile’s site sign-ins** in the plan review to let this run read pages using your existing browser session. Select a worker in the companion to see its tab. This runs multiple Codex turns and uses the signed-in account’s allowance.
 - **Research** searches for first-party and independent sources in parallel, then combines what they found. It uses live public search. Visible-page text is included during final synthesis with the research reports.
 - **Save report** adds the result to **Library → Reports**. Use **Export result to Downloads** in the companion menu for a Markdown file. The library also holds local bookmarks, browsing history, and recent tasks. In **Task history**, open a run to review the request and outcome or load its instructions to run again. Private windows skip task recording.
 
@@ -49,6 +49,8 @@ Once Waypoint returns a delegated plan, **Tasks** in the toolbar shows its assig
 Use **New chat** while a delegated job is active to start a separate job. Each chat can have one active delegated run. **Tasks** shows all active runs and marks plans that need review. Use **Open run** to return to its conversation or **Pause run** to pause just that job. Results appear in the chats that started them. Closing Waypoint pauses active jobs and keeps the progress saved so far.
 
 When **Tasks** marks a run **Needs input**, select it to see the worker’s request. You can also respond in the chat. For a question, enter the missing detail and choose **Send reply**. For a manual page step, choose **Open worker tab**, handle the step there, then choose **Continue worker**. Waypoint reads the page again after you continue. **Skip worker** leaves the other workers running.
+
+For a proposed page action, review the control, page address, and any text or option to be entered. Choose **Approve action** to apply that step in the worker’s tab, or **Decline action** to continue without it. Waypoint checks the page again after each decision. Task history records the control and outcome. Pending control approvals are requested again if needed after a paused job resumes.
 
 Waypoint reuses completed workers’ findings and resumes unfinished workers from saved pages when possible. A worker whose next URL included a query starts again at its approved starting page. Workers use a guest session unless you enable **Use this profile’s site sign-ins** for the resumed run.
 
@@ -120,6 +122,8 @@ The same native-window test covers chat restoration, search, archive and resume.
 Set `WAYPOINT_LIVE_CHAT_PAGES=1` to send two visible pages from the same chat to signed-in Codex and check the response against the local fixture pages.
 
 Set `WAYPOINT_LIVE_MEMORY=1` to check a signed-in Codex reply against synthetic profile and companion notes after the browser reopens the profile.
+
+Set `WAYPOINT_LIVE_WORKER_CONTROLS=1` to exercise approved search, filter and button actions on a local catalog with signed-in Codex.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

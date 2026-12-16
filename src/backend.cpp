@@ -157,7 +157,7 @@ void Backend::askWithContext(const QJsonObject &request) {
     QFile schema(directory.filePath("schema.json"));
     const QByteArray planSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"assignments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"objective":{"type":"string"},"url":{"type":"string"}},"required":["name","objective","url"],"additionalProperties":false}}},"required":["answer","assignments"],"additionalProperties":false})";
     const QByteArray actionSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","click","type","select","scroll","navigate","switch_tab"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
-    const QByteArray workerSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","navigate","ask_user","manual_step"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
+    const QByteArray workerSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","navigate","click","type","select","scroll","ask_user","manual_step"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
     auto outputSchema = browserRole == "plan" ? planSchema : browserRole == "worker" ? workerSchema : actionSchema;
     expectsTable = browserRole.isEmpty() && !request.value("operate_tab").toBool() && request.value("result_table").toBool();
     restrictTableSources = expectsTable && request.value("table_source_urls").isArray();
@@ -227,15 +227,21 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "provided by the user is reachable by the workers and does not need a public URL. "
                   "Prefer user-provided sites and observed page URLs. One worker can compare models "
                   "and another can check specifications and availability. Both can start on the same site. "
-                  "Use a public search URL only when suitable. Avoid account, purchase, or form submission pages. "
+                  "Use a public search URL only when suitable. Site search and filters can be used after approval. "
+                  "Avoid sign-in, purchase, or screens for changing records. "
                   "If the user's goal is missing essential information, return an empty assignment list and ask. ";
     } else if (browserRole == "worker") {
-        prompt += "Work on this delegated read-only browser assignment. browser_state contains the current "
-                  "page, public links and notes from earlier pages. To read a listed link use action.kind "
+        prompt += "Investigate this delegated browser assignment. browser_state contains the current "
+                  "page, page controls, public links and notes from earlier pages. To read a listed link use action.kind "
                   "navigate, action.target equal to that link's numeric id, and an empty action.value. "
                   "You may only follow listed links on the approved origin. Prefer relevant product or "
                   "documentation links. Include useful evidence and direct citations in answer on each turn "
-                  "so it can be carried forward. If an essential detail is missing, use ask_user with one "
+                  "so it can be carried forward. If reading the page requires search, filtering, expanding, or scrolling, "
+                  "you may request approval for click, type or select using a listed numeric control id, or scroll "
+                  "with value up or down. For select use the listed option value. Avoid account changes, posting, "
+                  "purchases and entering secrets. Review browser_state.control_steps and control_steps_remaining "
+                  "before proposing a control. Check whether page controls still reflect earlier steps. Do not retry "
+                  "a declined step. If an essential detail is missing, use ask_user with one "
                   "specific question in answer. If the person must act on the current page before you can read it, "
                   "use manual_step and explain what they can review there. For both, use target 0 and empty value. "
                   "Never request passwords, verification codes, payment details, or session secrets. "

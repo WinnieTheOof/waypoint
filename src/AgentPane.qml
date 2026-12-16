@@ -682,21 +682,9 @@ Rectangle {
     }
 
     function propose(action) {
-        let description = ""
+        let description = workspace.pageControlDescription(action, snapshot.controls)
         let address = ""
-        const target = snapshot.controls.find(control => control.id === action.target && control.kind === action.kind)
-        if (action.kind === "click" && target)
-            description = target.link ? qsTr("Click “%1” at %2").arg(target.label).arg(target.link)
-                : qsTr("Click “%1”").arg(target.label)
-        else if (action.kind === "select" && target) {
-            const option = target.options.find(option => option.value === action.value)
-            if (option)
-                description = qsTr("Choose “%1” in “%2”").arg(option.label).arg(target.label)
-        } else if (action.kind === "type" && target && action.value.length <= 500)
-            description = qsTr("Type “%1” into “%2”").arg(action.value).arg(target.label)
-        else if (action.kind === "scroll" && ["up", "down"].includes(action.value))
-            description = action.value === "down" ? qsTr("Scroll down") : qsTr("Scroll up")
-        else if (action.kind === "navigate" && workspace.isWebUrl(action.value)) {
+        if (action.kind === "navigate" && workspace.isWebUrl(action.value)) {
             address = action.value
             description = qsTr("Open %1 in a new tab").arg(address)
         } else if (action.kind === "switch_tab") {

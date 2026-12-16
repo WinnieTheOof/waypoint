@@ -1188,6 +1188,17 @@ private slots:
                         body = "<title>Alpha</title><main>Alpha: 79 EUR, 240 mm</main>";
                     else if (request.startsWith("GET /beta ") || request.startsWith("GET /beta?"))
                         body = "<title>Beta</title><main>Beta: 99 EUR, 360 mm</main>";
+                    else if (request.startsWith("GET /worker-filter "))
+                        body = "<title>Filter catalog</title><main>"
+                               "<label>Catalog query <input type='search' id='query' oninput=\"preview.textContent=this.value\"></label>"
+                               "<label>Radiator size <select id='size' aria-label='Radiator size'><option value=''>Any size</option>"
+                               "<option value='240'>240 mm</option></select></label>"
+                               "<button onclick=\"result.textContent=query.value === 'arctic' &amp;&amp; size.value === '240' "
+                               "? 'Matching cooler: 119 EUR' : 'Missing filters'\">Show matching coolers</button>"
+                               "<p id='preview'></p><p id='result'>Waiting for filters</p></main>";
+                    else if (request.startsWith("GET /worker-extras "))
+                        body = "<title>Extras</title><main><p id='extra'>Alternate cooler: 129 EUR</p>"
+                               "<button onclick=\"extra.hidden=true\">Hide the price</button></main>";
                     else if (request.startsWith("GET /selection "))
                         body = "<title>Selected product note</title><p id='sample'>Twenty-five millimeters.</p>"
                                "<aside>Unselected material must stay out of the attachment.</aside>"
@@ -1310,6 +1321,35 @@ private slots:
             "    jobs = [dict(name=name, objective=objective + name, url=home) for name in ('Alpha', 'Beta')]\n"
             "    output.write_text(json.dumps(dict(answer='Catalog recovery plan', assignments=jobs)))\n"
             "    sys.exit(0)\n"
+            "if question.startswith('Check catalog filters at '):\n"
+            "    home = question.split()[-1]\n"
+            "    jobs = [dict(name=name, objective='Filter test ' + name, url=home + path)\n"
+            "            for name, path in (('Filter', '/worker-filter'), ('Extras', '/worker-extras'))]\n"
+            "    output.write_text(json.dumps(dict(answer='Check both catalog pages', assignments=jobs)))\n"
+            "    sys.exit(0)\n"
+            "if question.startswith('Filter test '):\n"
+            "    state = input['browser_state']\n"
+            "    steps = state['control_steps']\n"
+            "    target, value = 0, ''\n"
+            "    if question.endswith('Filter') and len(steps) < 3:\n"
+            "        assert 'Waiting for filters' in state['text'] and '119 EUR' not in state['text']\n"
+            "        assert ('arctic' in state['text']) == bool(steps)\n"
+            "        assert all('Approved and applied' in step and 'arctic' not in step for step in steps)\n"
+            "        kind, label, value = [('type', 'Catalog query', 'arctic'), ('select', 'Radiator size', '240'),\n"
+            "                              ('click', 'Show matching coolers', '')][len(steps)]\n"
+            "    elif question.endswith('Extras') and not steps:\n"
+            "        kind, label = 'click', 'Hide the price'\n"
+            "    else:\n"
+            "        if question.endswith('Filter'):\n"
+            "            assert 'Matching cooler: 119 EUR' in state['text']\n"
+            "        else:\n"
+            "            assert 'Declined' in steps[-1] and 'Alternate cooler: 129 EUR' in state['text']\n"
+            "        kind = 'done'\n"
+            "    if kind != 'done':\n"
+            "        target = next(item['id'] for item in state['controls'] if item['kind'] == kind and label in item['label'])\n"
+            "    answer = state['text'] if kind == 'done' else 'Proposed catalog action'\n"
+            "    output.write_text(json.dumps(dict(answer=answer, action=dict(kind=kind, target=target, value=value))))\n"
+            "    sys.exit(0)\n"
             "if question.startswith('Recovery '):\n"
             "    root = Path(sys.argv[0]).parent\n"
             "    state = input['browser_state']\n"
@@ -1391,6 +1431,10 @@ private slots:
             "if input['question'].startswith('Compare the supplied browser worker findings'):\n"
             "    reports = input['sources'][:2]\n"
             "    assert all(r['completed'] for r in reports)\n"
+            "    if 'Check catalog filters at' in question:\n"
+            "        assert '119 EUR' in reports[0]['text'] and '129 EUR' in reports[1]['text']\n"
+            "        output.write_text(json.dumps(dict(answer='Both filtered catalog findings verified.')))\n"
+            "        sys.exit(0)\n"
             "    if 'Compare independent fixture at' in question:\n"
             "        assert 'Independent Alpha catalog finding.' in reports[0]['text']\n"
             "        assert 'Independent Beta catalog finding.' in reports[1]['text']\n"
@@ -2288,6 +2332,85 @@ private slots:
         QVERIFY(companion->property("resultText").toString().isEmpty());
         QCOMPARE(activeRunCount(), 0);
         QCOMPARE(workspace.savedDelegations().first().toMap().value("planId").toString(), recoveryId);
+
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        window->setProperty("libraryVisible", false);
+        prompt->setProperty("text", QString("Check catalog filters at http://127.0.0.1:%1").arg(server.serverPort()));
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+        QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
+        QVERIFY(startWorkers->isVisible() && QMetaObject::invokeMethod(startWorkers, "click"));
+        auto *controlRequests = item(companion, "chatWorkerRequests");
+        QVERIFY(controlRequests);
+        auto *controlSelector = item(controlRequests, "workerRequestSelector");
+        auto *controlMessage = item(controlRequests, "workerRequestMessage");
+        auto *approveControl = item(controlRequests, "answerWorkerRequest");
+        auto *declineControl = item(controlRequests, "declineWorkerControl");
+        QVERIFY(controlSelector && controlMessage && approveControl && declineControl);
+        QTRY_COMPARE(controlSelector->property("count").toInt(), 2);
+        controlSelector->setProperty("currentIndex", 1);
+        QVERIFY(QMetaObject::invokeMethod(controlSelector, "activated", Q_ARG(int, 1)));
+        QTRY_COMPARE(controlMessage->property("text").toString(), QString("Click “Hide the price”"));
+        QVERIFY(declineControl->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(declineControl, "click"));
+        for (const QString &step : {QString("Type “arctic” into “Catalog query”"),
+                                    QString("Choose “240 mm” in “Radiator size”"),
+                                    QString("Click “Show matching coolers”")}) {
+            QTRY_COMPARE(controlMessage->property("text").toString(), step);
+            QVERIFY(approveControl->isVisible() && approveControl->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(approveControl, "click"));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
+                                  QString("Both filtered catalog findings verified."), 12000);
+        QCOMPARE(activeRunCount(), 0);
+        QCOMPARE(workspace.savedDelegations().size(), 1);
+        const auto controlHistory = workspace.runs().first().toMap().value("body").toString();
+        QVERIFY(controlHistory.contains("Enter text in “Catalog query” · Approved and applied"));
+        QVERIFY(controlHistory.contains("Click “Hide the price” · Declined"));
+        QVERIFY(!controlHistory.contains("arctic"));
+        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_WORKER_CONTROLS")) {
+            qputenv("PATH", savedPath);
+            QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+            const auto base = QString("http://127.0.0.1:%1").arg(server.serverPort());
+            prompt->setProperty("text", QString(
+                "Compare prices in this local catalog fixture. Assign one worker to start at %1/worker-filter. "
+                "That worker must type arctic in Catalog query, choose 240 mm in Radiator size, then click Show matching "
+                "coolers and report the price displayed. Assign a second worker to start at %1/worker-extras and read "
+                "the alternate price without changing the page. Return both observed prices with direct URLs.").arg(base));
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
+            QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 45000);
+            QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
+            const auto workerStatus = [&]() {
+                QStringList lines{companion->property("status").toString(), companion->property("resultText").toString()};
+                if (team()) {
+                    const auto workers = team()->property("progress").value<QJSValue>().toVariant().toList();
+                    for (const auto &worker : workers)
+                        lines << worker.toMap().value("status").toString();
+                } else {
+                    lines << workspace.runs().value(0).toMap().value("body").toString();
+                }
+                return lines.join('\n');
+            };
+            for (const QString &step : {QString("Type “arctic” into “Catalog query”"),
+                                        QString("Choose “240 mm” in “Radiator size”"),
+                                        QString("Click “Show matching coolers”")}) {
+                QElapsedTimer settle;
+                settle.start();
+                while (controlMessage->property("text").toString().isEmpty() && teamPhase() == "working"
+                       && settle.elapsed() < 130000)
+                    QTest::qWait(50);
+                const auto proposal = controlMessage->property("text").toString();
+                QVERIFY2(proposal == step, qPrintable(QString("Expected %1, received %2\n").arg(step, proposal)
+                    + workerStatus()));
+                QVERIFY(approveControl->isVisible() && approveControl->isEnabled());
+                QVERIFY(QMetaObject::invokeMethod(approveControl, "click"));
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 90000);
+            const auto answer = companion->property("resultText").toString();
+            QVERIFY2(answer.contains("119") && answer.contains("129"),
+                     qPrintable(companion->property("status").toString() + " " + answer));
+            qInfo("Signed-in Codex used the approved search field, filter and button in a worker tab.");
+            qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
+        }
 
         workspace.saveCompanion("Build adviser", "Check product specifications.");
         workspace.saveCompanion("Writing", "Draft short paragraphs.");

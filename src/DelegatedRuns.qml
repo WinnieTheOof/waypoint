@@ -15,7 +15,7 @@ Item {
         goal: run.goal,
         phase: run.phase,
         needsInput: run.requests.length > 0,
-        body: [run.status, ...traceFor(run), run.planText(true)].filter(Boolean).join("\n\n")
+        body: [run.status, ...statusLines(run), run.planText(true)].filter(Boolean).join("\n\n")
     }))
     readonly property var historyRows: shell.privateWindow ? workspace.runs : rows.concat(
         workspace.savedDelegations.filter(entry => !active.some(run => run.planId === entry.planId)), workspace.runs)
@@ -29,7 +29,7 @@ Item {
         return active.find(run => run.runKey === key) || null
     }
 
-    function traceFor(run) {
+    function statusLines(run) {
         return run.progress.map(entry => entry.name + " · " + entry.status)
     }
 
@@ -85,7 +85,10 @@ Item {
     function finish(run, outcome, message, table = {}) {
         if (!active.includes(run))
             return
-        const trace = traceFor(run)
+        const trace = statusLines(run)
+        for (const entry of run.progress)
+            for (const step of entry.controlSteps)
+                trace.push(entry.name + " · " + step)
         let saved = false
         if (!shell.privateWindow) {
             if (outcome === "finished") {

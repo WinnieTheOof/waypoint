@@ -563,10 +563,13 @@ QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
             userFeedback.append(QVariantMap{{"request", response.value("request").toString().left(500)},
                 {"reply", response.value("reply").toString().left(800)}, {"continued", response.value("continued").toBool()}});
         }
+        QStringList controlSteps;
+        for (const auto &item : checkpoint.value("controlSteps").toStringList().mid(0, 6))
+            controlSteps.append(item.left(360));
         assignments.append(QVariantMap{{"name", name}, {"objective", objective}, {"url", start},
             {"checkpoint", QVariantMap{{"observations", observations}, {"nextPage", canContinue ? next : QString()},
                 {"complete", !observations.isEmpty() && checkpoint.value("complete").toBool()},
-                {"interaction", interaction}, {"userFeedback", userFeedback}}}});
+                {"interaction", interaction}, {"userFeedback", userFeedback}, {"controlSteps", controlSteps}}}});
     }
     if (assignments.size() < 2)
         return {};
@@ -650,6 +653,52 @@ QString Workspace::pageScript(const QVariantMap &action, const QString &snapshot
     QJsonArray arguments{action.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(QJsonObject::fromVariantMap(action)), snapshot};
     return QStringLiteral("(() => { %1; return pageAgentStep(...%2); })()")
         .arg(QString::fromUtf8(script.readAll()), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact)));
+}
+
+QString Workspace::workerScript() const {
+    return QStringLiteral(R"((() => {
+        const evidence = %1;
+        if (!evidence)
+            return null;
+        const actions = %2;
+        const controls = actions.controls.filter(control => !control.link).slice(0, 20)
+            .map(control => control.options ? {...control, options: control.options.slice(0, 8)} : control);
+        return {...evidence, controls, actionSnapshot: actions.id};
+    })())").arg(researchScript(), pageScript());
+}
+
+QString Workspace::pageControlDescription(const QVariantMap &action, const QVariantList &controls) const {
+    const auto kind = action.value("kind").toString();
+    const auto value = action.value("value").toString();
+    if (kind == "scroll") {
+        if (value == "down")
+            return tr("Scroll down");
+        if (value == "up")
+            return tr("Scroll up");
+        return {};
+    }
+    const auto target = action.value("target").toInt();
+    for (const auto &entry : controls) {
+        const auto control = entry.toMap();
+        if (control.value("id").toInt() != target || control.value("kind").toString() != kind)
+            continue;
+        const auto label = control.value("label").toString();
+        if (kind == "click") {
+            const auto link = control.value("link").toString();
+            return link.isEmpty() ? tr("Click “%1”").arg(label) : tr("Click “%1” at %2").arg(label, link);
+        }
+        if (kind == "type" && value.size() <= 500)
+            return tr("Type “%1” into “%2”").arg(value, label);
+        if (kind == "select") {
+            for (const auto &entry : control.value("options").toList()) {
+                const auto option = entry.toMap();
+                if (option.value("value").toString() == value)
+                    return tr("Choose “%1” in “%2”").arg(option.value("label").toString(), label);
+            }
+        }
+        break;
+    }
+    return {};
 }
 
 QString Workspace::exportReport(const QString &title, const QString &body, bool pdf, const QVariantMap &table) const {

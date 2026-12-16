@@ -75,6 +75,8 @@ public:
     Q_INVOKABLE void saveReport(const QString &title, const QString &body, const QString &chatId = {},
                                 const QVariantMap &table = {});
     Q_INVOKABLE QString pageScript(const QVariantMap &action = {}, const QString &snapshot = {}) const;
+    Q_INVOKABLE QString workerScript() const;
+    Q_INVOKABLE QString pageControlDescription(const QVariantMap &action, const QVariantList &controls) const;
     Q_INVOKABLE QString exportReport(const QString &title, const QString &body, bool pdf = false,
                                      const QVariantMap &table = {}) const;
     Q_INVOKABLE QString tableText(const QVariantMap &table) const;

@@ -78,9 +78,13 @@ Item {
         const sections = assignments.map((assignment, index) => {
             const checkpoint = checkpoints[index]
             const findings = (checkpoint?.observations || []).map(item => item.page + "\n" + item.findings)
-            const state = checkpoint?.complete ? qsTr("Completed") : findings.length ? qsTr("In progress") : qsTr("Pending")
+            const steps = checkpoint?.controlSteps || []
+            const state = checkpoint?.complete ? qsTr("Completed") : findings.length || steps.length
+                ? qsTr("In progress") : qsTr("Pending")
             const heading = markdown ? "## " + assignment.name : assignment.name
-            return [heading, state, assignment.url, assignment.objective, checkpoint?.interaction?.message, ...findings]
+            const pending = checkpoint?.interaction
+            return [heading, state, assignment.url, assignment.objective,
+                pending?.kind === "control" ? pending.label : pending?.message, ...steps, ...findings]
                 .filter(Boolean).join("\n\n")
         })
         return [summary, ...sections].filter(Boolean).join("\n\n")
@@ -124,6 +128,12 @@ Item {
             worker.skipRequest()
     }
 
+    function declineControl(index, serial) {
+        const worker = workers.itemAt(index) as BrowseWorker
+        if (phase === "working" && worker?.requestSerial === serial)
+            worker.respondToControl(false)
+    }
+
     function reject(message) {
         phase = "idle"
         failed(message)
@@ -140,7 +150,8 @@ Item {
                 continue
             entries.push({
                 name: assignments[i].name, status: worker.status, tabId: worker.tabId, index: i,
-                serial: worker.requestSerial, request: worker.phase === "waiting" ? worker.interaction : null
+                serial: worker.requestSerial, request: worker.phase === "waiting" ? worker.interaction : null,
+                controlSteps: worker.controlSteps
             })
             if (worker.phase === "done" || worker.phase === "failed") {
                 findings.push({

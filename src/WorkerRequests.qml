@@ -11,6 +11,7 @@ ColumnLayout {
     readonly property var current: requests.find(item => item.index === selectedWorker) || requests[0] || null
     readonly property string requestKey: current ? [run.runKey, current.index, current.serial].join("/") : ""
     readonly property bool manual: current?.request.kind === "manual_step"
+    readonly property bool approval: current?.request.kind === "control"
     spacing: 5
     visible: Boolean(current)
     onRequestKeyChanged: reply?.clear()
@@ -51,11 +52,19 @@ ColumnLayout {
         }
     }
 
+    Label {
+        Layout.fillWidth: true
+        visible: card.approval
+        text: card.current?.request.page || ""
+        textFormat: Text.PlainText
+        elide: Text.ElideMiddle
+    }
+
     TextField {
         id: reply
         objectName: "workerRequestReply"
         Layout.fillWidth: true
-        visible: !card.manual
+        visible: !card.manual && !card.approval
         placeholderText: qsTr("Reply to worker")
         maximumLength: 800
     }
@@ -71,9 +80,15 @@ ColumnLayout {
         }
         Button {
             objectName: "answerWorkerRequest"
-            enabled: Boolean(card.current) && (card.manual || Boolean(reply.text.trim()))
-            text: card.manual ? qsTr("Continue worker") : qsTr("Send reply")
+            enabled: Boolean(card.current) && (card.manual || card.approval || Boolean(reply.text.trim()))
+            text: card.approval ? qsTr("Approve action") : card.manual ? qsTr("Continue worker") : qsTr("Send reply")
             onClicked: card.run.answerRequest(card.current.index, card.current.serial, reply.text)
+        }
+        Button {
+            objectName: "declineWorkerControl"
+            visible: card.approval
+            text: qsTr("Decline action")
+            onClicked: card.run.declineControl(card.current.index, card.current.serial)
         }
         Button {
             objectName: "skipWorkerRequest"
