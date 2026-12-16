@@ -46,6 +46,8 @@ Use **Open** on a row to visit its source. In delegated results, row links are l
 
 Once Waypoint returns a delegated plan, **Tasks** in the toolbar shows its assignments and saved findings. Use **Pause workers** in the companion to stop the run and keep its progress. After reopening Waypoint, choose the saved plan under **Tasks**, then **Review saved plan** and **Start workers**. You can also review a saved plan directly from the conversation.
 
+Before starting or resuming workers, use **Edit plan** to change the overview, starting pages, or objectives. You can also choose **Revise with Codex**, describe the change, and review the revised assignments before selecting **Start workers**. Changing an objective or starting page restarts that worker. Renaming a worker keeps its existing findings. If you want workers to use your site sign-ins, enable that option again after revising the plan.
+
 Use **New chat** while a delegated job is active to start a separate job. Each chat can have one active delegated run. **Tasks** shows all active runs and marks plans that need review. Use **Open run** to return to its conversation or **Pause run** to pause just that job. Results appear in the chats that started them. Closing Waypoint pauses active jobs and keeps the progress saved so far.
 
 When **Tasks** marks a run **Needs input**, select it to see the worker’s request. You can also respond in the chat. For a question, enter the missing detail and choose **Send reply**. For a manual page step, choose **Open worker tab**, handle the step there, then choose **Continue worker**. Waypoint reads the page again after you continue. **Skip worker** leaves the other workers running.
@@ -124,6 +126,8 @@ Set `WAYPOINT_LIVE_CHAT_PAGES=1` to send two visible pages from the same chat to
 Set `WAYPOINT_LIVE_MEMORY=1` to check a signed-in Codex reply against synthetic profile and companion notes after the browser reopens the profile.
 
 Set `WAYPOINT_LIVE_WORKER_CONTROLS=1` to exercise approved search, filter and button actions on a local catalog with signed-in Codex.
+
+Set `WAYPOINT_LIVE_PLAN_REVISION=1` to first revise the delegated plan through signed-in Codex, then run the same catalog workflow after approving it.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

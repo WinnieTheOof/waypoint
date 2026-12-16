@@ -1188,7 +1188,7 @@ private slots:
                         body = "<title>Alpha</title><main>Alpha: 79 EUR, 240 mm</main>";
                     else if (request.startsWith("GET /beta ") || request.startsWith("GET /beta?"))
                         body = "<title>Beta</title><main>Beta: 99 EUR, 360 mm</main>";
-                    else if (request.startsWith("GET /worker-filter "))
+                    else if (request.startsWith("GET /worker-filter ") || request.startsWith("GET /worker-filter?"))
                         body = "<title>Filter catalog</title><main>"
                                "<label>Catalog query <input type='search' id='query' oninput=\"preview.textContent=this.value\"></label>"
                                "<label>Radiator size <select id='size' aria-label='Radiator size'><option value=''>Any size</option>"
@@ -1326,6 +1326,16 @@ private slots:
             "    jobs = [dict(name=name, objective='Filter test ' + name, url=home + path)\n"
             "            for name, path in (('Filter', '/worker-filter'), ('Extras', '/worker-extras'))]\n"
             "    output.write_text(json.dumps(dict(answer='Check both catalog pages', assignments=jobs)))\n"
+            "    sys.exit(0)\n"
+            "if question == 'Use a separate alternate-price check':\n"
+            "    current = input['browser_state']\n"
+            "    assert current['plan_revision'] and current['goal'].startswith('Check catalog filters at ')\n"
+            "    assert current['overview'] == 'Review the product catalog.'\n"
+            "    jobs = current['assignments']\n"
+            "    assert jobs[0]['url'].endswith('/worker-filter?review=1')\n"
+            "    assert jobs[0]['objective'] == 'Filter test Reviewed Filter'\n"
+            "    jobs[1]['name'] = 'Alternate price'\n"
+            "    output.write_text(json.dumps(dict(answer='Check the filtered and alternate prices separately.', assignments=jobs)))\n"
             "    sys.exit(0)\n"
             "if question.startswith('Filter test '):\n"
             "    state = input['browser_state']\n"
@@ -2338,6 +2348,50 @@ private slots:
         prompt->setProperty("text", QString("Check catalog filters at http://127.0.0.1:%1").arg(server.serverPort()));
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
         QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
+        const auto editablePlans = [&]() { return workspace.savedDelegations().first().toMap().value("assignments").toList(); };
+        const int tabsBeforeReview = window->property("tabCount").toInt();
+        auto *editPlan = item(companion, "editDelegatedPlan");
+        QVERIFY(editPlan && editPlan->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(editPlan, "click"));
+        QQuickItem *savePlan = nullptr;
+        QTRY_VERIFY((savePlan = item(window->contentItem(), "savePlanRevision")) && savePlan->isVisible());
+        auto *editedUrl = item(window->contentItem(), "planWorkerAddress-0");
+        auto *editedObjective = item(window->contentItem(), "planWorkerObjective-0");
+        auto *editedOverview = item(window->contentItem(), "planOverview");
+        auto *addWorker = item(window->contentItem(), "addPlanWorker");
+        QVERIFY(editedUrl && editedObjective && editedOverview && addWorker);
+        QVERIFY(QMetaObject::invokeMethod(addWorker, "click"));
+        QQuickItem *removeWorker = nullptr;
+        QTRY_VERIFY((removeWorker = item(window->contentItem(), "removePlanWorker-2")) && removeWorker->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(removeWorker, "click"));
+        const auto draftUrl = editedUrl->property("text").toString();
+        editedUrl->setProperty("text", "file:///tmp/not-an-approved-website");
+        QVERIFY(QMetaObject::invokeMethod(savePlan, "click"));
+        QVERIFY(savePlan->isVisible());
+        QCOMPARE(editablePlans().first().toMap().value("url").toString(), draftUrl);
+        editedUrl->setProperty("text", draftUrl + "?review=1");
+        editedObjective->setProperty("text", "Filter test Reviewed Filter");
+        editedOverview->setProperty("text", "Review the product catalog.");
+        auto *reviewSignIns = item(companion, "useWorkerSiteSignIns");
+        QVERIFY(reviewSignIns);
+        QVERIFY(QMetaObject::invokeMethod(savePlan, "click"));
+        QTRY_VERIFY(!savePlan->isVisible());
+        QCOMPARE(editablePlans().first().toMap().value("url").toString(), draftUrl + "?review=1");
+        QCOMPARE(editablePlans().first().toMap().value("objective").toString(), QString("Filter test Reviewed Filter"));
+        QVERIFY(QMetaObject::invokeMethod(reviewSignIns, "click"));
+        QVERIFY(reviewSignIns->property("checked").toBool());
+        auto *revisePlan = item(companion, "requestDelegatedPlanRevision");
+        QVERIFY(revisePlan && revisePlan->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(revisePlan, "click"));
+        QTRY_VERIFY(savePlan->isVisible());
+        auto *revisionField = item(window->contentItem(), "planRevision");
+        QVERIFY(revisionField && revisionField->isVisible());
+        revisionField->setProperty("text", "Use a separate alternate-price check");
+        QVERIFY(QMetaObject::invokeMethod(savePlan, "click"));
+        QTRY_COMPARE(teamPhase(), QString("approval"));
+        QCOMPARE(editablePlans().last().toMap().value("name").toString(), QString("Alternate price"));
+        QVERIFY(!reviewSignIns->property("checked").toBool());
+        QCOMPARE(window->property("tabCount").toInt(), tabsBeforeReview);
         QVERIFY(startWorkers->isVisible() && QMetaObject::invokeMethod(startWorkers, "click"));
         auto *controlRequests = item(companion, "chatWorkerRequests");
         QVERIFY(controlRequests);
@@ -2347,6 +2401,9 @@ private slots:
         auto *declineControl = item(controlRequests, "declineWorkerControl");
         QVERIFY(controlSelector && controlMessage && approveControl && declineControl);
         QTRY_COMPARE(controlSelector->property("count").toInt(), 2);
+        auto *controlWorkerTab = item(controlRequests, "openWorkerRequestTab");
+        QVERIFY(controlWorkerTab && QMetaObject::invokeMethod(controlWorkerTab, "click"));
+        QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().query() == "review=1");
         controlSelector->setProperty("currentIndex", 1);
         QVERIFY(QMetaObject::invokeMethod(controlSelector, "activated", Q_ARG(int, 1)));
         QTRY_COMPARE(controlMessage->property("text").toString(), QString("Click “Hide the price”"));
@@ -2367,7 +2424,8 @@ private slots:
         QVERIFY(controlHistory.contains("Enter text in “Catalog query” · Approved and applied"));
         QVERIFY(controlHistory.contains("Click “Hide the price” · Declined"));
         QVERIFY(!controlHistory.contains("arctic"));
-        if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_WORKER_CONTROLS")) {
+        const bool verifyPlanRevision = qEnvironmentVariableIsSet("WAYPOINT_LIVE_PLAN_REVISION");
+        if (verifyPlanRevision || qEnvironmentVariableIsSet("WAYPOINT_LIVE_WORKER_CONTROLS")) {
             qputenv("PATH", savedPath);
             QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
             const auto base = QString("http://127.0.0.1:%1").arg(server.serverPort());
@@ -2378,6 +2436,23 @@ private slots:
                 "the alternate price without changing the page. Return both observed prices with direct URLs.").arg(base));
             QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("delegate"))));
             QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 45000);
+            if (verifyPlanRevision) {
+                const int tabsBeforeRevision = window->property("tabCount").toInt();
+                QVERIFY(QMetaObject::invokeMethod(revisePlan, "click"));
+                QTRY_VERIFY(revisionField->isVisible());
+                revisionField->setProperty("text", "Rename only the worker starting at /worker-extras to Alternate listing. "
+                                                   "Keep both exact starting URLs and both objectives as written.");
+                QVERIFY(QMetaObject::invokeMethod(savePlan, "click"));
+                QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 45000);
+                const auto revised = editablePlans();
+                const auto renamed = std::find_if(revised.cbegin(), revised.cend(), [](const QVariant &entry) {
+                    return QUrl(entry.toMap().value("url").toString()).path() == "/worker-extras";
+                });
+                QVERIFY(renamed != revised.cend());
+                QCOMPARE(renamed->toMap().value("name").toString(), QString("Alternate listing"));
+                QCOMPARE(window->property("tabCount").toInt(), tabsBeforeRevision);
+                qInfo("Signed-in Codex revised the plan while the workers waited for review.");
+            }
             QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
             const auto workerStatus = [&]() {
                 QStringList lines{companion->property("status").toString(), companion->property("resultText").toString()};
@@ -2555,6 +2630,20 @@ private slots:
         auto *resumeWorkers = item(restoredCompanion, "startBrowserWorkers");
         QVERIFY(newSignIns && newSignIns->isVisible() && !newSignIns->property("checked").toBool());
         QVERIFY(resumeWorkers && resumeWorkers->isVisible());
+        auto *editRestoredPlan = item(restoredCompanion, "editDelegatedPlan");
+        QVERIFY(editRestoredPlan && editRestoredPlan->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(editRestoredPlan, "click"));
+        QQuickItem *saveRenamedPlan = nullptr;
+        QTRY_VERIFY((saveRenamedPlan = item(restoredWindow->contentItem(), "savePlanRevision")) && saveRenamedPlan->isVisible());
+        auto *renameWorker = item(restoredWindow->contentItem(), "planWorkerName-0");
+        QVERIFY(renameWorker);
+        renameWorker->setProperty("text", "Completed Alpha");
+        QVERIFY(QMetaObject::invokeMethod(saveRenamedPlan, "click"));
+        QTRY_VERIFY(!saveRenamedPlan->isVisible());
+        const auto renamedAssignment = restoredWorkspace.savedDelegations().first().toMap().value("assignments")
+            .toList().first().toMap();
+        QCOMPARE(renamedAssignment.value("name").toString(), QString("Completed Alpha"));
+        QVERIFY(renamedAssignment.value("checkpoint").toMap().value("complete").toBool());
         QVERIFY(QMetaObject::invokeMethod(resumeWorkers, "click"));
         auto *restoredRequests = item(restoredCompanion, "chatWorkerRequests");
         QVERIFY(restoredRequests);

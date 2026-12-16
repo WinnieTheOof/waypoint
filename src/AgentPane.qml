@@ -1001,7 +1001,7 @@ Rectangle {
                     const turns = pane.conversation.map(turn =>
                         (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
                     if (pane.phase === "delegated" && browserTeam) {
-                        if (browserTeam.phase === "approval") {
+                        if (browserTeam.phase === "approval" || browserTeam.phase === "revising") {
                             turns.push(browserTeam.planText())
                         } else {
                             turns.push(...browserTeam.progress.map(entry => entry.name + " · " + entry.status))
@@ -1117,6 +1117,22 @@ Rectangle {
             onToggled: if (browserTeam) browserTeam.useSiteSignIns = checked
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Workers can read signed-in pages on the approved sites for this run.")
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            visible: pane.phase === "delegated" && browserTeam?.phase === "approval"
+            spacing: 4
+            Button {
+                objectName: "editDelegatedPlan"
+                text: qsTr("Edit plan")
+                onClicked: planReview.showFor(browserTeam, false)
+            }
+            Button {
+                objectName: "requestDelegatedPlanRevision"
+                text: qsTr("Revise with Codex")
+                onClicked: planReview.showFor(browserTeam, true)
+            }
         }
 
         RowLayout {
@@ -1292,6 +1308,12 @@ Rectangle {
             Button { text: qsTr("Ask"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("ask") }
             Button { text: qsTr("Research"); enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim()); onClicked: pane.start("research") }
         }
+    }
+
+    PlanReviewDialog {
+        id: planReview
+        shell: pane.shell
+        parent: Overlay.overlay
     }
 
     Dialog {

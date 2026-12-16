@@ -230,6 +230,12 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "Use a public search URL only when suitable. Site search and filters can be used after approval. "
                   "Avoid sign-in, purchase, or screens for changing records. "
                   "If the user's goal is missing essential information, return an empty assignment list and ask. ";
+        if (snapshot.value("plan_revision").toBool()) {
+            prompt += "The user is revising a plan that has not been started or is paused. Use the existing goal "
+                      "and assignments in browser_state. The question is the user's requested change. Return the full "
+                      "revised plan, including unchanged assignments verbatim. Return two or three assignments, "
+                      "and put an updated overview in answer. The user will review the revision before anything runs. ";
+        }
     } else if (browserRole == "worker") {
         prompt += "Investigate this delegated browser assignment. browser_state contains the current "
                   "page, page controls, public links and notes from earlier pages. To read a listed link use action.kind "

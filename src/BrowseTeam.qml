@@ -74,6 +74,57 @@ Item {
         return true
     }
 
+    function validAssignment(entry) {
+        return typeof entry?.name === "string" && Boolean(entry.name.trim())
+            && typeof entry.objective === "string" && Boolean(entry.objective.trim())
+            && typeof entry.url === "string" && entry.url.length <= 2000 && workspace.isWebUrl(entry.url)
+    }
+
+    function replacePlan(overview, entries) {
+        if ((phase !== "approval" && phase !== "revising") || entries.length < 2 || entries.length > 3
+            || !entries.every(validAssignment))
+            return false
+
+        const revised = entries.map(entry => ({ name: entry.name.trim().slice(0, 80),
+            objective: entry.objective.trim().slice(0, 2400), url: entry.url }))
+        const previousCheckpoints = checkpoints
+        const used = new Set()
+        checkpoints = revised.map(entry => {
+            const previous = assignments.findIndex((old, index) => !used.has(index)
+                && old.objective === entry.objective && old.url === entry.url)
+            if (previous < 0)
+                return null
+            used.add(previous)
+            return previousCheckpoints[previous]
+        })
+        assignments = revised
+        summary = overview.trim().slice(0, 8000)
+        useSiteSignIns = false
+        phase = "approval"
+        status = qsTr("Review the updated assignments before starting the workers.")
+        checkpointChanged()
+        return true
+    }
+
+    function requestRevision(text) {
+        const revision = text.trim()
+        if (phase !== "approval" || !revision || coordinator.busy)
+            return false
+        phase = "revising"
+        status = qsTr("Revising the delegated plan…")
+        coordinator.askWithContext({
+            question: revision,
+            browser_role: "plan",
+            browser_state: { plan_revision: true, goal, overview: summary,
+                assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective, url: entry.url })) },
+            user_instructions: instructions,
+            user_memory: memoryContext,
+            previous_turns: previousTurns,
+            sources: attachedSources
+        })
+        return true
+    }
+
     function planText(markdown = false) {
         const sections = assignments.map((assignment, index) => {
             const checkpoint = checkpoints[index]
@@ -178,9 +229,11 @@ Item {
             for (const observation of checkpoint?.observations || [])
                 visitedPages.add(observation.page)
         coordinator.askWithContext({
-            question: "Compare the supplied browser worker findings for this goal. Cite pages that were "
+            question: "Compare the supplied browser worker findings for this goal and the reviewed plan. Cite pages that were "
                 + "actually visited. Separate confirmed findings from unknowns and identify failed research.\n\n"
                 + goal,
+            browser_state: { reviewed_plan: summary,
+                assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective })) },
             user_instructions: instructions,
             user_memory: memoryContext,
             previous_turns: previousTurns,
@@ -193,6 +246,13 @@ Item {
     CodexBackend {
         id: coordinator
         onCompleted: {
+            if (team.phase === "revising") {
+                if (!coordinator.succeeded || !team.replacePlan(coordinator.answer, Array.from(coordinator.assignments))) {
+                    team.phase = "approval"
+                    team.status = qsTr("The companion could not revise this plan. %1").arg(coordinator.answer.slice(0, 600))
+                }
+                return
+            }
             if (team.phase !== "planning" && team.phase !== "summarizing")
                 return
             if (!coordinator.succeeded) {
@@ -204,16 +264,14 @@ Item {
                 team.completed(coordinator.answer, coordinator.resultTable)
                 return
             }
-            const proposed = Array.from(coordinator.assignments).filter(entry =>
-                entry.name.trim() && entry.objective.trim() && entry.url.length <= 2000 &&
-                workspace.isWebUrl(entry.url)).slice(0, 3)
+            const proposed = Array.from(coordinator.assignments).filter(team.validAssignment).slice(0, 3)
             if (proposed.length < 2) {
                 team.reject(coordinator.answer)
                 return
             }
             team.assignments = proposed.map(entry => ({
-                name: entry.name.slice(0, 80),
-                objective: entry.objective.slice(0, 2400),
+                name: entry.name.trim().slice(0, 80),
+                objective: entry.objective.trim().slice(0, 2400),
                 url: entry.url
             }))
             team.checkpoints = team.assignments.map(() => null)
