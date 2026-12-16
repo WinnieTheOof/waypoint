@@ -3,6 +3,14 @@ function pageAgentStep(action, snapshotId) {
     if (!["http:", "https:"].includes(location.protocol))
         throw new Error("Open an HTTP or HTTPS page first.");
 
+    const SAFE_KEYS = new Set(["Enter", "Escape", "Tab", "ArrowDown", "ArrowUp", "Space"]);
+    const CONTROL_SELECTOR = [
+        "button", "[role=button]", "[role=tab]", "[role=option]", "[role=menuitem]",
+        "[role=checkbox]", "[role=switch]", "[role=radio]", "[role=link]",
+        "[role=textbox]", "[role=combobox]", "[contenteditable=true]", "[contenteditable='']",
+        "summary", "input", "textarea", "select", "a[href]"
+    ].join(",");
+
     function isSameSite(address) {
         try {
             return new URL(address, location.href).origin === location.origin;
@@ -12,7 +20,7 @@ function pageAgentStep(action, snapshotId) {
     }
 
     function needsReview(element, label) {
-        const sensitive = /(?:^|[\s_/-])(buy now|purchase|checkout|place order|pay|send|publish|post|delete|remove account|sign out|log out|kirjaudu|uloskirjaudu|osta|maksa|lähetä|poista|tilaa|köp|betala|skicka|radera)(?:$|[\s_/-])/i;
+        const sensitive = /(?:^|[\s_/-])(buy now|purchase|checkout|place order|confirm order|submit order|pay|send|publish|post|delete|remove account|sign out|log out|create event|save event|book|reserve|kirjaudu|uloskirjaudu|osta|maksa|lähetä|poista|tilaa|köp|betala|skicka|radera)(?:$|[\s_/-])/i;
         if (sensitive.test([label, element.name, element.pathname].join(" ")))
             return true;
         if (element.matches("a[href]"))
@@ -26,30 +34,76 @@ function pageAgentStep(action, snapshotId) {
         return false;
     }
 
-    function describe(element) {
-        const label = (element.getAttribute("aria-label") || element.labels?.[0]?.innerText ||
-            element.innerText || element.placeholder || element.getAttribute("title") ||
-            (element.matches("input[type=submit], input[type=button]") ? element.value : ""))
+    function isContentEditableControl(element) {
+        if (element.matches("input, textarea, select"))
+            return false;
+        if (element.isContentEditable)
+            return true;
+        const role = (element.getAttribute("role") || "").toLowerCase();
+        return (role === "textbox" || role === "combobox") && element.getAttribute("contenteditable") !== "false";
+    }
+
+    function labelFor(element) {
+        const labelledBy = element.getAttribute("aria-labelledby");
+        let byText = "";
+        if (labelledBy && element.ownerDocument) {
+            byText = labelledBy.split(/\s+/).map(id => element.ownerDocument.getElementById(id)?.innerText || "")
+                .filter(Boolean).join(" ");
+        }
+        return (element.getAttribute("aria-label") || byText || element.labels?.[0]?.innerText ||
+            element.placeholder || element.getAttribute("title") ||
+            (element.matches("input[type=submit], input[type=button]") ? element.value : "") ||
+            (!isContentEditableControl(element) ? element.innerText : ""))
             .trim().replace(/\s+/g, " ").slice(0, 120);
-        const visible = element.getClientRects().length && getComputedStyle(element).visibility === "visible"
+    }
+
+    function isSecretField(element, label) {
+        return /password|passcode|token|payment|credit.card|card.number|one.time|otp|cvc|cvv/i.test(
+            [label, element.name, element.autocomplete, element.id].join(" "));
+    }
+
+    function describe(element) {
+        const label = labelFor(element);
+        const win = element.ownerDocument?.defaultView || window;
+        const visible = element.getClientRects().length && win.getComputedStyle(element).visibility === "visible"
             && !element.matches(":disabled, [aria-disabled=true]") && !element.closest("[inert], [hidden]");
         if (!visible || !label)
             return null;
         const reviewRequired = needsReview(element, label);
+
         if (element.matches("textarea, input") &&
-            (element.matches("textarea, input:not([type]), input[type=text], input[type=search]")) &&
-            !element.readOnly &&
-            !/password|passcode|token|payment|credit.card|card.number|one.time|otp|cvc|cvv/i.test(
-                [label, element.name, element.autocomplete].join(" ")))
-            return { kind: "type", label, reviewRequired };
+            element.matches("textarea, input:not([type]), input[type=text], input[type=search], input[type=number], input[type=date], input[type=time], input[type=datetime-local], input[type=url], input[type=email]") &&
+            !element.readOnly && !isSecretField(element, label)) {
+            const inputType = element.tagName === "TEXTAREA" ? "textarea" : (element.type || "text").toLowerCase();
+            const currentVal = String(element.value || "").slice(0, 120);
+            const control = { kind: "type", label, inputType, reviewRequired };
+            if (currentVal)
+                control.value = currentVal;
+            return control;
+        }
+
+        if (isContentEditableControl(element) && !isSecretField(element, label)) {
+            const currentVal = String(element.textContent || "").trim().slice(0, 120);
+            const control = { kind: "type", label, inputType: "contenteditable", reviewRequired };
+            if (currentVal)
+                control.value = currentVal;
+            return control;
+        }
+
         if (element.matches("select") && !element.multiple) {
             const options = Array.from(element.options).filter(option => !option.disabled && !option.closest("optgroup:disabled"))
                 .slice(0, 20).map(option => ({ label: option.label.slice(0, 70), value: option.value.slice(0, 120) }));
             return { kind: "select", label, options, selected: element.value.slice(0, 120), reviewRequired };
         }
-        if (element.matches("input[type=checkbox], input[type=radio]"))
-            return { kind: "click", label, checked: element.checked, reviewRequired };
-        if (element.matches("a[href], button, input[type=submit], input[type=button], [role=button], [role=tab], summary")) {
+
+        if (element.matches("input[type=checkbox], input[type=radio], [role=checkbox], [role=switch], [role=radio]")) {
+            const checked = element.matches("input")
+                ? Boolean(element.checked)
+                : element.getAttribute("aria-checked") === "true";
+            return { kind: "click", label, checked, reviewRequired };
+        }
+
+        if (element.matches("a[href], button, input[type=submit], input[type=button], [role=button], [role=tab], [role=option], [role=menuitem], [role=link], summary")) {
             if (element.matches("a[href]") && !/^https?:/.test(element.href))
                 return null;
             if (element.matches("a[href]")) {
@@ -57,16 +111,65 @@ function pageAgentStep(action, snapshotId) {
                 url.username = url.password = url.search = url.hash = "";
                 return { kind: "click", label, link: url.href.slice(0, 300), reviewRequired };
             }
-            return { kind: "click", label, reviewRequired };
+            const control = { kind: "click", label, reviewRequired };
+            if (element.hasAttribute("aria-expanded"))
+                control.expanded = element.getAttribute("aria-expanded") === "true";
+            if (element.hasAttribute("aria-selected"))
+                control.selected = element.getAttribute("aria-selected") === "true";
+            return control;
         }
         return null;
+    }
+
+    function collectFromRoot(root, seen, out, texts, depth) {
+        if (!root || depth > 3)
+            return;
+        let nodes = [];
+        try {
+            nodes = Array.from(root.querySelectorAll(CONTROL_SELECTOR));
+        } catch {
+            nodes = [];
+        }
+        for (const el of nodes) {
+            if (!seen.has(el)) {
+                seen.add(el);
+                out.push(el);
+            }
+        }
+        // Traverse open shadow roots inside this root.
+        let all = [];
+        try {
+            all = Array.from(root.querySelectorAll("*"));
+        } catch {
+            all = [];
+        }
+        for (const el of all) {
+            if (el.shadowRoot)
+                collectFromRoot(el.shadowRoot, seen, out, texts, depth + 1);
+            if (el.tagName === "IFRAME") {
+                try {
+                    const frameDoc = el.contentDocument;
+                    if (frameDoc && frameDoc.location && frameDoc.location.origin === location.origin) {
+                        const frameText = frameDoc.body?.innerText?.trim();
+                        if (frameText)
+                            texts.push(frameText.slice(0, 3000));
+                        collectFromRoot(frameDoc, seen, out, texts, depth + 1);
+                    }
+                } catch {
+                    // Cross-origin iframe: skip safely.
+                }
+            }
+        }
     }
 
     if (!action) {
         const targets = new Map();
         const controls = [];
-        const candidates = Array.from(document.querySelectorAll(
-            "button,[role=button],[role=tab],summary,input,textarea,select,a[href]"));
+        const candidates = [];
+        const seen = new Set();
+        const extraTexts = [];
+        collectFromRoot(document, seen, candidates, extraTexts, 0);
+
         function priority(element) {
             const rect = element.getBoundingClientRect();
             const onScreen = rect.bottom > 0 && rect.top < innerHeight;
@@ -81,14 +184,18 @@ function pageAgentStep(action, snapshotId) {
             const id = controls.length + 1;
             targets.set(id, { element, ...control, href: element.href });
             controls.push({ id, ...control });
-            if (controls.length >= 70)
+            if (controls.length >= 90)
                 break;
         }
         const id = crypto.randomUUID?.() || Math.random().toString(36);
         globalThis.waypointPageSnapshot = { id, targets, url: location.href };
         const url = new URL(location.href);
         url.username = url.password = url.search = url.hash = "";
-        return { id, url: url.href, text: document.body?.innerText.slice(0, 8500) || "", controls };
+        const mainText = document.body?.innerText || "";
+        const combinedText = extraTexts.length
+            ? (mainText + "\n\n" + extraTexts.join("\n\n")).slice(0, 10500)
+            : mainText.slice(0, 10500);
+        return { id, url: url.href, text: combinedText, controls };
     }
 
     const snapshot = globalThis.waypointPageSnapshot;
@@ -96,6 +203,35 @@ function pageAgentStep(action, snapshotId) {
         return { error: "The page changed. Start the task again to inspect the new page." };
     if (action.kind === "scroll" && ["up", "down"].includes(action.value)) {
         window.scrollBy(0, (action.value === "down" ? 1 : -1) * Math.round(innerHeight * 0.8));
+        return { done: true };
+    }
+    if (action.kind === "press_key" && SAFE_KEYS.has(action.value)) {
+        let targetEl = document.activeElement || document.body;
+        if (action.target > 0) {
+            const entry = snapshot.targets.get(action.target);
+            if (!entry?.element?.isConnected)
+                return { error: "The proposed control changed. Start the task again to inspect it." };
+            targetEl = entry.element;
+            targetEl.focus();
+        }
+        if (action.value === "Enter" && targetEl?.form && action.automatic) {
+            const method = (targetEl.form.method || "get").toLowerCase();
+            if (method !== "get" || !isSameSite(targetEl.form.action || location.href))
+                return { reviewRequired: true };
+        }
+        const keyName = action.value === "Space" ? " " : action.value;
+        const opts = { key: keyName, code: action.value, bubbles: true, cancelable: true };
+        targetEl.dispatchEvent(new KeyboardEvent("keydown", opts));
+        if (action.value === "Enter")
+            targetEl.dispatchEvent(new KeyboardEvent("keypress", opts));
+        targetEl.dispatchEvent(new KeyboardEvent("keyup", opts));
+        if (action.value === "Enter" && targetEl?.form && typeof targetEl.form.requestSubmit === "function") {
+            try {
+                targetEl.form.requestSubmit();
+            } catch {
+                // Ignore if form has custom submit handler or validation.
+            }
+        }
         return { done: true };
     }
 
@@ -121,12 +257,19 @@ function pageAgentStep(action, snapshotId) {
         element.dispatchEvent(new Event("input", { bubbles: true }));
         element.dispatchEvent(new Event("change", { bubbles: true }));
     } else if (action.kind === "type" && typeof action.value === "string" && action.value.length <= 500) {
+        const win = target.element.ownerDocument?.defaultView || window;
         target.element.focus();
-        const prototype = target.element instanceof HTMLTextAreaElement
-            ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(prototype, "value").set.call(target.element, action.value);
-        target.element.dispatchEvent(new Event("input", { bubbles: true }));
-        target.element.dispatchEvent(new Event("change", { bubbles: true }));
+        if (target.element instanceof win.HTMLInputElement || target.element instanceof win.HTMLTextAreaElement) {
+            const prototype = target.element instanceof win.HTMLTextAreaElement
+                ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+            Object.getOwnPropertyDescriptor(prototype, "value").set.call(target.element, action.value);
+            target.element.dispatchEvent(new Event("input", { bubbles: true }));
+            target.element.dispatchEvent(new Event("change", { bubbles: true }));
+        } else {
+            target.element.textContent = action.value;
+            target.element.dispatchEvent(new InputEvent("input", { bubbles: true, data: action.value }));
+            target.element.dispatchEvent(new Event("change", { bubbles: true }));
+        }
     } else {
         return { error: "This action is unavailable." };
     }

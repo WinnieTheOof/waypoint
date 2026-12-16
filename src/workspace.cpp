@@ -563,7 +563,13 @@ bool Workspace::saveBrowserPermissions(const QVariantMap &permissions) {
 QString Workspace::browserActionDecision(const QVariantMap &permissions, const QVariantMap &action,
                                          const QVariantList &controls) const {
     const auto kind = action.value("kind").toString();
-    const auto decision = normalizeBrowserPermissions(permissions).value(kind, "ask").toString();
+    if (kind == "save_item")
+        return QStringLiteral("allow");
+    if (kind == "manual_step" || kind == "ask_user")
+        return QStringLiteral("ask");
+    const auto effectiveKind = (kind == "press_key") ? QStringLiteral("type")
+        : (kind == "go_back") ? QStringLiteral("navigate") : kind;
+    const auto decision = normalizeBrowserPermissions(permissions).value(effectiveKind, "ask").toString();
     if (decision != "allow" || (kind != "click" && kind != "type" && kind != "select"))
         return decision;
     for (const auto &entry : controls) {
@@ -880,6 +886,26 @@ QString Workspace::pageControlDescription(const QVariantMap &action, const QVari
         if (value == "up")
             return tr("Scroll up");
         return {};
+    }
+    if (kind == "go_back")
+        return tr("Go back to the previous page");
+    if (kind == "press_key") {
+        static const QStringList kAllowedKeys{
+            QStringLiteral("Enter"), QStringLiteral("Escape"), QStringLiteral("Tab"),
+            QStringLiteral("ArrowDown"), QStringLiteral("ArrowUp"), QStringLiteral("Space")
+        };
+        if (!kAllowedKeys.contains(value))
+            return {};
+        const auto target = action.value("target").toInt();
+        if (target > 0) {
+            for (const auto &entry : controls) {
+                const auto control = entry.toMap();
+                if (control.value("id").toInt() == target)
+                    return tr("Press %1 on “%2”").arg(value, control.value("label").toString());
+            }
+            return {};
+        }
+        return tr("Press %1").arg(value);
     }
     const auto target = action.value("target").toInt();
     for (const auto &entry : controls) {
