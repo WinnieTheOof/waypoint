@@ -344,7 +344,10 @@
   "Find a skill": "Find a skill",
   "Find on page": "Find on page",
   "Finished": "Finished",
-  "Finished · %n page(s)": "Finished · %n page(s)",
+  "Finished · %n page(s)": {
+    "one": "Finished · %n page",
+    "other": "Finished · %n page(s)"
+  },
   "Finnish": "Finnish",
   "Focus address bar": "Focus address bar",
   "Folder and save prompt": "Folder and save prompt",

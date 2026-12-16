@@ -1,5 +1,33 @@
 // Chromium serializes this function into the extension's isolated world.
 function pageAgentStep(action, snapshotId) {
+    function removeOverlayFrom(doc) {
+        if (!doc)
+            return;
+        try {
+            for (const node of Array.from(doc.querySelectorAll("[data-waypoint-overlay='1']")))
+                node.remove();
+        } catch {
+            // Ignore detached or inaccessible documents.
+        }
+    }
+
+    function removeOverlay() {
+        removeOverlayFrom(document);
+        for (const frame of Array.from(document.querySelectorAll("iframe"))) {
+            try {
+                if (frame.contentDocument && frame.contentDocument.location?.origin === location.origin)
+                    removeOverlayFrom(frame.contentDocument);
+            } catch {
+                // Cross-origin iframe.
+            }
+        }
+    }
+
+    if (action?.kind === "clear_highlight") {
+        removeOverlay();
+        return { done: true };
+    }
+
     if (!["http:", "https:"].includes(location.protocol))
         throw new Error("Open an HTTP or HTTPS page first.");
 
@@ -162,29 +190,6 @@ function pageAgentStep(action, snapshotId) {
         }
     }
 
-    function removeOverlayFrom(doc) {
-        if (!doc)
-            return;
-        try {
-            for (const node of Array.from(doc.querySelectorAll("[data-waypoint-overlay='1']")))
-                node.remove();
-        } catch {
-            // Ignore detached or inaccessible documents.
-        }
-    }
-
-    function removeOverlay() {
-        removeOverlayFrom(document);
-        for (const frame of Array.from(document.querySelectorAll("iframe"))) {
-            try {
-                if (frame.contentDocument && frame.contentDocument.location?.origin === location.origin)
-                    removeOverlayFrom(frame.contentDocument);
-            } catch {
-                // Cross-origin iframe.
-            }
-        }
-    }
-
     function showOverlay(element, caption, autoClearMs) {
         if (!element || !element.isConnected)
             return false;
@@ -255,11 +260,6 @@ function pageAgentStep(action, snapshotId) {
             }, autoClearMs);
         }
         return true;
-    }
-
-    if (action?.kind === "clear_highlight") {
-        removeOverlay();
-        return { done: true };
     }
 
     if (!action) {
