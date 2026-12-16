@@ -34,6 +34,8 @@
 #include "contentblocker.h"
 #include "documentattachments.h"
 #include "filepicker.h"
+#include "libraryprojects.h"
+#include "mcpclient.h"
 #include "meetings.h"
 #include "modelprefs.h"
 #include "reportexport.h"
@@ -1184,6 +1186,8 @@ private slots:
         BrowserImport browserImport;
         ContentBlocker contentBlocker(dir.path(), false);
         SiteDataManager siteDataManager(dir.path(), false);
+        McpClient mcpClient(dir.path(), false);
+        LibraryProjects libraryProjects(dir.path(), false);
         TabLifecycle tabLifecycle;
         TaskScratchpad taskScratchpad(dir.path(), false);
         CompanionExtras companionExtras(dir.path(), false);
@@ -1238,6 +1242,8 @@ private slots:
             context->setContextProperty("browserImport", &browserImport);
             context->setContextProperty("contentBlocker", &contentBlocker);
             context->setContextProperty("siteDataManager", &siteDataManager);
+            context->setContextProperty("mcpClient", &mcpClient);
+            context->setContextProperty("libraryProjects", &libraryProjects);
             context->setContextProperty("tabLifecycle", &tabLifecycle);
             context->setContextProperty("taskScratchpad", &taskScratchpad);
             context->setContextProperty("companionExtras", &companionExtras);
@@ -3370,6 +3376,14 @@ private slots:
         QVERIFY(quickPrompt);
         QVERIFY(quickPrompt->property("text").toString().contains(QStringLiteral("laptop deals")));
         QCOMPARE(restoredCompanion->property("workflowMode").toString(), QStringLiteral("operate"));
+
+        // Verify waypoint://settings/mcp and waypoint://projects routes render cleanly with zero QML warnings.
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://settings/mcp"))));
+        auto *mcpPane = item(restoredWindow->contentItem(), "mcpPane");
+        QTRY_VERIFY(mcpPane && mcpPane->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://projects"))));
+        auto *projectsPane = item(restoredWindow->contentItem(), "projectsPane");
+        QTRY_VERIFY(projectsPane && projectsPane->isVisible());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

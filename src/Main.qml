@@ -154,6 +154,20 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function openMcp() {
+        libraryMode = "mcp"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("mcp")
+        libraryVisible = true
+    }
+
+    function openProjects() {
+        libraryMode = "projects"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("projects")
+        libraryVisible = true
+    }
+
     function configuredShortcut(action, fallback) {
         return typeof browserSettings !== "undefined" && browserSettings && browserSettings.shortcuts[action]
             ? browserSettings.shortcuts[action] : fallback
@@ -864,6 +878,14 @@ ApplicationWindow {
             openPrivacy()
             return
         }
+        if (address === "waypoint://settings/mcp") {
+            openMcp()
+            return
+        }
+        if (address === "waypoint://projects") {
+            openProjects()
+            return
+        }
         if (address === "waypoint://settings/models") {
             companionVisible = true
             companion.openModelPicker(false)
@@ -1451,6 +1473,8 @@ ApplicationWindow {
                                 { label: qsTr("Routines"), key: "routines" },
                                 { label: qsTr("Meetings"), key: "meetings" },
                                 { label: qsTr("Downloads"), key: "downloads" },
+                                { label: qsTr("Projects"), key: "projects" },
+                                { label: qsTr("MCP"), key: "mcp" },
                                 { label: qsTr("Settings"), key: "settings" },
                                 { label: qsTr("Privacy"), key: "privacy" }
                             ].filter(entry => !win.privateWindow || entry.key !== "workflows").concat(win.privateWindow ? [] : [
@@ -1591,6 +1615,22 @@ ApplicationWindow {
                             }
                         }
                         onStatusChanged: function(message) { win.browserStatus = message }
+                    }
+                    McpSettingsPane {
+                        id: mcpPane
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.libraryMode === "mcp"
+                        privateWindow: win.privateWindow
+                        shell: win
+                    }
+                    ProjectsPane {
+                        id: projectsPane
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.libraryMode === "projects"
+                        privateWindow: win.privateWindow
+                        shell: win
                     }
                     Label {
                         Layout.fillWidth: true
