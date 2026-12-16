@@ -3354,9 +3354,9 @@ private slots:
         auto *quickWorkflowBtn = item(starterCard, "quickWorkflow-0");
         QVERIFY(quickWorkflowBtn && quickWorkflowBtn->isVisible());
         QVERIFY(QMetaObject::invokeMethod(quickWorkflowBtn, "click"));
-        auto *restoredPrompt = item(restoredCompanion, "prompt");
-        QVERIFY(restoredPrompt);
-        QVERIFY(restoredPrompt->property("text").toString().contains(QStringLiteral("laptop deals")));
+        auto *quickPrompt = item(restoredCompanion, "prompt");
+        QVERIFY(quickPrompt);
+        QVERIFY(quickPrompt->property("text").toString().contains(QStringLiteral("laptop deals")));
         QCOMPARE(restoredCompanion->property("workflowMode").toString(), QStringLiteral("operate"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
