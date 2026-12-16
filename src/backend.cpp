@@ -237,7 +237,7 @@ void Backend::askWithContext(const QJsonObject &request) {
     QFile schema(directory.filePath("schema.json"));
     const QByteArray planSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"assignments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"objective":{"type":"string"},"url":{"type":"string"}},"required":["name","objective","url"],"additionalProperties":false}}},"required":["answer","assignments"],"additionalProperties":false})";
     const QByteArray actionSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","click","type","select","scroll","navigate","switch_tab","press_key","go_back","manual_step","ask_user","save_item"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
-    const QByteArray workerSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","navigate","click","type","select","scroll","ask_user","manual_step"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
+    const QByteArray workerSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","navigate","click","type","select","scroll","press_key","go_back","save_item","ask_user","manual_step"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
     auto outputSchema = browserRole == "plan" ? planSchema : browserRole == "worker" ? workerSchema : actionSchema;
     expectsTable = (automatic || browserRole.isEmpty()) && request.value("result_table").toBool();
     restrictTableSources = expectsTable && request.value("table_source_urls").isArray();
@@ -346,8 +346,12 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "You may only follow listed links on the approved origin. Prefer relevant product or "
                   "documentation links. Include useful evidence and direct citations in answer on each turn "
                   "so it can be carried forward. If reading the page requires search, filtering, expanding, or scrolling, "
-                  "you may request approval for click, type or select using a listed numeric control id, or scroll "
-                  "with value up or down. For select use the listed option value. Avoid account changes, posting, "
+                  "you may request approval for click, type or select using a listed numeric control id, press_key "
+                  "(Enter, Escape, Tab, ArrowDown, ArrowUp, or Space, optional target id), go_back, or scroll "
+                  "with value up or down. For select use the listed option value. To save a structured deal, spec, or "
+                  "calendar event to the chat scratchpad, use action.kind save_item (target 0) with action.value set to a "
+                  "compact JSON object {\"title\":\"...\",\"category\":\"deal\"|\"event\"|\"item\",\"url\":\"https://...\",\"fields\":{...}}. "
+                  "Avoid account changes, posting, "
                   "purchases and entering secrets. Review browser_state.control_steps and control_steps_remaining "
                   "before proposing a control. Skip controls marked block in browser_state.permissions and do not "
                   "follow links if worker_link is blocked. Check whether changes persisted before drawing conclusions. "

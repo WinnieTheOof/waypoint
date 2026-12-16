@@ -84,6 +84,28 @@ Rectangle {
     readonly property string workflowGoal: prompt.text.trim() || goal
     readonly property bool memoryAvailable: Boolean(workspace.memories.profile ||
         (workspace.selectedCompanion && (workspace.memories.companions || {})[workspace.selectedCompanion]))
+    readonly property var quickWorkflows: [
+        {
+            title: qsTr("Compare store deals"),
+            mode: "operate",
+            goal: qsTr("Browse this store (ask me to sign in first if needed), filter for the best laptop deals matching my specs, save each candidate with price and specs, and finish with a ranked comparison table.")
+        },
+        {
+            title: qsTr("Sync deadlines to Calendar"),
+            mode: "operate",
+            goal: qsTr("Open my course calendar or Moodle page (pause for login if needed), collect all upcoming exams and assignment deadlines as calendar events with ISO dates and times, and prepare them for .ics export or Google Calendar.")
+        },
+        {
+            title: qsTr("Compare open tabs"),
+            mode: "ask",
+            goal: qsTr("Compare the options across my open pages in a structured table with key specifications, pricing, trade-offs, and direct source links.")
+        },
+        {
+            title: qsTr("Research & rank options"),
+            mode: "research",
+            goal: qsTr("Research the best current options for my topic from primary sources, compare trade-offs in a table, and highlight the top pick.")
+        }
+    ]
     readonly property var matchingSkills: {
         const text = prompt.text.trim()
         if (shell.privateWindow || running || !text.startsWith("/") || text.includes("\n"))
@@ -814,6 +836,25 @@ Rectangle {
         }
     }
 
+    function clearTargetHighlight() {
+        if (taskTab < 0)
+            return
+        const page = shell.tabPage(taskTab)
+        if (page && workspace.isWebUrl(page.url))
+            page.runJavaScript(workspace.pageScript({ kind: "clear_highlight" }, ""), 1, function() {})
+    }
+
+    function highlightProposedStep(action, description) {
+        if (!snapshot?.id || !action || !action.target || action.target <= 0)
+            return
+        if (!["click", "type", "select", "press_key"].includes(action.kind))
+            return
+        const page = shell.tabPage(taskTab)
+        if (!page || !workspace.isWebUrl(page.url))
+            return
+        page.runJavaScript(workspace.pageScript({ kind: "highlight", target: action.target, value: description || "" }, snapshot.id), 1, function() {})
+    }
+
     function cancel() {
         sendingFollowups = false
         if (!running)
@@ -822,6 +863,7 @@ Rectangle {
             delegations.pause(browserTeam)
             return
         }
+        clearTargetHighlight()
         generation++
         settle.stop()
         responseDeadline.stop()
@@ -835,6 +877,7 @@ Rectangle {
     }
 
     function stopWith(message, journal = true) {
+        clearTargetHighlight()
         settle.stop()
         responseDeadline.stop()
         nextAction = null
@@ -1027,10 +1070,12 @@ Rectangle {
         }
         nextAction = { action, description, address }
         phase = "approval"
-        if (decision === "allow" && (!address || approvedSites.some(site => workspace.sameOrigin(site, address))))
+        if (decision === "allow" && (!address || approvedSites.some(site => workspace.sameOrigin(site, address)))) {
             performApprovedStep(true)
-        else
+        } else {
+            highlightProposedStep(action, description)
             status = qsTr("Review the next step.")
+        }
     }
 
     function approve() {
@@ -1097,6 +1142,7 @@ Rectangle {
             if (automatic && data?.reviewRequired) {
                 nextAction = step
                 phase = "approval"
+                highlightProposedStep(step.action, step.description)
                 status = qsTr("Review the next step.")
                 return
             }
@@ -1477,6 +1523,39 @@ Rectangle {
             })
         }
 
+        Frame {
+            id: starterWorkflowsCard
+            objectName: "starterWorkflowsCard"
+            Layout.fillWidth: true
+            visible: pane.conversation.length === 0 && !pane.running && !pane.resultText
+            padding: 8
+            ColumnLayout {
+                width: parent.width
+                spacing: 6
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Quick workflows")
+                    font.weight: Font.DemiBold
+                    font.pixelSize: 12
+                    opacity: 0.8
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: pane.quickWorkflows
+                        delegate: ToolButton {
+                            required property int index
+                            required property var modelData
+                            objectName: "quickWorkflow-" + index
+                            text: modelData.title
+                            onClicked: pane.loadWorkflow(modelData)
+                        }
+                    }
+                }
+            }
+        }
+
         ComboBox {
             id: tableChoice
             Layout.fillWidth: true
@@ -1585,7 +1664,7 @@ Rectangle {
             }
             Button {
                 objectName: "requestDelegatedPlanRevision"
-                text: qsTr("Revise with Codex")
+                text: qsTr("Revise plan with AI")
                 onClicked: planReview.showFor(browserTeam, true)
             }
         }

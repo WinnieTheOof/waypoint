@@ -162,7 +162,108 @@ function pageAgentStep(action, snapshotId) {
         }
     }
 
+    function removeOverlayFrom(doc) {
+        if (!doc)
+            return;
+        try {
+            for (const node of Array.from(doc.querySelectorAll("[data-waypoint-overlay='1']")))
+                node.remove();
+        } catch {
+            // Ignore detached or inaccessible documents.
+        }
+    }
+
+    function removeOverlay() {
+        removeOverlayFrom(document);
+        for (const frame of Array.from(document.querySelectorAll("iframe"))) {
+            try {
+                if (frame.contentDocument && frame.contentDocument.location?.origin === location.origin)
+                    removeOverlayFrom(frame.contentDocument);
+            } catch {
+                // Cross-origin iframe.
+            }
+        }
+    }
+
+    function showOverlay(element, caption, autoClearMs) {
+        if (!element || !element.isConnected)
+            return false;
+        const doc = element.ownerDocument || document;
+        const win = doc.defaultView || window;
+        removeOverlay();
+        try {
+            element.scrollIntoView({ block: "center", inline: "nearest" });
+        } catch {
+            // Ignore scroll errors.
+        }
+        const rect = element.getBoundingClientRect();
+        if (!rect.width && !rect.height)
+            return false;
+        const pad = 4;
+        const top = Math.max(0, rect.top - pad);
+        const left = Math.max(0, rect.left - pad);
+        const width = Math.max(12, rect.width + pad * 2);
+        const height = Math.max(12, rect.height + pad * 2);
+
+        const box = doc.createElement("div");
+        box.setAttribute("data-waypoint-overlay", "1");
+        box.setAttribute("aria-hidden", "true");
+        box.style.cssText = [
+            "position:fixed",
+            "pointer-events:none",
+            "z-index:2147483647",
+            "box-sizing:border-box",
+            "border:3px solid #2563eb",
+            "border-radius:8px",
+            "background:rgba(37,99,235,0.14)",
+            "box-shadow:0 0 0 3px rgba(37,99,235,0.25), 0 6px 20px rgba(15,23,42,0.22)",
+            "top:" + Math.round(top) + "px",
+            "left:" + Math.round(left) + "px",
+            "width:" + Math.round(width) + "px",
+            "height:" + Math.round(height) + "px"
+        ].join(";");
+
+        const labelText = String(caption || "").trim().slice(0, 96);
+        if (labelText) {
+            const pill = doc.createElement("div");
+            pill.setAttribute("data-waypoint-overlay", "1");
+            pill.textContent = "Waypoint · " + labelText;
+            const placeBelow = top < 34;
+            pill.style.cssText = [
+                "position:absolute",
+                "left:0",
+                placeBelow ? "top:calc(100% + 6px)" : "bottom:calc(100% + 6px)",
+                "max-width:320px",
+                "white-space:nowrap",
+                "overflow:hidden",
+                "text-overflow:ellipsis",
+                "padding:4px 10px",
+                "border-radius:999px",
+                "background:#1d4ed8",
+                "color:#ffffff",
+                "font:600 12px/1.3 system-ui,-apple-system,sans-serif",
+                "box-shadow:0 4px 12px rgba(15,23,42,0.28)"
+            ].join(";");
+            box.appendChild(pill);
+        }
+
+        (doc.documentElement || doc.body)?.appendChild(box);
+        if (autoClearMs > 0) {
+            win.setTimeout(() => {
+                if (box.isConnected)
+                    box.remove();
+            }, autoClearMs);
+        }
+        return true;
+    }
+
+    if (action?.kind === "clear_highlight") {
+        removeOverlay();
+        return { done: true };
+    }
+
     if (!action) {
+        removeOverlay();
         const targets = new Map();
         const controls = [];
         const candidates = [];
@@ -201,7 +302,14 @@ function pageAgentStep(action, snapshotId) {
     const snapshot = globalThis.waypointPageSnapshot;
     if (snapshot?.id !== snapshotId || snapshot.url !== location.href)
         return { error: "The page changed. Start the task again to inspect the new page." };
+    if (action.kind === "highlight") {
+        const entry = snapshot.targets.get(action.target);
+        if (!entry?.element?.isConnected)
+            return { done: false };
+        return { done: showOverlay(entry.element, action.value || entry.label || "", 0) };
+    }
     if (action.kind === "scroll" && ["up", "down"].includes(action.value)) {
+        removeOverlay();
         window.scrollBy(0, (action.value === "down" ? 1 : -1) * Math.round(innerHeight * 0.8));
         return { done: true };
     }
@@ -212,6 +320,7 @@ function pageAgentStep(action, snapshotId) {
             if (!entry?.element?.isConnected)
                 return { error: "The proposed control changed. Start the task again to inspect it." };
             targetEl = entry.element;
+            showOverlay(targetEl, "Press " + action.value, 900);
             targetEl.focus();
         }
         if (action.value === "Enter" && targetEl?.form && action.automatic) {
@@ -245,11 +354,12 @@ function pageAgentStep(action, snapshotId) {
         return { reviewRequired: true };
 
     if (action.kind === "click") {
-        target.element.scrollIntoView({ block: "center" });
+        showOverlay(target.element, current.label, 900);
         target.element.click();
     } else if (action.kind === "select" && typeof action.value === "string" &&
         current.selected === target.selected && target.options.some(option => option.value === action.value) &&
         current.options.some(option => option.value === action.value)) {
+        showOverlay(target.element, current.label, 900);
         const element = target.element;
         element.value = action.value;
         if (element.value !== action.value)
@@ -258,6 +368,7 @@ function pageAgentStep(action, snapshotId) {
         element.dispatchEvent(new Event("change", { bubbles: true }));
     } else if (action.kind === "type" && typeof action.value === "string" && action.value.length <= 500) {
         const win = target.element.ownerDocument?.defaultView || window;
+        showOverlay(target.element, current.label, 900);
         target.element.focus();
         if (target.element instanceof win.HTMLInputElement || target.element instanceof win.HTMLTextAreaElement) {
             const prototype = target.element instanceof win.HTMLTextAreaElement

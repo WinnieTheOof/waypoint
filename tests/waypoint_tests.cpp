@@ -3306,6 +3306,23 @@ private slots:
         QVERIFY(sawNotes);
         QVERIFY(sawRamChecked);
 
+        // Verify live visual step highlight overlay renders cleanly, clears on snapshot, and never leaks into text.
+        const QString afterSnapId = afterSnap.value(QStringLiteral("id")).toString();
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("highlight")}, {QStringLiteral("target"), priceId}, {QStringLiteral("value"), QStringLiteral("Enter Max price")}}, afterSnapId), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+        QVariant overlayCount;
+        runRichJs(QStringLiteral("document.querySelectorAll('[data-waypoint-overlay=\"1\"]').length"), &overlayCount);
+        QVERIFY(overlayCount.toInt() >= 1);
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("clear_highlight")}}), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+        runRichJs(QStringLiteral("document.querySelectorAll('[data-waypoint-overlay=\"1\"]').length"), &overlayCount);
+        QCOMPARE(overlayCount.toInt(), 0);
+        // Re-highlight and confirm fresh inspection clears the overlay and excludes it from extracted text.
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("highlight")}, {QStringLiteral("target"), priceId}, {QStringLiteral("value"), QStringLiteral("SecretOverlayBadge")}}, afterSnapId), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+        runRichJs(restoredWorkspace.pageScript(), &snapVar);
+        QVERIFY(!snapVar.toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("SecretOverlayBadge")));
+
         // Verify Collected items card and Export .ics button render when TaskScratchpad has items for the active chat.
         const QString companionChatId = restoredCompanion->property("chatId").toString();
         const QVariantMap addedDeal = taskScratchpad.addItemFromJson(
@@ -3316,6 +3333,31 @@ private slots:
         QTRY_VERIFY(collectedCard && collectedCard->isVisible());
         auto *exportIcsBtn = item(collectedCard, "exportCollectedIcs");
         QTRY_VERIFY(exportIcsBtn && exportIcsBtn->isVisible());
+
+        // Verify sortable ResultTableCard column header sorting toggles cleanly on the active comparison table.
+        auto *companionTable = item(restoredCompanion, "companionResultTable");
+        if (companionTable && companionTable->isVisible()) {
+            auto *colHeader = item(companionTable, "resultColumnHeader-1");
+            QVERIFY(colHeader);
+            QCOMPARE(companionTable->property("sortColumn").toInt(), -1);
+            QVERIFY(QMetaObject::invokeMethod(colHeader, "click"));
+            QCOMPARE(companionTable->property("sortColumn").toInt(), 1);
+            QCOMPARE(companionTable->property("sortDescending").toBool(), false);
+            QVERIFY(QMetaObject::invokeMethod(colHeader, "click"));
+            QCOMPARE(companionTable->property("sortDescending").toBool(), true);
+        }
+
+        // Verify Quick workflows launcher renders on an empty chat and loads a showcase playbook.
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "startNewChat"));
+        auto *starterCard = item(restoredCompanion, "starterWorkflowsCard");
+        QTRY_VERIFY(starterCard && starterCard->isVisible());
+        auto *quickWorkflowBtn = item(starterCard, "quickWorkflow-0");
+        QVERIFY(quickWorkflowBtn && quickWorkflowBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(quickWorkflowBtn, "click"));
+        auto *restoredPrompt = item(restoredCompanion, "prompt");
+        QVERIFY(restoredPrompt);
+        QVERIFY(restoredPrompt->property("text").toString().contains(QStringLiteral("laptop deals")));
+        QCOMPARE(restoredCompanion->property("workflowMode").toString(), QStringLiteral("operate"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
