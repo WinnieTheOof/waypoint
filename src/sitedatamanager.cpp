@@ -38,7 +38,7 @@ const QHash<QString, ScopeAllowlist> &resetAllowlist() {
         {QStringLiteral("reports"), {{QStringLiteral("reports.ini")}, {QStringLiteral("reports")}}},
         {QStringLiteral("settings"), {{QStringLiteral("settings.ini")}, {}}},
         {QStringLiteral("privacy"), {{QStringLiteral("privacy.ini")}, {}}},
-        {QStringLiteral("models"), {{QStringLiteral("models.ini")}, {}}},
+        {QStringLiteral("models"), {{QStringLiteral("models.ini"), QStringLiteral("providers.ini")}, {}}},
         {QStringLiteral("companions"), {{QStringLiteral("companions.ini")}, {}}},
         {QStringLiteral("workspace"), {{QStringLiteral("workspace.ini"), QStringLiteral("routines.ini")}, {}}},
         {QStringLiteral("cache"),
@@ -250,6 +250,7 @@ QVariantMap SiteDataManager::storageSummary(const QString &profileDir) const {
             } else if (name == QStringLiteral("settings.ini")
                        || name == QStringLiteral("privacy.ini")
                        || name == QStringLiteral("models.ini")
+                       || name == QStringLiteral("providers.ini")
                        || name == QStringLiteral("companions.ini")) {
                 accumulatePath(entry.filePath(), &settings);
             } else {

@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "agentprovider.h"
 #include "codexcatalog.h"
 #include "resulttable.h"
 
@@ -69,7 +70,7 @@ QJsonArray boundSources(const QJsonArray &sources) {
 }
 }
 
-Backend::Backend(QObject *parent) : QObject(parent) {
+Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvider::defaultProviderId()) {
     timeout.setSingleShot(true);
     timeout.setInterval(120000);
     connect(&timeout, &QTimer::timeout, &process, &QProcess::kill);
@@ -84,7 +85,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             timeout.stop();
-            response = tr("Could not start Codex. Check that codex is on PATH.");
+            response = AgentProvider::startErrorMessage(activeProviderId);
             emit changed();
             emit completed();
         }
@@ -92,43 +93,33 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         timeout.stop();
         readEvents();
-        QFile output(directory.filePath("reply.json"));
         if (cancelled) {
             response = tr("Stopped.");
-        } else if (status != QProcess::NormalExit || code != 0 || !output.open(QIODevice::ReadOnly)) {
-            response = tr("Codex could not finish. Check your connection and codex login status.");
-        } else {
-            const auto reply = QJsonDocument::fromJson(output.read(expectsTable ? 262144 : 65536)).object();
-            output.close();
-            output.remove();
-            response = reply.value("answer").toString().trimmed();
-            const QUrl url(reply.value("open_url").toString(), QUrl::StrictMode);
-            if (!response.isEmpty() && webAddress(url))
-                nextPage = url;
-            pageSearch = reply.value("find_text").toString().trimmed().left(160);
-            pageAction = reply.value("action").toObject();
-            browserAssignments = reply.value("assignments").toArray();
-            responseRoute = reply.value("route").toString();
-            if (expectsTable) {
-                tableData = ResultTable::normalize(reply.value("result_table").toObject().toVariantMap());
-                if (restrictTableSources && !tableData.isEmpty()) {
-                    auto rows = tableData.value("rows").toList();
-                    for (auto &value : rows) {
-                        auto row = value.toMap();
-                        if (!tableSourceUrls.contains(row.value("url").toString())) {
-                            row["url"] = QString();
-                            value = row;
-                        }
-                    }
-                    tableData["rows"] = rows;
-                    tableData = ResultTable::normalize(tableData);
-                }
+        } else if (status != QProcess::NormalExit || code != 0) {
+            response = AgentProvider::failureErrorMessage(activeProviderId);
+        } else if (activeProviderId == QStringLiteral("codex")) {
+            QFile output(replyFilePath);
+            if (!output.open(QIODevice::ReadOnly)) {
+                response = AgentProvider::failureErrorMessage(activeProviderId);
+            } else {
+                const auto reply = QJsonDocument::fromJson(output.read(expectsTable ? 262144 : 65536)).object();
+                output.close();
+                output.remove();
+                applyStructuredReply(reply);
             }
-            validReply = !response.isEmpty();
-            if (!validReply)
-                response = tr("Codex returned an unreadable reply.");
+        } else {
+            const auto parsed = AgentProvider::parseStdoutReply(activeProviderId, stdoutBuffer);
+            if (!parsed.usage.isEmpty())
+                reportedUsage = parsed.usage;
+            if (!parsed.ok) {
+                response = parsed.error.isEmpty() ? AgentProvider::unreadableReplyMessage(activeProviderId) : parsed.error;
+            } else {
+                applyStructuredReply(parsed.reply);
+            }
         }
         if (!reportedUsage.isEmpty()) {
+            if (!reportedUsage.contains(QStringLiteral("provider")))
+                reportedUsage.insert(QStringLiteral("provider"), activeProviderId);
             auto category = usageCategory;
             if (category == "auto") {
                 if (responseRoute == "operate")
@@ -147,8 +138,47 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     });
 }
 
+void Backend::applyStructuredReply(const QJsonObject &reply) {
+    response = reply.value("answer").toString().trimmed();
+    const QUrl url(reply.value("open_url").toString(), QUrl::StrictMode);
+    if (!response.isEmpty() && webAddress(url))
+        nextPage = url;
+    pageSearch = reply.value("find_text").toString().trimmed().left(160);
+    pageAction = reply.value("action").toObject();
+    browserAssignments = reply.value("assignments").toArray();
+    responseRoute = reply.value("route").toString();
+    if (expectsTable) {
+        tableData = ResultTable::normalize(reply.value("result_table").toObject().toVariantMap());
+        if (restrictTableSources && !tableData.isEmpty()) {
+            auto rows = tableData.value("rows").toList();
+            for (auto &value : rows) {
+                auto row = value.toMap();
+                if (!tableSourceUrls.contains(row.value("url").toString())) {
+                    row["url"] = QString();
+                    value = row;
+                }
+            }
+            tableData["rows"] = rows;
+            tableData = ResultTable::normalize(tableData);
+        }
+    }
+    validReply = !response.isEmpty();
+    if (!validReply)
+        response = AgentProvider::unreadableReplyMessage(activeProviderId);
+}
+
 void Backend::readEvents() {
     const auto data = process.readAllStandardOutput();
+    if (activeProviderId != QStringLiteral("codex")) {
+        constexpr qsizetype maxStdoutBytes = 512 * 1024;
+        if (!stdoutTruncated) {
+            if (stdoutBuffer.size() + data.size() <= maxStdoutBytes)
+                stdoutBuffer.append(data);
+            else
+                stdoutTruncated = true;
+        }
+        return;
+    }
     constexpr qsizetype maxLineSize = 65536;
     qsizetype offset = 0;
     while (offset < data.size()) {
@@ -159,8 +189,11 @@ void Backend::readEvents() {
                 eventLine.append(data.constData() + offset, end - offset);
                 if (newline >= 0) {
                     const auto event = QJsonDocument::fromJson(eventLine).object();
-                    if (event.value("type") == "turn.completed")
+                    if (event.value("type") == "turn.completed") {
                         reportedUsage = event.value("usage").toObject();
+                        if (!reportedUsage.isEmpty())
+                            reportedUsage.insert(QStringLiteral("provider"), activeProviderId);
+                    }
                 }
             } else {
                 discardEventLine = true;
@@ -363,10 +396,34 @@ void Backend::askWithContext(const QJsonObject &request) {
     }
     prompt += '\n' + QJsonDocument(input).toJson(QJsonDocument::Compact);
 
-    auto environment = QProcessEnvironment::systemEnvironment();
-    environment.remove("OPENAI_API_KEY");
-    environment.remove("CODEX_API_KEY");
-    process.setProcessEnvironment(environment);
+    const QString requestedProvider = request.value("provider").toString().trimmed();
+    const QString providerId = requestedProvider.isEmpty()
+        ? AgentProvider::defaultProviderId()
+        : AgentProvider::normalizeProviderId(requestedProvider);
+    if (providerId.isEmpty()) {
+        response = tr("The selected AI provider is not supported.");
+        emit changed();
+        emit completed();
+        return;
+    }
+
+    const auto modelOptions = normalizeModelOptions(request.toVariantMap());
+    const auto model = modelOptions.value("model").toString();
+    const auto effort = modelOptions.value("effort").toString();
+    const auto invocation = AgentProvider::prepareInvocation(
+        providerId, QString::fromUtf8(prompt), outputSchema, schema.fileName(), reply, research, model, effort);
+    if (!invocation.valid) {
+        response = invocation.error.isEmpty() ? tr("The selected AI provider is not supported.") : invocation.error;
+        emit changed();
+        emit completed();
+        return;
+    }
+
+    activeProviderId = invocation.providerId;
+    replyFilePath = invocation.replyFilePath;
+    stdoutBuffer.clear();
+    stdoutTruncated = false;
+    process.setProcessEnvironment(invocation.environment);
     process.setWorkingDirectory(directory.path());
     process.setStandardErrorFile(QProcess::nullDevice());
     cancelled = false;
@@ -394,26 +451,9 @@ void Backend::askWithContext(const QJsonObject &request) {
     discardEventLine = false;
     reportedUsage = {};
     response.clear();
-    pendingPrompt = prompt;
-    const auto modelOptions = normalizeModelOptions(request.toVariantMap());
-    const auto model = modelOptions.value("model").toString();
-    const auto effort = modelOptions.value("effort").toString();
-    QStringList arguments{QStringLiteral("exec"), QStringLiteral("--ephemeral"),
-                          QStringLiteral("--ignore-user-config"), QStringLiteral("--json"),
-                          QStringLiteral("--skip-git-repo-check"), QStringLiteral("--sandbox"),
-                          QStringLiteral("read-only"), QStringLiteral("--disable"),
-                          QStringLiteral("shell_tool"), QStringLiteral("--disable"),
-                          QStringLiteral("plugins"), QStringLiteral("-c"),
-                          research ? QStringLiteral("web_search=\"live\"") : QStringLiteral("web_search=\"disabled\"")};
-    if (!model.isEmpty())
-        arguments << QStringLiteral("--model") << model;
-    if (!effort.isEmpty())
-        arguments << QStringLiteral("-c") << QStringLiteral("model_reasoning_effort=\"%1\"").arg(effort);
-    arguments << QStringLiteral("--output-schema") << schema.fileName()
-              << QStringLiteral("--output-last-message") << reply
-              << QStringLiteral("-");
-    timeout.start(research ? 240000 : 120000);
-    process.start(QStringLiteral("codex"), arguments);
+    pendingPrompt = invocation.stdinPayload;
+    timeout.start(invocation.timeoutMs);
+    process.start(invocation.program, invocation.arguments);
 }
 
 void Backend::stop() {

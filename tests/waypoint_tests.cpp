@@ -24,6 +24,7 @@
 #include <QWebEnginePermission>
 #include <QtTest>
 
+#include "agentprovider.h"
 #include "backend.h"
 #include "browserimport.h"
 #include "browsersettings.h"
@@ -1175,6 +1176,7 @@ private slots:
         Theme theme(dir.path());
         Backend backend;
         CodexCatalog codexCatalog;
+        AgentProviderRegistry agentProviders(dir.path(), false);
         ModelPrefs modelPrefs(dir.path(), false);
         BrowserSettings browserSettings(dir.path(), false);
         BrowserImport browserImport;
@@ -1207,6 +1209,7 @@ private slots:
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("models"), [&agentProviders] { agentProviders.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("companions"), [&companionExtras] { companionExtras.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&workspace] { workspace.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&routines] { routines.reset(); });
@@ -1224,6 +1227,7 @@ private slots:
             context->setContextProperty("theme", &theme);
             context->setContextProperty("backend", &backend);
             context->setContextProperty("codexCatalog", &codexCatalog);
+            context->setContextProperty("agentProviders", &agentProviders);
             context->setContextProperty("modelPrefs", &modelPrefs);
             context->setContextProperty("browserSettings", &browserSettings);
             context->setContextProperty("browserImport", &browserImport);
@@ -3158,6 +3162,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(hasTestCookie(cookieAddedSpy), 5000);
         QVERIFY(QMetaObject::invokeMethod(clearBrowsingDataButton, "click"));
         QTRY_VERIFY_WITH_TIMEOUT(hasTestCookie(cookieRemovedSpy), 5000);
+
+        // Verify provider onboarding route opens cleanly with zero warnings.
+        const QVariant providersAddress("waypoint://settings/providers");
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, providersAddress)));
+        auto *providerDialog = restoredWindow->findChild<QObject *>(QStringLiteral("providerOnboardingDialog"));
+        QVERIFY(providerDialog);
+        QTRY_VERIFY(providerDialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(providerDialog, "close"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

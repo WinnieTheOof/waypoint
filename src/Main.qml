@@ -824,6 +824,10 @@ ApplicationWindow {
             companion.openModelPicker(false)
             return
         }
+        if (address === "waypoint://settings/providers") {
+            providerOnboardingDialog.open()
+            return
+        }
         if (address === "waypoint://chats") {
             openChats()
             return
@@ -849,6 +853,8 @@ ApplicationWindow {
             contentBlocker.attachToProfile(regularProfile)
             contentBlocker.attachToProfile(workerProfile)
         }
+        if (typeof agentProviders !== "undefined" && agentProviders && agentProviders.shouldAutoPromptOnboarding)
+            providerOnboardingDialog.open()
         const startupBehavior = !privateWindow && typeof browserSettings !== "undefined" && browserSettings
             ? browserSettings.startupBehavior : "restore"
         const restored = privateWindow || startupBehavior !== "restore" ? [] : workspace.sessionTabs
@@ -1742,6 +1748,18 @@ ApplicationWindow {
                 if (win.activeOwner && win.activeOwner !== chatId)
                     win.chatLayout = "full"
             }
+        }
+    }
+
+    ProviderOnboardingDialog {
+        id: providerOnboardingDialog
+        parent: Overlay.overlay
+        shell: win
+        privateWindow: win.privateWindow
+        onProviderSelected: function(providerId) {
+            const info = typeof agentProviders !== "undefined" && agentProviders
+                ? agentProviders.providerDetails(providerId) : null
+            win.browserStatus = qsTr("Active AI provider set to %1.").arg(info?.name || providerId)
         }
     }
 }
