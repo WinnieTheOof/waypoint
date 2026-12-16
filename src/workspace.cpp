@@ -402,6 +402,70 @@ QVariantList Workspace::sitePermissions() const {
     return settings.value("sitePermissions").toList();
 }
 
+QVariantMap Workspace::normalizeBrowserPermissions(const QVariantMap &permissions) {
+    QVariantMap options{{"worker_link", "allow"}, {"navigate", "ask"}, {"switch_tab", "ask"},
+        {"scroll", "ask"}, {"select", "ask"}, {"type", "ask"}, {"click", "ask"}};
+    for (auto it = options.begin(); it != options.end(); ++it) {
+        const auto choice = permissions.value(it.key()).toString();
+        if (choice == "ask" || choice == "allow" || choice == "block")
+            it.value() = choice;
+    }
+    return options;
+}
+
+QVariantMap Workspace::defaultBrowserPermissions() const {
+    return normalizeBrowserPermissions({});
+}
+
+QVariantMap Workspace::browserPermissions() const {
+    return normalizeBrowserPermissions(settings.value("browserPermissions").toMap());
+}
+
+bool Workspace::saveBrowserPermissions(const QVariantMap &permissions) {
+    settings.setValue("browserPermissions", normalizeBrowserPermissions(permissions));
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return false;
+    emit browserPermissionsChanged();
+    return true;
+}
+
+QString Workspace::browserActionDecision(const QVariantMap &permissions, const QVariantMap &action,
+                                         const QVariantList &controls) const {
+    const auto kind = action.value("kind").toString();
+    const auto decision = normalizeBrowserPermissions(permissions).value(kind, "ask").toString();
+    if (decision != "allow" || (kind != "click" && kind != "type" && kind != "select"))
+        return decision;
+    for (const auto &entry : controls) {
+        const auto control = entry.toMap();
+        if (control.value("kind") == kind && control.value("id").toInt() == action.value("target").toInt())
+            return control.value("reviewRequired").toBool() ? QString("ask") : decision;
+    }
+    return "ask";
+}
+
+QStringList Workspace::requestedSites(const QString &goal) const {
+    static const QRegularExpression words(R"site([^\s<>()"\[\]{}]+)site");
+    static const QRegularExpression domain(R"(\A(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}(?::[0-9]{1,5})?(?:/[^\s]*)?\z)",
+        QRegularExpression::CaseInsensitiveOption);
+    QStringList sites;
+    auto matches = words.globalMatch(goal);
+    while (matches.hasNext() && sites.size() < 12) {
+        auto text = matches.next().captured();
+        while (!text.isEmpty() && QStringLiteral(".,;:!?").contains(text.back()))
+            text.chop(1);
+        if (domain.match(text).hasMatch())
+            text.prepend("https://");
+        const QUrl url(text, QUrl::StrictMode);
+        if (isWebUrl(url)) {
+            const auto origin = permissionOrigin(url).toString();
+            if (!sites.contains(origin))
+                sites.append(origin);
+        }
+    }
+    return sites;
+}
+
 bool Workspace::canRememberSitePermission(int type) const {
     using Type = QWebEnginePermission::PermissionType;
     return QMetaEnum::fromType<Type>().valueToKey(type)
@@ -595,6 +659,7 @@ QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
     history.prepend(QVariantMap{{"planId", planId}, {"chatId", chatId}, {"goal", goal},
         {"title", goal.simplified().left(160)}, {"mode", "delegate"}, {"date", QDateTime::currentDateTime()},
         {"requestedMode", plan.value("requestedMode").toString() == "auto" ? "auto" : "delegate"},
+        {"browserPermissions", normalizeBrowserPermissions(plan.value("browserPermissions").toMap())},
         {"body", plan.value("body").toString().left(42000)}, {"summary", plan.value("summary").toString().left(8000)},
         {"instructions", plan.value("instructions").toString().left(4000)},
         {"previousTurns", plan.value("previousTurns").toString().left(12000)},

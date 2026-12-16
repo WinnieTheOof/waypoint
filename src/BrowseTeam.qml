@@ -9,6 +9,7 @@ Item {
     visible: false
     property string phase: "idle"
     property string requestedMode: "delegate"
+    property var browserPermissions: workspace.defaultBrowserPermissions()
     property string instructions: ""
     property string previousTurns: ""
     property bool useMemory: false
@@ -69,12 +70,19 @@ Item {
             return false
         setContext(plan.goal, plan.instructions, plan.previousTurns, plan.sources || [], plan.useMemory, plan.memoryOwner)
         requestedMode = plan.requestedMode || "delegate"
+        browserPermissions = plan.browserPermissions || workspace.defaultBrowserPermissions()
         summary = plan.summary
         checkpoints = plan.assignments.map(entry => entry.checkpoint)
         assignments = plan.assignments
         phase = "approval"
         status = qsTr("Review the saved plan before resuming the workers.")
         return true
+    }
+
+    function updateBrowserPermissions(permissions) {
+        browserPermissions = permissions
+        if (assignments.length >= 2)
+            checkpointChanged()
     }
 
     function validAssignment(entry) {
@@ -301,6 +309,7 @@ Item {
             required property int index
             shell: team.shell
             chatId: team.chatId
+            browserPermissions: team.browserPermissions
             assignment: modelData
             onPhaseChanged: team.refreshProgress()
             onStatusChanged: team.refreshProgress()

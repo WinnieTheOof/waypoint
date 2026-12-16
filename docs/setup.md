@@ -31,6 +31,12 @@ Describe the outcome and press **Enter** or **Send**. In the default **Auto** mo
 
 Open a saved report to copy it, export Markdown or PDF to Downloads, or continue the conversation that produced it. The report search includes the body. The companion menu can also export the latest reply directly. PDFs render report text, headings, lists, and tables locally.
 
+## Choose what the browser can do automatically
+
+Open **Permissions** next to **Attach sources**. Choose **Ask**, **Allow**, or **Block** for opening pages, switching tabs, scrolling, dropdowns, typing, clicking, and following links in worker tabs. Use **New tasks** to save profile defaults, or **This task** to change the current job’s remaining steps. **Reset choices** restores the defaults. Private windows keep their choices for that window.
+
+To let workers use a catalog’s search and filters, choose **Allow** for typing, dropdowns, and clicking before selecting **Start workers**. Workers follow links on their reviewed starting sites by default. Automatic page opens and tab switches use sites you named or already approved. Cross-site links, recognized sensitive controls, and POST form submissions require review. The trace labels steps that ran automatically.
+
 ## See Codex token usage
 
 Open **Library → Codex usage** or visit `waypoint://settings/usage`. The view shows input, cached input, output, and model calls for the last 7 or 30 days. It groups calls by chat, page actions, delegated browsing, public research, routines, and meeting notes.
@@ -114,7 +120,7 @@ Meeting audio, transcripts, and notes are stored in the Waypoint profile. Use **
 | Ctrl+E | Show or hide the current chat’s pages |
 | Ctrl+Shift+E | Widen the current chat’s pages |
 
-Delegated workers follow links on the approved origin. Use **Operate** for form controls. Embedded frames, some custom widgets, and protected inputs may require manual interaction. Browser actions in Operate are individually approved, with a 12-step limit per task.
+Delegated workers follow links on the approved origin. Both **Operate** and delegated workers can use standard browser controls according to **Permissions**. Embedded frames, some custom widgets, and protected inputs may require manual interaction. Operate supports up to 12 steps per task.
 
 Right-click a tab or open **Tab options** to pin, unpin, or move a tab. Pinned pages stay at the start of the strip. Waypoint saves the order and pins in the profile and restores them on launch. **Ctrl+Shift+T** restores the last closed tab with its pin.
 
@@ -143,6 +149,8 @@ Set `WAYPOINT_LIVE_MENTIONS=1` to check a signed-in Codex answer that uses a men
 Set `WAYPOINT_LIVE_AUTO=1` to verify that the default composer chooses a delegated plan and returns prices and source links after approval on an authenticated local catalog fixture.
 
 Set `WAYPOINT_LIVE_TOKEN_USAGE=1` to check the token counts reported for that signed-in plan, its workers, and its synthesis.
+
+Set `WAYPOINT_LIVE_AUTONOMY=1` to verify that a signed-in worker types a query and chooses a filter automatically, then waits for approval before clicking the results button on the catalog fixture.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

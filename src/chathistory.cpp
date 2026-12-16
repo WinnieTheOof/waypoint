@@ -1,4 +1,5 @@
 #include "chathistory.h"
+#include "workspace.h"
 #include "resulttable.h"
 
 #include <QDateTime>
@@ -142,6 +143,8 @@ QString ChatHistory::saveQueue(const QString &id, const QVariantList &queue, con
         }
         saved.append(QVariantMap{{"text", text}, {"mode", mode}, {"sources", sources}, {"reviewPage", reviewPage},
                                  {"includePage", request.value("includePage").toBool()},
+                                 {"browserPermissions", Workspace::normalizeBrowserPermissions(
+                                     request.value("browserPermissions").toMap())},
                                  {"useMemory", request.value("useMemory").toBool()},
                                  {"memoryOwner", request.value("memoryOwner").toString().left(60)},
                                  {"instructions", request.value("instructions").toString().left(4000)}});

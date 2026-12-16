@@ -21,6 +21,8 @@ Rectangle {
     property string goal: ""
     property string mode: "operate"
     property string requestMode: "auto"
+    property var runPermissions: ({})
+    property var approvedSites: []
     property string status: ""
     property string workflowMode: ""
     property string suggestedUrl: ""
@@ -50,6 +52,7 @@ Rectangle {
     readonly property bool ready: !running && !backend.busy && !researchGroup.busy
     readonly property bool canSwitchChat: !running || (!shell.privateWindow && phase === "delegated")
     readonly property var browserTeam: delegations.forChat(chatId)
+    readonly property var taskPermissions: phase === "delegated" ? browserTeam?.browserPermissions || runPermissions : runPermissions
     readonly property bool sourcesReady: sourceTab < 0 && !documentAttachments.busy
     readonly property int actionLimit: 12
     readonly property string workflowGoal: prompt.text.trim() || goal
@@ -380,6 +383,7 @@ Rectangle {
         return {
             text: prompt.text.trim(),
             mode: selectedMode,
+            browserPermissions: shell.browserPermissions,
             tabId: shell.page ? shell.activeTabId : -1,
             pageUrl: shell.page ? String(shell.page.url) : "",
             revision: shell.page?.revision ?? -1,
@@ -501,6 +505,10 @@ Rectangle {
         workflowMode = ""
         mode = request.mode
         requestMode = request.mode
+        runPermissions = request.browserPermissions || workspace.defaultBrowserPermissions()
+        approvedSites = workspace.requestedSites(request.text)
+        if ((request.mode === "operate" || request.includePage) && workspace.isWebUrl(request.pageUrl))
+            approvedSites = [...approvedSites, request.pageUrl]
         goal = request.text
         runInstructions = request.instructions
         runUsesMemory = Boolean(request.useMemory) && !shell.privateWindow
@@ -545,6 +553,7 @@ Rectangle {
         }
         phase = "delegated"
         run.requestedMode = requestMode
+        run.browserPermissions = runPermissions
         if (proposed) {
             run.setContext(goal, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
             run.presentPlan(proposed.summary, proposed.assignments)
@@ -582,6 +591,16 @@ Rectangle {
     function contextPageMatches(entry) {
         const page = shell.tabPage(entry.id)
         return shell.canUseTab(entry.id) && page && page.revision === entry.revision && String(page.url) === entry.url
+    }
+
+    function setTaskPermissions(permissions) {
+        if (!running)
+            return false
+        if (phase === "delegated" && browserTeam)
+            browserTeam.updateBrowserPermissions(permissions)
+        else
+            runPermissions = permissions
+        return true
     }
 
     function inspectVisiblePages() {
@@ -752,6 +771,7 @@ Rectangle {
             browser_state: data && mode === "operate" ? {
                 page: data.url, text: data.text, controls: data.controls,
                 tabs: requestMode !== "auto" || pageRevision >= 0 ? shell.tabMetadata() : [],
+                permissions: runPermissions,
                 steps: trace, remaining: actionLimit - trace.length
             } : "",
             page: data?.url || "",
@@ -816,18 +836,34 @@ Rectangle {
             stopWith(qsTr("The companion proposed an action it could not verify."))
             return
         }
+        const decision = workspace.browserActionDecision(runPermissions, action, snapshot?.controls || [])
+        if (decision === "block") {
+            stopWith(qsTr("Browser permissions block this step. %1").arg(description))
+            return
+        }
         nextAction = { action, description, address }
         phase = "approval"
-        status = qsTr("Review the next step.")
+        if (decision === "allow" && (!address || approvedSites.some(site => workspace.sameOrigin(site, address))))
+            performApprovedStep(true)
+        else
+            status = qsTr("Review the next step.")
     }
 
     function approve() {
+        performApprovedStep(false)
+    }
+
+    function performApprovedStep(automatic) {
         if (phase !== "approval" || !nextAction)
             return
         const step = nextAction
         nextAction = null
+        if (workspace.browserActionDecision(runPermissions, step.action, snapshot?.controls || []) === "block") {
+            stopWith(qsTr("Browser permissions block this step. %1").arg(step.description))
+            return
+        }
         phase = "acting"
-        status = qsTr("Running the approved step…")
+        status = automatic ? qsTr("Running an automatic step…") : qsTr("Running the approved step…")
         const page = shell.tabPage(taskTab)
         if (pageRevision !== -1 && (!page || !shell.canUseTab(taskTab) || page.revision !== pageRevision)) {
             stopWith(qsTr("The page changed. Start again to review fresh controls."))
@@ -846,7 +882,9 @@ Rectangle {
                 return
             }
             taskTab = id
-            stepFinished(step.description)
+            if (!automatic && !approvedSites.some(site => workspace.sameOrigin(site, step.address)))
+                approvedSites = [...approvedSites, step.address]
+            stepFinished(step.description, automatic)
             return
         }
 
@@ -857,20 +895,26 @@ Rectangle {
         shell.chooseTab(taskTab)
         const ticket = generation
         responseDeadline.restart()
-        page.runJavaScript(workspace.pageScript(action, snapshot.id), 1, function(data) {
+        page.runJavaScript(workspace.pageScript(Object.assign({}, action, { automatic }), snapshot.id), 1, function(data) {
             if (ticket !== generation || phase !== "acting")
                 return
             responseDeadline.stop()
+            if (automatic && data?.reviewRequired) {
+                nextAction = step
+                phase = "approval"
+                status = qsTr("Review the next step.")
+                return
+            }
             if (!data?.done) {
                 stopWith(data?.error || qsTr("The page did not confirm the action."))
                 return
             }
-            stepFinished(step.description)
+            stepFinished(step.description, automatic)
         })
     }
 
-    function stepFinished(description) {
-        trace = [...trace, description]
+    function stepFinished(description, automatic = false) {
+        trace = [...trace, automatic ? qsTr("Automatic · %1").arg(description) : description]
         loadChecks = 0
         settle.restart()
     }
@@ -1098,6 +1142,11 @@ Rectangle {
                         enabled: Boolean(pane.chatId)
                         onTriggered: shell.openUsage(pane.chatId)
                     }
+                    MenuItem {
+                        objectName: "openBrowserActionPermissions"
+                        text: qsTr("Browser permissions")
+                        onTriggered: shell.openBrowserPermissions(pane.running)
+                    }
                 }
             }
             ToolButton { text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
@@ -1267,7 +1316,7 @@ Rectangle {
 
         RowLayout {
             visible: pane.running
-            Button { visible: pane.phase === "approval"; text: qsTr("Approve step"); onClicked: pane.approve() }
+            Button { objectName: "approvePageStep"; visible: pane.phase === "approval"; text: qsTr("Approve step"); onClicked: pane.approve() }
             Button {
                 objectName: "startBrowserWorkers"
                 visible: pane.phase === "delegated" && browserTeam?.phase === "approval"
@@ -1429,6 +1478,11 @@ Rectangle {
                 text: pane.attachedPages.length > 0
                     ? qsTr("Sources (%1)").arg(pane.attachedPages.length) : qsTr("Attach sources")
                 onClicked: sourceDialog.open()
+            }
+            ToolButton {
+                objectName: "browserPermissionsButton"
+                text: qsTr("Permissions")
+                onClicked: shell.openBrowserPermissions(pane.running)
             }
             Button {
                 objectName: "queueFollowup"

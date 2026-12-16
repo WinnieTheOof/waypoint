@@ -3,36 +3,61 @@ function pageAgentStep(action, snapshotId) {
     if (!["http:", "https:"].includes(location.protocol))
         throw new Error("Open an HTTP or HTTPS page first.");
 
+    function isSameSite(address) {
+        try {
+            return new URL(address, location.href).origin === location.origin;
+        } catch {
+            return false;
+        }
+    }
+
+    function needsReview(element, label) {
+        const sensitive = /(?:^|[\s_/-])(buy now|purchase|checkout|place order|pay|send|publish|post|delete|remove account|sign out|log out|kirjaudu|uloskirjaudu|osta|maksa|lähetä|poista|tilaa|köp|betala|skicka|radera)(?:$|[\s_/-])/i;
+        if (sensitive.test([label, element.name, element.pathname].join(" ")))
+            return true;
+        if (element.matches("a[href]"))
+            return !isSameSite(element.href);
+        const form = element.form;
+        if (form && element.type === "submit") {
+            const method = element.getAttribute("formmethod") || form.method;
+            const address = element.getAttribute("formaction") || form.action;
+            return method.toLowerCase() !== "get" || !isSameSite(address);
+        }
+        return false;
+    }
+
     function describe(element) {
         const label = (element.getAttribute("aria-label") || element.labels?.[0]?.innerText ||
-            element.innerText || element.placeholder || element.getAttribute("title") || "")
+            element.innerText || element.placeholder || element.getAttribute("title") ||
+            (element.matches("input[type=submit], input[type=button]") ? element.value : ""))
             .trim().replace(/\s+/g, " ").slice(0, 120);
         const visible = element.getClientRects().length && getComputedStyle(element).visibility === "visible"
             && !element.matches(":disabled, [aria-disabled=true]") && !element.closest("[inert], [hidden]");
         if (!visible || !label)
             return null;
+        const reviewRequired = needsReview(element, label);
         if (element.matches("textarea, input") &&
             (element.matches("textarea, input:not([type]), input[type=text], input[type=search]")) &&
             !element.readOnly &&
             !/password|passcode|token|payment|credit.card|card.number|one.time|otp|cvc|cvv/i.test(
                 [label, element.name, element.autocomplete].join(" ")))
-            return { kind: "type", label };
+            return { kind: "type", label, reviewRequired };
         if (element.matches("select") && !element.multiple) {
             const options = Array.from(element.options).filter(option => !option.disabled && !option.closest("optgroup:disabled"))
                 .slice(0, 20).map(option => ({ label: option.label.slice(0, 70), value: option.value.slice(0, 120) }));
-            return { kind: "select", label, options, selected: element.value.slice(0, 120) };
+            return { kind: "select", label, options, selected: element.value.slice(0, 120), reviewRequired };
         }
         if (element.matches("input[type=checkbox], input[type=radio]"))
-            return { kind: "click", label, checked: element.checked };
-        if (element.matches("a[href], button, [role=button], [role=tab], summary")) {
+            return { kind: "click", label, checked: element.checked, reviewRequired };
+        if (element.matches("a[href], button, input[type=submit], input[type=button], [role=button], [role=tab], summary")) {
             if (element.matches("a[href]") && !/^https?:/.test(element.href))
                 return null;
             if (element.matches("a[href]")) {
                 const url = new URL(element.href);
                 url.username = url.password = url.search = url.hash = "";
-                return { kind: "click", label, link: url.href.slice(0, 300) };
+                return { kind: "click", label, link: url.href.slice(0, 300), reviewRequired };
             }
-            return { kind: "click", label };
+            return { kind: "click", label, reviewRequired };
         }
         return null;
     }
@@ -79,6 +104,9 @@ function pageAgentStep(action, snapshotId) {
     if (!target?.element.isConnected || current?.kind !== action.kind ||
         current.label !== target.label || target.href !== target.element.href || current.checked !== target.checked)
         return { error: "The proposed control changed. Start the task again to inspect it." };
+
+    if (action.automatic && current.reviewRequired)
+        return { reviewRequired: true };
 
     if (action.kind === "click") {
         target.element.scrollIntoView({ block: "center" });

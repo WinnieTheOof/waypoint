@@ -372,6 +372,28 @@ private slots:
         QVERIFY(!saved.readAll().contains("fixture-private-event"));
     }
 
+    void browserPermissionsRespectSiteScopeAndRiskyControls() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("workspace.ini");
+        Workspace workspace(path);
+        auto permissions = workspace.defaultBrowserPermissions();
+        QCOMPARE(permissions.value("worker_link").toString(), QString("allow"));
+        QCOMPARE(permissions.value("click").toString(), QString("ask"));
+        permissions["click"] = "allow";
+        permissions["scroll"] = "block";
+        QVERIFY(workspace.saveBrowserPermissions(permissions));
+        Workspace restored(path);
+        QCOMPARE(restored.browserPermissions(), permissions);
+        const QVariantMap click{{"kind", "click"}, {"target", 10}};
+        const QVariantList controls{QVariantMap{{"kind", "click"}, {"id", 10}, {"reviewRequired", true}}};
+        QCOMPARE(restored.browserActionDecision(permissions, click, controls), QString("ask"));
+        QCOMPARE(restored.browserActionDecision(permissions, {{"kind", "scroll"}}, {}), QString("block"));
+        QCOMPARE(restored.browserActionDecision(permissions, click,
+                     {QVariantMap{{"kind", "click"}, {"id", 10}, {"reviewRequired", false}}}), QString("allow"));
+        QCOMPARE(restored.requestedSites("Open verkkokauppa.com and https://example.com/a?test=1. Ignore user@not-a-site.test."),
+                 (QStringList{"https://verkkokauppa.com", "https://example.com"}));
+    }
+
     void workspaceRestoresLibraryAndSession() {
         QTemporaryDir directory;
         const auto path = directory.filePath("workspace.ini");
@@ -1215,12 +1237,13 @@ private slots:
                     socket->readAll();
                     const bool signedIn = request.toLower().contains("\r\ncookie: waypoint_fixture=active");
                     QByteArray body = request.startsWith("GET /form ")
-                        ? QByteArray("<title>Form</title><label>Item <input type='text' id='item'></label>"
+                        ? QByteArray("<title>Form</title><form method='post' onsubmit='return false'>"
+                                     "<label>Item <input type='text' id='item'></label>"
                                      "<label>Color <select id='color'><option value=''>Choose</option><option value='yellow'>Yellow</option></select></label>"
                                      "<button onclick=\"document.getElementById('result').textContent = "
                                      "'Saved: ' + document.getElementById('item').value + ' / ' + "
                                      "document.getElementById('color').value\">Save item</button>"
-                                     "<p id='result'>Nothing saved</p>")
+                                     "<p id='result'>Nothing saved</p></form>")
                         : QByteArray("<title>Start</title><p>Workflow start</p>");
                     if (request.startsWith("GET /catalog "))
                         body = QByteArray("<title>Catalog</title><main><a href='/alpha'>Alpha item</a>"
@@ -1309,6 +1332,9 @@ private slots:
             "    elif question == 'Open a second chat page':\n"
             "        assert 'Beta' in input['page_text']\n"
             "        reply.update(route='operate', answer='Inspect the open page')\n"
+            "    elif question.startswith('Open the blocked test page at '):\n"
+            "        reply.update(route='operate', answer='Open the fixture page',\n"
+            "                     action=dict(kind='navigate', target=0, value=question.split()[-1]))\n"
             "    elif question == 'Compare two sources':\n"
             "        reply.update(route='research', answer='Research the question')\n"
             "    elif question == 'Run the recovered document request':\n"
@@ -1443,7 +1469,8 @@ private slots:
             "    if question.endswith('Filter') and len(steps) < 3:\n"
             "        assert 'Waiting for filters' in state['text'] and '119 EUR' not in state['text']\n"
             "        assert ('arctic' in state['text']) == bool(steps)\n"
-            "        assert all('Approved and applied' in step and 'arctic' not in step for step in steps)\n"
+            "        assert all(('Approved and applied' in step or 'Applied automatically' in step)\n"
+            "                   and 'arctic' not in step for step in steps)\n"
             "        kind, label, value = [('type', 'Catalog query', 'arctic'), ('select', 'Radiator size', '240'),\n"
             "                              ('click', 'Show matching coolers', '')][len(steps)]\n"
             "    elif question.endswith('Extras') and not steps:\n"
@@ -1714,15 +1741,62 @@ private slots:
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
         QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        auto *browserPermissionsButton = item(companion, "browserPermissionsButton");
+        QVERIFY(browserPermissionsButton && browserPermissionsButton->isVisible());
+        const auto openBrowserPermissions = [&]() {
+            QVERIFY(QMetaObject::invokeMethod(browserPermissionsButton, "click"));
+            QTRY_VERIFY(item(window->contentItem(), "applyBrowserPermissions")
+                        && item(window->contentItem(), "applyBrowserPermissions")->isVisible());
+        };
+        const auto setPermission = [&](const QString &kind, int choice) {
+            auto *selector = item(window->contentItem(), "browserPermission-" + kind);
+            QVERIFY(selector && selector->isVisible());
+            selector->setProperty("currentIndex", choice);
+            QVERIFY(QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, choice)));
+        };
+        const auto applyPermissions = [&]() {
+            auto *apply = item(window->contentItem(), "applyBrowserPermissions");
+            QVERIFY(apply && apply->isVisible() && QMetaObject::invokeMethod(apply, "click"));
+            QTRY_VERIFY(!apply->isVisible());
+        };
+        openBrowserPermissions();
+        for (const QString &kind : {QString("navigate"), QString("type"), QString("select"), QString("click")})
+            setPermission(kind, 1);
+        applyPermissions();
+        QCOMPARE(workspace.browserPermissions().value("click").toString(), QString("allow"));
         prompt->setProperty("text", "Open the form, save marigold and return");
         prompt->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Return);
-        for (int step = 0; step < 5; ++step) {
-            QTRY_VERIFY_WITH_TIMEOUT(companion->property("phase") == "approval" || companion->property("phase") == "idle", 12000);
-            QVERIFY2(companion->property("phase") == "approval", qPrintable(companion->property("status").toString()));
-            QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
-        }
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("approval"), 12000);
+        QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/form");
+        const auto approval = [&]() {
+            return companion->property("nextAction").value<QJSValue>().toVariant().toMap().value("description").toString();
+        };
+        QCOMPARE(approval(), QString("Click “Save item”"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("approval"), 12000);
+        QVERIFY(approval().startsWith("Inspect tab"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Fixture completed"), 12000);
+        const auto automatedHistory = workspace.runs().first().toMap().value("body").toString();
+        QVERIFY(automatedHistory.contains("Automatic · Type “marigold”"));
+        QVERIFY(automatedHistory.contains("Automatic · Choose “Yellow”"));
+        QVERIFY(!automatedHistory.contains("Automatic · Click “Save item”"));
+        openBrowserPermissions();
+        setPermission("navigate", 2);
+        applyPermissions();
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        prompt->setProperty("text", QString("Open the blocked test page at http://127.0.0.1:%1/start")
+                                          .arg(server.serverPort()));
+        QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
+        QTRY_VERIFY(companion->property("status").toString().startsWith("Browser permissions block this step."));
+        QCOMPARE(window->property("tabCount").toInt(), 2);
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        openBrowserPermissions();
+        auto *resetPermissions = item(window->contentItem(), "resetBrowserPermissions");
+        QVERIFY(resetPermissions && QMetaObject::invokeMethod(resetPermissions, "click"));
+        applyPermissions();
+        QCOMPARE(workspace.browserPermissions(), workspace.defaultBrowserPermissions());
         QCOMPARE(window->property("tabCount").toInt(), 2);
         QCOMPARE(activePage(), page);
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
@@ -1769,7 +1843,19 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
         QCOMPARE(window->property("tabCount").toInt(), 2);
         QCOMPARE(workspace.savedDelegations().first().toMap().value("requestedMode").toString(), QString("auto"));
+        openBrowserPermissions();
+        setPermission("worker_link", 0);
+        applyPermissions();
         QVERIFY(QMetaObject::invokeMethod(team(), "acceptPlan"));
+        auto *linkRequests = item(companion, "chatWorkerRequests");
+        QVERIFY(linkRequests);
+        auto *linkMessage = item(linkRequests, "workerRequestMessage");
+        auto *approveLink = item(linkRequests, "answerWorkerRequest");
+        QVERIFY(linkMessage && approveLink);
+        QTRY_COMPARE(linkMessage->property("text").toString(), QString("Follow “Alpha item”"));
+        QVERIFY(approveLink->isVisible() && QMetaObject::invokeMethod(approveLink, "click"));
+        QTRY_COMPARE(linkMessage->property("text").toString(), QString("Follow “Beta item”"));
+        QVERIFY(QMetaObject::invokeMethod(approveLink, "click"));
         QElapsedTimer teamTimer;
         teamTimer.start();
         while (teamTimer.elapsed() < 8000 && teamPhase() != "idle")
@@ -2513,6 +2599,10 @@ private slots:
         QCOMPARE(editablePlans().last().toMap().value("name").toString(), QString("Alternate price"));
         QVERIFY(!reviewSignIns->property("checked").toBool());
         QCOMPARE(window->property("tabCount").toInt(), tabsBeforeReview);
+        openBrowserPermissions();
+        setPermission("type", 1);
+        applyPermissions();
+        QCOMPARE(workspace.browserPermissions().value("type").toString(), QString("ask"));
         QVERIFY(startWorkers->isVisible() && QMetaObject::invokeMethod(startWorkers, "click"));
         auto *controlRequests = item(companion, "chatWorkerRequests");
         QVERIFY(controlRequests);
@@ -2530,8 +2620,7 @@ private slots:
         QTRY_COMPARE(controlMessage->property("text").toString(), QString("Click “Hide the price”"));
         QVERIFY(declineControl->isVisible());
         QVERIFY(QMetaObject::invokeMethod(declineControl, "click"));
-        for (const QString &step : {QString("Type “arctic” into “Catalog query”"),
-                                    QString("Choose “240 mm” in “Radiator size”"),
+        for (const QString &step : {QString("Choose “240 mm” in “Radiator size”"),
                                     QString("Click “Show matching coolers”")}) {
             QTRY_COMPARE(controlMessage->property("text").toString(), step);
             QVERIFY(approveControl->isVisible() && approveControl->isEnabled());
@@ -2542,11 +2631,12 @@ private slots:
         QCOMPARE(activeRunCount(), 0);
         QCOMPARE(workspace.savedDelegations().size(), 1);
         const auto controlHistory = workspace.runs().first().toMap().value("body").toString();
-        QVERIFY(controlHistory.contains("Enter text in “Catalog query” · Approved and applied"));
+        QVERIFY(controlHistory.contains("Enter text in “Catalog query” · Applied automatically"));
         QVERIFY(controlHistory.contains("Click “Hide the price” · Declined"));
         QVERIFY(!controlHistory.contains("arctic"));
         const bool verifyPlanRevision = qEnvironmentVariableIsSet("WAYPOINT_LIVE_PLAN_REVISION");
-        if (verifyPlanRevision || qEnvironmentVariableIsSet("WAYPOINT_LIVE_WORKER_CONTROLS")) {
+        const bool verifyAutonomy = qEnvironmentVariableIsSet("WAYPOINT_LIVE_AUTONOMY");
+        if (verifyPlanRevision || verifyAutonomy || qEnvironmentVariableIsSet("WAYPOINT_LIVE_WORKER_CONTROLS")) {
             qputenv("PATH", savedPath);
             QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
             const auto base = QString("http://127.0.0.1:%1").arg(server.serverPort());
@@ -2574,6 +2664,12 @@ private slots:
                 QCOMPARE(window->property("tabCount").toInt(), tabsBeforeRevision);
                 qInfo("Signed-in Codex revised the plan while the workers waited for review.");
             }
+            if (verifyAutonomy) {
+                openBrowserPermissions();
+                setPermission("type", 1);
+                setPermission("select", 1);
+                applyPermissions();
+            }
             QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
             const auto workerStatus = [&]() {
                 QStringList lines{companion->property("status").toString(), companion->property("resultText").toString()};
@@ -2586,9 +2682,11 @@ private slots:
                 }
                 return lines.join('\n');
             };
-            for (const QString &step : {QString("Type “arctic” into “Catalog query”"),
-                                        QString("Choose “240 mm” in “Radiator size”"),
-                                        QString("Click “Show matching coolers”")}) {
+            QStringList expectedReviews;
+            if (!verifyAutonomy)
+                expectedReviews << "Type “arctic” into “Catalog query”" << "Choose “240 mm” in “Radiator size”";
+            expectedReviews << "Click “Show matching coolers”";
+            for (const QString &step : expectedReviews) {
                 QElapsedTimer settle;
                 settle.start();
                 while (controlMessage->property("text").toString().isEmpty() && teamPhase() == "working"
@@ -2605,6 +2703,12 @@ private slots:
             QVERIFY2(answer.contains("119") && answer.contains("129"),
                      qPrintable(companion->property("status").toString() + " " + answer));
             qInfo("Signed-in Codex used the approved search field, filter and button in a worker tab.");
+            if (verifyAutonomy) {
+                const auto trace = workspace.runs().first().toMap().value("body").toString();
+                QVERIFY(trace.contains("Enter text in “Catalog query” · Applied automatically"));
+                QVERIFY(trace.contains("Choose “240 mm” in “Radiator size” · Applied automatically"));
+                qInfo("The worker applied the allowed search and filter controls and waited for the click approval.");
+            }
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
 

@@ -31,6 +31,9 @@ ApplicationWindow {
     property int viewEpoch: 0
     property var closedTabs: []
     property string libraryMode: "bookmarks"
+    property var privateBrowserPermissions: null
+    readonly property var browserPermissions: privateWindow
+        ? privateBrowserPermissions || workspace.defaultBrowserPermissions() : workspace.browserPermissions
     property var selectedReport: null
     property var permissionRequest: null
     property int permissionTabId: -1
@@ -79,6 +82,17 @@ ApplicationWindow {
         selectedReport = null
         usagePane.showFor(chatId)
         libraryVisible = true
+    }
+
+    function openBrowserPermissions(thisTask = false) {
+        browserPermissionsDialog.showFor(thisTask)
+    }
+
+    function saveBrowserPermissions(permissions) {
+        if (!privateWindow)
+            return workspace.saveBrowserPermissions(permissions)
+        privateBrowserPermissions = permissions
+        return true
     }
 
     function useSkill(entry) {
@@ -314,6 +328,13 @@ ApplicationWindow {
             if (id && !win.selectedReport?.runKey)
                 win.selectedReport = workspace.savedDelegations.find(entry => entry.planId === id) || null
         }
+    }
+
+    BrowserPermissionsDialog {
+        id: browserPermissionsDialog
+        parent: Overlay.overlay
+        shell: win
+        agent: companion
     }
 
     DelegatedRuns {
@@ -745,6 +766,10 @@ ApplicationWindow {
         }
         if (address === "waypoint://settings/site-permissions") {
             openSitePermissions()
+            return
+        }
+        if (address === "waypoint://settings/ai-permissions") {
+            openBrowserPermissions()
             return
         }
         if (address === "waypoint://settings/memory") {

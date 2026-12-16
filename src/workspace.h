@@ -24,6 +24,7 @@ class Workspace : public QObject {
     Q_PROPERTY(bool askDownloadLocation READ askDownloadLocation WRITE setAskDownloadLocation NOTIFY downloadPreferencesChanged)
     Q_PROPERTY(QVariantList downloadHistory READ downloadHistory NOTIFY downloadHistoryChanged)
     Q_PROPERTY(QVariantList sitePermissions READ sitePermissions NOTIFY sitePermissionsChanged)
+    Q_PROPERTY(QVariantMap browserPermissions READ browserPermissions NOTIFY browserPermissionsChanged)
 public:
     explicit Workspace(const QString &settingsPath = {}, QObject *parent = nullptr);
 
@@ -45,6 +46,13 @@ public:
     void setAskDownloadLocation(bool ask);
     QVariantList downloadHistory() const;
     QVariantList sitePermissions() const;
+    QVariantMap browserPermissions() const;
+    static QVariantMap normalizeBrowserPermissions(const QVariantMap &permissions);
+    Q_INVOKABLE QVariantMap defaultBrowserPermissions() const;
+    Q_INVOKABLE bool saveBrowserPermissions(const QVariantMap &permissions);
+    Q_INVOKABLE QString browserActionDecision(const QVariantMap &permissions, const QVariantMap &action,
+                                               const QVariantList &controls) const;
+    Q_INVOKABLE QStringList requestedSites(const QString &goal) const;
     void saveSession(const QStringList &urls);
     void saveSessionTabs(const QVariantList &tabs);
     void saveInstructions(const QString &text);
@@ -100,6 +108,7 @@ signals:
     void downloadPreferencesChanged();
     void downloadHistoryChanged();
     void sitePermissionsChanged();
+    void browserPermissionsChanged();
     void tokenUsageChanged();
 private:
     QSettings settings;

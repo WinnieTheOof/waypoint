@@ -5,6 +5,7 @@ Item {
     id: worker
     required property var shell
     required property string chatId
+    required property var browserPermissions
     required property var assignment
     visible: false
 
@@ -106,23 +107,52 @@ Item {
             return
         const request = interaction
         interaction = null
-        if (!approved) {
-            recordControl(request, qsTr("Declined"))
+        const blocked = workspace.browserActionDecision(browserPermissions, request.action, snapshot.controls) === "block"
+        if (!approved || blocked) {
+            const outcome = blocked ? qsTr("Blocked by browser permissions") : qsTr("Declined")
+            if (request.link) {
+                controlSteps = [...controlSteps, request.label + " · " + outcome]
+                observations = [...observations, request.observation]
+                complete()
+            } else {
+                recordControl(request, outcome)
+            }
             return
         }
+        applyControl(request, false)
+    }
+
+    function applyControl(request, automatic) {
         if (page.loading || page.revision !== snapshotRevision || !workspace.sameOrigin(assignment.url, page.url)) {
-            recordControl(request, qsTr("Page changed before approval"))
+            if (request.link) {
+                recheckPage()
+            } else {
+                recordControl(request, qsTr("The page changed before the action"))
+            }
+            return
+        }
+        if (request.link) {
+            controlSteps = [...controlSteps, request.label + " · " + qsTr("Approved and applied")]
+            observations = [...observations, request.observation]
+            followLink(request.link)
             return
         }
         phase = "acting"
-        status = qsTr("Running the approved page action…")
+        status = automatic ? qsTr("Running an automatic step…") : qsTr("Running the approved page action…")
         const ticket = generation
         deadline.restart()
-        page.runJavaScript(workspace.pageScript(request.action, snapshot.actionSnapshot), 1, function(data) {
+        const action = Object.assign({}, request.action, { automatic })
+        page.runJavaScript(workspace.pageScript(action, snapshot.actionSnapshot), 1, function(data) {
             if (ticket !== generation || phase !== "acting")
                 return
             deadline.stop()
-            recordControl(request, data?.done ? qsTr("Approved and applied") : qsTr("The page did not confirm the action"))
+            if (automatic && data?.reviewRequired) {
+                waitForUser(request)
+                saveCheckpoint(String(page.url))
+                return
+            }
+            const applied = automatic ? qsTr("Applied automatically") : qsTr("Approved and applied")
+            recordControl(request, data?.done ? applied : qsTr("The page did not confirm the action"))
         })
     }
 
@@ -139,8 +169,45 @@ Item {
         }
         const control = snapshot.controls.find(item => item.kind === action.kind && item.id === action.target)
         const label = action.kind === "type" ? qsTr("Enter text in “%1”").arg(control.label) : description
-        waitForUser({ kind: "control", message: description, label, page: snapshot.page, action })
+        const request = { kind: "control", message: description, label, page: snapshot.page, action }
+        const decision = workspace.browserActionDecision(browserPermissions, action, snapshot.controls)
+        if (decision === "allow")
+            applyControl(request, true)
+        else if (decision === "block")
+            recordControl(request, qsTr("Blocked by browser permissions"))
+        else {
+            waitForUser(request)
+            saveCheckpoint(String(page.url))
+        }
+    }
+
+    function requestLink(link, observation) {
+        const action = { kind: "worker_link" }
+        const decision = workspace.browserActionDecision(browserPermissions, action, [])
+        if (decision === "allow") {
+            observations = [...observations, observation]
+            followLink(link)
+            return
+        }
+        const label = qsTr("Follow “%1”").arg(link.label)
+        if (decision === "block") {
+            controlSteps = [...controlSteps, label + " · " + qsTr("Blocked by browser permissions")]
+            observations = [...observations, observation]
+            complete()
+            return
+        }
+        waitForUser({ kind: "control", message: label, label, page: link.citation, action, link, observation })
         saveCheckpoint(String(page.url))
+    }
+
+    function followLink(link) {
+        saveCheckpoint(link.url === link.citation ? link.url : "")
+        phase = "loading"
+        expectedUrl = link.url
+        status = qsTr("Following “%1”").arg(link.label)
+        page.url = link.url
+        deadline.restart()
+        navigationSettle.restart()
     }
 
     function skipRequest() {
@@ -208,6 +275,7 @@ Item {
                         id: link.id, label: link.label, address: link.citation
                     })),
                     controls: data.controls,
+                    permissions: browserPermissions,
                     control_steps: controlSteps,
                     control_steps_remaining: controlLimit - controlSteps.length,
                     observations: observations,
@@ -261,26 +329,22 @@ Item {
                 worker.saveCheckpoint(current === worker.snapshot.page ? current : "")
                 return
             }
-            worker.observations = [...worker.observations, {
+            const observation = {
                 page: worker.snapshot.page,
                 findings: model.answer.slice(0, 1300)
-            }]
-            if (model.action.kind !== "navigate" || worker.observations.length >= 3) {
+            }
+            if (model.action.kind !== "navigate" || worker.observations.length >= 2) {
+                worker.observations = [...worker.observations, observation]
                 worker.complete()
                 return
             }
             const link = worker.snapshot.links.find(entry => entry.id === model.action.target)
             if (!link || worker.visitedUrls.includes(link.url) || !workspace.sameOrigin(worker.assignment.url, link.url)) {
+                worker.observations = [...worker.observations, observation]
                 worker.complete()
                 return
             }
-            worker.saveCheckpoint(link.url === link.citation ? link.url : "")
-            worker.phase = "loading"
-            worker.expectedUrl = link.url
-            worker.status = qsTr("Following “%1”").arg(link.label)
-            worker.page.url = link.url
-            deadline.restart()
-            navigationSettle.restart()
+            worker.requestLink(link, observation)
         }
     }
 
