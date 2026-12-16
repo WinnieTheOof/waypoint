@@ -29,6 +29,7 @@
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "sitedatamanager.h"
+#include "taskscratchpad.h"
 #include "meetings.h"
 #include "theme.h"
 #include "translator.h"
@@ -90,6 +91,7 @@ int main(int argc, char *argv[]) {
     BrowserImport browserImport;
     ContentBlocker contentBlocker(profileDirectory, privateWindow);
     SiteDataManager siteDataManager(profileDirectory, privateWindow);
+    TaskScratchpad taskScratchpad(profileDirectory, privateWindow);
     CompanionExtras companionExtras(profileDirectory, privateWindow);
     ResearchGroup researchGroup;
     Workspace workspace(profileDirectory + "/workspace.ini");
@@ -109,6 +111,7 @@ int main(int argc, char *argv[]) {
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
     if (!privateWindow) {
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
@@ -130,6 +133,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("browserImport", &browserImport);
     engine.rootContext()->setContextProperty("contentBlocker", &contentBlocker);
     engine.rootContext()->setContextProperty("siteDataManager", &siteDataManager);
+    engine.rootContext()->setContextProperty("taskScratchpad", &taskScratchpad);
     engine.rootContext()->setContextProperty("companionExtras", &companionExtras);
     engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
     engine.rootContext()->setContextProperty("workspace", &workspace);

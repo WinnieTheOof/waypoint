@@ -50,6 +50,10 @@ Rectangle {
     property var snapshot: null
     property int modelPrefsRevision: 0
     property int companionExtrasRevision: 0
+    property int scratchpadRevision: 0
+    property var pendingUserPrompt: null
+    property var operateFeedback: []
+    property bool collectedItemsExpanded: true
     property string companionExtrasNotice: ""
     readonly property var companionProfile: {
         void pane.companionExtrasRevision
@@ -63,7 +67,17 @@ Rectangle {
     readonly property var browserTeam: delegations.forChat(chatId)
     readonly property var taskPermissions: phase === "delegated" ? browserTeam?.browserPermissions || runPermissions : runPermissions
     readonly property bool sourcesReady: sourceTab < 0 && !documentAttachments.busy
-    readonly property int actionLimit: 12
+    readonly property int actionLimit: 30
+    readonly property var collectedItems: {
+        void pane.scratchpadRevision
+        return typeof taskScratchpad !== "undefined" && taskScratchpad
+            ? taskScratchpad.itemsForChat(pane.chatId || "active") : []
+    }
+    readonly property int collectedEventCount: {
+        void pane.scratchpadRevision
+        return typeof taskScratchpad !== "undefined" && taskScratchpad
+            ? taskScratchpad.eventCount(pane.chatId || "active") : 0
+    }
     readonly property string workflowGoal: prompt.text.trim() || goal
     readonly property bool memoryAvailable: Boolean(workspace.memories.profile ||
         (workspace.selectedCompanion && (workspace.memories.companions || {})[workspace.selectedCompanion]))
@@ -578,6 +592,8 @@ Rectangle {
         taskTab = request.tabId
         trace = []
         nextAction = null
+        pendingUserPrompt = null
+        operateFeedback = []
         resultText = ""
         suggestedUrl = ""
         suggestedFind = ""
@@ -749,6 +765,7 @@ Rectangle {
         settle.stop()
         responseDeadline.stop()
         nextAction = null
+        pendingUserPrompt = null
         phase = "idle"
         backend.stop()
         researchGroup.stop()
@@ -760,6 +777,7 @@ Rectangle {
         settle.stop()
         responseDeadline.stop()
         nextAction = null
+        pendingUserPrompt = null
         phase = "idle"
         status = message
         if (message) {
@@ -831,11 +849,14 @@ Rectangle {
             effort: modelOpts.effort || "",
             browser_role: automatic ? "auto" : "",
             operate_tab: mode === "operate",
-            result_table: mode !== "operate",
+            result_table: true,
             browser_state: data && mode === "operate" ? {
                 page: data.url, text: data.text, controls: data.controls,
                 tabs: requestMode !== "auto" || pageRevision >= 0 ? shell.tabMetadata() : [],
                 permissions: runPermissions,
+                collected_items: typeof taskScratchpad !== "undefined" && taskScratchpad
+                    ? taskScratchpad.contextPayload(chatId || "active") : [],
+                user_feedback: operateFeedback,
                 steps: trace, remaining: actionLimit - trace.length
             } : "",
             page: data?.url || "",
@@ -881,6 +902,42 @@ Rectangle {
             stopWith(qsTr("Codex did not choose a workflow. Try again or select a mode."))
         }
         return true
+    }
+
+    function continueAfterUserPrompt(replyText = "") {
+        if (phase !== "waiting_user" || !pendingUserPrompt)
+            return
+        const promptEntry = pendingUserPrompt
+        const reply = String(replyText || "").trim().slice(0, 800)
+        if (promptEntry.kind === "ask_user" && !reply)
+            return
+        operateFeedback = [...operateFeedback.slice(-5), {
+            request: promptEntry.message,
+            reply: promptEntry.kind === "ask_user" ? reply : "",
+            continued: true
+        }]
+        trace = [...trace, promptEntry.kind === "ask_user"
+            ? qsTr("User answered: %1").arg(reply.slice(0, 120))
+            : qsTr("User completed manual step")]
+        pendingUserPrompt = null
+        loadChecks = 0
+        if (taskTab >= 0 && shell.tabPage(taskTab) && workspace.isWebUrl(shell.tabPage(taskTab).url))
+            inspect()
+        else
+            askModel(snapshot || { url: "", text: "", controls: [] })
+    }
+
+    function summarizeFields(fields) {
+        if (!fields)
+            return ""
+        const parts = []
+        const keys = Object.keys(fields)
+        for (let i = 0; i < keys.length && parts.length < 4; i++) {
+            const val = fields[keys[i]]
+            if (val)
+                parts.push(keys[i] + ": " + val)
+        }
+        return parts.join(" · ")
     }
 
     function propose(action) {
@@ -948,6 +1005,17 @@ Rectangle {
             taskTab = id
             if (!automatic && !approvedSites.some(site => workspace.sameOrigin(site, step.address)))
                 approvedSites = [...approvedSites, step.address]
+            stepFinished(step.description, automatic)
+            return
+        }
+
+        if (action.kind === "go_back") {
+            if (!page) {
+                stopWith(qsTr("Open a page before going back."))
+                return
+            }
+            shell.chooseTab(taskTab)
+            page.goBack()
             stepFinished(step.description, automatic)
             return
         }
@@ -1098,11 +1166,47 @@ Rectangle {
                     pane.suggestedUrl = String(backend.proposal)
                     pane.suggestedFind = pane.pageRevision >= 0 ? backend.findText : ""
                 }
-                pane.complete(backend.answer, backend.resultTable)
+                let finalTable = backend.resultTable
+                if (pane.mode === "operate" && (!finalTable || !finalTable.rows || finalTable.rows.length === 0)
+                        && typeof taskScratchpad !== "undefined" && taskScratchpad
+                        && taskScratchpad.itemCount(pane.chatId || "active") >= 2) {
+                    finalTable = taskScratchpad.toResultTable(pane.chatId || "active", "")
+                }
+                pane.complete(backend.answer, finalTable)
                 return
             }
             if (pane.trace.length >= pane.actionLimit) {
                 pane.complete(qsTr("The approved-step limit was reached. %1").arg(backend.answer))
+                return
+            }
+            if (backend.action.kind === "manual_step" || backend.action.kind === "ask_user") {
+                pane.resultText = backend.answer
+                pane.pendingUserPrompt = {
+                    kind: backend.action.kind,
+                    message: backend.answer.slice(0, 600)
+                }
+                pane.phase = "waiting_user"
+                pane.status = backend.action.kind === "manual_step"
+                    ? qsTr("Complete this step in the browser tab, then click Continue.")
+                    : qsTr("Answer the companion’s question to continue.")
+                return
+            }
+            if (backend.action.kind === "save_item") {
+                pane.resultText = backend.answer
+                if (typeof taskScratchpad !== "undefined" && taskScratchpad) {
+                    const saved = taskScratchpad.addItemFromJson(pane.chatId || "active", backend.action.value || "")
+                    if (saved.ok) {
+                        pane.trace = [...pane.trace, qsTr("Collected item: %1").arg(saved.title)]
+                    } else {
+                        pane.operateFeedback = [...pane.operateFeedback.slice(-5), {
+                            request: "save_item",
+                            reply: saved.error || "Invalid JSON item payload",
+                            continued: true
+                        }]
+                        pane.trace = [...pane.trace, qsTr("Skipped invalid collected item")]
+                    }
+                }
+                pane.askModel(pane.snapshot || { url: "", text: "", controls: [] })
                 return
             }
             pane.resultText = backend.answer
@@ -1117,6 +1221,10 @@ Rectangle {
     Connections {
         target: typeof companionExtras !== "undefined" ? companionExtras : null
         function onChanged() { pane.companionExtrasRevision++ }
+    }
+    Connections {
+        target: typeof taskScratchpad !== "undefined" ? taskScratchpad : null
+        function onChanged() { pane.scratchpadRevision++ }
     }
 
     ColumnLayout {
@@ -1444,6 +1552,166 @@ Rectangle {
             Layout.fillWidth: true
             shell: pane.shell
             run: pane.phase === "delegated" ? browserTeam : null
+        }
+
+        Frame {
+            id: operateUserPromptCard
+            objectName: "operateUserPromptCard"
+            Layout.fillWidth: true
+            visible: pane.phase === "waiting_user" && Boolean(pane.pendingUserPrompt)
+            padding: 10
+            ColumnLayout {
+                width: parent.width
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: pane.pendingUserPrompt?.kind === "ask_user"
+                        ? qsTr("Question from companion")
+                        : qsTr("Your turn in the browser")
+                    font.weight: Font.DemiBold
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: pane.pendingUserPrompt?.message || ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                TextField {
+                    id: operateUserReplyField
+                    objectName: "operateUserReplyField"
+                    Layout.fillWidth: true
+                    visible: pane.pendingUserPrompt?.kind === "ask_user"
+                    placeholderText: qsTr("Type your answer…")
+                    selectByMouse: true
+                    onAccepted: {
+                        const text = operateUserReplyField.text
+                        operateUserReplyField.clear()
+                        pane.continueAfterUserPrompt(text)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button {
+                        objectName: "operateContinueButton"
+                        text: pane.pendingUserPrompt?.kind === "ask_user" ? qsTr("Send reply") : qsTr("Continue")
+                        highlighted: true
+                        enabled: pane.pendingUserPrompt?.kind !== "ask_user"
+                            || operateUserReplyField.text.trim().length > 0
+                        onClicked: {
+                            const text = operateUserReplyField.text
+                            operateUserReplyField.clear()
+                            pane.continueAfterUserPrompt(text)
+                        }
+                    }
+                    Button {
+                        text: qsTr("Stop task")
+                        onClicked: {
+                            operateUserReplyField.clear()
+                            pane.cancel()
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+            }
+        }
+
+        Frame {
+            id: collectedItemsCard
+            objectName: "collectedItemsCard"
+            Layout.fillWidth: true
+            visible: pane.collectedItems.length > 0
+            padding: 8
+            ColumnLayout {
+                width: parent.width
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Collected items (%1)").arg(pane.collectedItems.length)
+                        font.weight: Font.DemiBold
+                    }
+                    Button {
+                        objectName: "exportCollectedIcs"
+                        visible: pane.collectedEventCount > 0 && typeof taskScratchpad !== "undefined" && Boolean(taskScratchpad)
+                        text: qsTr("Export .ics")
+                        onClicked: {
+                            const res = taskScratchpad.exportIcs(pane.chatId || "active", workspace.downloadDirectory, "")
+                            pane.status = res.ok
+                                ? qsTr("Exported %1 calendar events to %2").arg(res.eventCount).arg(res.path)
+                                : (res.error || qsTr("Could not export calendar events."))
+                        }
+                    }
+                    ToolButton {
+                        text: pane.collectedItemsExpanded ? qsTr("Hide") : qsTr("Show")
+                        onClicked: pane.collectedItemsExpanded = !pane.collectedItemsExpanded
+                    }
+                    ToolButton {
+                        text: qsTr("Clear")
+                        onClicked: if (typeof taskScratchpad !== "undefined" && taskScratchpad) taskScratchpad.clearChat(pane.chatId || "active")
+                    }
+                }
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(contentHeight, 140)
+                    contentWidth: availableWidth
+                    clip: true
+                    visible: pane.collectedItemsExpanded
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 4
+                        Repeater {
+                            model: pane.collectedItems
+                            delegate: RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 6
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: modelData.title || ""
+                                        textFormat: Text.PlainText
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: Boolean(pane.summarizeFields(modelData.fields))
+                                        text: pane.summarizeFields(modelData.fields)
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        opacity: 0.75
+                                        font.pixelSize: 12
+                                    }
+                                }
+                                ToolButton {
+                                    visible: modelData.category === "event"
+                                        && typeof taskScratchpad !== "undefined" && Boolean(taskScratchpad)
+                                        && String(taskScratchpad.googleCalendarEventUrl(modelData)) !== ""
+                                    text: qsTr("Add to Calendar")
+                                    onClicked: {
+                                        const gcalUrl = taskScratchpad.googleCalendarEventUrl(modelData)
+                                        if (String(gcalUrl))
+                                            pane.shell.openTab(gcalUrl, true, null)
+                                    }
+                                }
+                                ToolButton {
+                                    visible: Boolean(modelData.url)
+                                    text: qsTr("Open")
+                                    onClicked: pane.shell.openTab(modelData.url, true, null)
+                                }
+                                ToolButton {
+                                    text: "×"
+                                    Accessible.name: qsTr("Remove collected item")
+                                    onClicked: if (typeof taskScratchpad !== "undefined" && taskScratchpad) taskScratchpad.removeItem(pane.chatId || "active", modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         ScrollView {
