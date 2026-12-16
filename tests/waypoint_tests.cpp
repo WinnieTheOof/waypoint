@@ -3391,6 +3391,12 @@ private slots:
         auto *extensionsPane = item(restoredWindow->contentItem(), "extensionsPane");
         QTRY_VERIFY(extensionsPane && extensionsPane->isVisible());
 
+        // Verify profile accent color stripe renders when configured on BrowserSettings.
+        browserSettings.setProfileAccentColor(QStringLiteral("#059669"));
+        auto *accentStripe = item(restoredWindow->contentItem(), "profileAccentStripe");
+        QTRY_VERIFY(accentStripe && accentStripe->isVisible());
+        browserSettings.setProfileAccentColor(QString());
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

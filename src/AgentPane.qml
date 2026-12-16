@@ -57,6 +57,8 @@ Rectangle {
     property var pendingUserPrompt: null
     property var operateFeedback: []
     property bool collectedItemsExpanded: true
+    property string lastFailedGoal: ""
+    property string lastFailedMode: ""
     property string companionExtrasNotice: ""
     readonly property var companionProfile: {
         void pane.companionExtrasRevision
@@ -684,6 +686,8 @@ Rectangle {
         if ((request.mode === "operate" || request.includePage) && workspace.isWebUrl(request.pageUrl))
             approvedSites = [...approvedSites, request.pageUrl]
         goal = request.text
+        lastFailedGoal = ""
+        lastFailedMode = ""
         runInstructions = request.instructions
         runUsesMemory = Boolean(request.useMemory) && !shell.privateWindow
         runMemoryOwner = request.memoryOwner || ""
@@ -909,12 +913,19 @@ Rectangle {
         status = message
         if (message) {
             sendingFollowups = false
+            if (journal && goal) {
+                lastFailedGoal = goal
+                lastFailedMode = requestMode || "auto"
+            }
             if (journal)
                 recordRun("blocked", message)
             if (!prompt.text.trim()) {
                 prompt.text = goal
                 workflowMode = requestMode
             }
+        } else {
+            lastFailedGoal = ""
+            lastFailedMode = ""
         }
     }
 
@@ -1642,12 +1653,30 @@ Rectangle {
             }
         }
 
-        Label {
-            visible: Boolean(text)
+        RowLayout {
             Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            text: pane.phase === "delegated" ? browserTeam?.status || "" : pane.status
+            visible: Boolean(statusLabel.text)
+            Label {
+                id: statusLabel
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: pane.phase === "delegated" ? browserTeam?.status || "" : pane.status
+            }
+            Button {
+                objectName: "retryCompanionButton"
+                visible: !pane.running && Boolean(pane.lastFailedGoal)
+                enabled: pane.ready && pane.sourcesReady
+                text: qsTr("Retry")
+                onClicked: {
+                    const retryGoal = pane.lastFailedGoal
+                    const retryMode = pane.lastFailedMode || "auto"
+                    pane.lastFailedGoal = ""
+                    pane.lastFailedMode = ""
+                    prompt.text = retryGoal
+                    pane.start(retryMode)
+                }
+            }
         }
 
         Label {

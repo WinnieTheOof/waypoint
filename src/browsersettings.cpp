@@ -6,6 +6,7 @@
 #include <QKeySequence>
 #include <QList>
 #include <QPair>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringList>
@@ -169,6 +170,11 @@ void BrowserSettings::loadFromDisk() {
             m_idleTabSuspendMinutes = std::clamp(mins, 0, 1440);
     }
 
+    static const QRegularExpression hexColorRe(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+    const QString savedColor = settings.value(QStringLiteral("appearance/profileAccentColor")).toString().trimmed();
+    if (hexColorRe.match(savedColor).hasMatch())
+        m_profileAccentColor = savedColor.toLower();
+
     QHash<QString, QString> loadedShortcuts = m_shortcuts;
     QList<QPair<QString, QString>> pendingOverrides;
     settings.beginGroup(QStringLiteral("shortcuts"));
@@ -213,6 +219,7 @@ void BrowserSettings::persist() const {
     settings.setValue(QStringLiteral("startup/behavior"), m_startupBehavior);
     settings.setValue(QStringLiteral("startup/homepage"), m_homepage);
     settings.setValue(QStringLiteral("tabs/idleSuspendMinutes"), m_idleTabSuspendMinutes);
+    settings.setValue(QStringLiteral("appearance/profileAccentColor"), m_profileAccentColor);
 
     settings.beginGroup(QStringLiteral("shortcuts"));
     settings.remove(QString());
@@ -494,6 +501,26 @@ void BrowserSettings::setIdleTabSuspendMinutes(int minutes) {
     emit changed();
 }
 
+QString BrowserSettings::profileAccentColor() const {
+    return m_profileAccentColor;
+}
+
+void BrowserSettings::setProfileAccentColor(const QString &hexColor) {
+    const QString trimmed = hexColor.trimmed();
+    static const QRegularExpression hexRe(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+    QString normalized;
+    if (!trimmed.isEmpty()) {
+        if (!hexRe.match(trimmed).hasMatch())
+            return;
+        normalized = trimmed.toLower();
+    }
+    if (m_profileAccentColor == normalized)
+        return;
+    m_profileAccentColor = normalized;
+    persist();
+    emit changed();
+}
+
 void BrowserSettings::reset() {
     m_searchEngine = QStringLiteral("duckduckgo");
     m_customSearchUrl.clear();
@@ -502,6 +529,7 @@ void BrowserSettings::reset() {
     m_homepage.clear();
     m_homepageError.clear();
     m_idleTabSuspendMinutes = 30;
+    m_profileAccentColor.clear();
     for (const auto &spec : kShortcutSpecs) {
         const QString action = QString::fromLatin1(spec.id);
         m_shortcuts[action] = defaultShortcutFor(action);

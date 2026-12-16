@@ -91,8 +91,18 @@ private slots:
         QVERIFY(!results.isEmpty());
         QCOMPARE(results.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("tab-lifecycle"));
 
+        // Profile accent color validation, persistence, and reset.
+        QVERIFY(reloaded.profileAccentColor().isEmpty());
+        reloaded.setProfileAccentColor(QStringLiteral("not-a-color"));
+        QVERIFY(reloaded.profileAccentColor().isEmpty());
+        reloaded.setProfileAccentColor(QStringLiteral("#059669"));
+        QCOMPARE(reloaded.profileAccentColor(), QStringLiteral("#059669"));
+        BrowserSettings reloadedColor(dir.path(), false);
+        QCOMPARE(reloadedColor.profileAccentColor(), QStringLiteral("#059669"));
+
         reloaded.reset();
         QCOMPARE(reloaded.idleTabSuspendMinutes(), 30);
+        QVERIFY(reloaded.profileAccentColor().isEmpty());
     }
 
     void htmlAndSlideDeckExportsEscapeHtmlStripUnsafeLinksAndRenderSvgChart() {
