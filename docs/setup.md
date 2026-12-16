@@ -74,6 +74,10 @@ Waypoint reuses completed workers’ findings and resumes unfinished workers fro
 
 Use **Export plan** in Task history to keep a Markdown copy. Waypoint removes the recovery entry after all workers finish and the answer is saved in the chat. Private windows skip saved-plan history.
 
+## Use the companion on live pages
+
+Use **Operate** (or **Auto**) to let the companion interact with signed-in sites step by step. Waypoint inspects standard HTML controls, ARIA widgets (`checkbox`, `switch`, `tab`, `option`, `menuitem`, `textbox`, `combobox`), date/time/number/`contenteditable` fields, open Shadow DOM roots, and same-origin iframes, while excluding password and payment fields. When the companion reaches a login wall, 2FA prompt, or CAPTCHA, it pauses with a **Your turn in the browser** card so you can sign in directly in the tab and click **Continue** to resume. For multi-page comparisons (such as checking store deals against specs) or cross-site workflows (such as pulling calendar deadlines from Moodle into Google Calendar), the companion collects structured items into the live **Collected items** card across pages and tabs, automatically builds comparison tables, offers one-click **Add to Calendar** links for Google Calendar, and exports collected events as an `.ics` file.
+
 ## Find and continue chats
 
 Use **New chat** in the companion to start a thread. Waypoint saves finished exchanges and drafts in the current Linux profile and reopens the most recent selection. It includes up to three recent exchanges as context when you send a follow-up. Tab and transcript attachments can be selected again after reopening a thread. In private windows, chat and drafts stay in memory.

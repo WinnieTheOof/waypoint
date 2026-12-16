@@ -41,6 +41,7 @@
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "sitedatamanager.h"
+#include "taskscratchpad.h"
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
@@ -1182,6 +1183,7 @@ private slots:
         BrowserImport browserImport;
         ContentBlocker contentBlocker(dir.path(), false);
         SiteDataManager siteDataManager(dir.path(), false);
+        TaskScratchpad taskScratchpad(dir.path(), false);
         CompanionExtras companionExtras(dir.path(), false);
         ResearchGroup researchGroup;
 
@@ -1204,6 +1206,7 @@ private slots:
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
         Meetings meetings(workspace, dir.filePath("meetings"), true);
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
@@ -1233,6 +1236,7 @@ private slots:
             context->setContextProperty("browserImport", &browserImport);
             context->setContextProperty("contentBlocker", &contentBlocker);
             context->setContextProperty("siteDataManager", &siteDataManager);
+            context->setContextProperty("taskScratchpad", &taskScratchpad);
             context->setContextProperty("companionExtras", &companionExtras);
             context->setContextProperty("researchGroup", &researchGroup);
             context->setContextProperty("workspace", &store);
@@ -3170,6 +3174,148 @@ private slots:
         QVERIFY(providerDialog);
         QTRY_VERIFY(providerDialog->property("visible").toBool());
         QVERIFY(QMetaObject::invokeMethod(providerDialog, "close"));
+
+        // Verify upgraded page-agent.js handles ARIA checkboxes, number/date/contenteditable inputs,
+        // press_key, and same-origin iframes in a live Qt WebEngine page.
+        QTcpServer richSite;
+        QVERIFY(richSite.listen(QHostAddress::LocalHost, 0));
+        connect(&richSite, &QTcpServer::newConnection, &richSite, [&richSite]() {
+            while (auto *sock = richSite.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                    const QByteArray peeked = sock->peek(8192);
+                    if (!peeked.contains("\r\n\r\n"))
+                        return;
+                    const QByteArray req = sock->readAll();
+                    QByteArray body;
+                    if (req.startsWith("GET /moodle-frame ")) {
+                        body = "<!doctype html><html><body><p>CS-101 Midterm Exam 2026-05-14 09:00</p>"
+                               "<button id='frame-btn' type='button'>View submission</button></body></html>";
+                    } else {
+                        body = "<!doctype html><html><body>"
+                               "<input id='max-price' type='number' aria-label='Max price'>"
+                               "<input id='event-date' type='date' aria-label='Event date'>"
+                               "<div id='notes' contenteditable='true' role='textbox' aria-label='Event notes' style='min-height:20px;min-width:80px'></div>"
+                               "<div id='ram-filter' role='checkbox' aria-checked='false' tabindex='0' "
+                               "onclick=\"this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')\">32GB RAM</div>"
+                               "<p id='key-log'></p>"
+                               "<script>document.getElementById('max-price').addEventListener('keydown', e => { document.getElementById('key-log').textContent = e.key; });</script>"
+                               "<iframe src='/moodle-frame' width='300' height='120'></iframe>"
+                               "</body></html>";
+                    }
+                    const QByteArray resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    sock->write(resp);
+                    sock->disconnectFromHost();
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                });
+            }
+        });
+        restoredWindow->setProperty("chatLayout", QStringLiteral("side"));
+        restoredWindow->setProperty("libraryVisible", false);
+        const QUrl richUrl(QStringLiteral("http://127.0.0.1:%1/deals").arg(richSite.serverPort()));
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate",
+            Q_ARG(QVariant, QVariant(richUrl.toString()))));
+        auto getRichPage = [restoredWindow]() -> QObject * {
+            const QVariant value = restoredWindow->property("page");
+            return value.canConvert<QJSValue>() ? value.value<QJSValue>().toQObject() : value.value<QObject *>();
+        };
+        QObject *richView = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (richView = getRichPage())
+                && richView->property("url").toUrl() == richUrl
+                && !richView->property("loading").toBool(),
+            10000);
+
+        auto runRichJs = [&](const QString &script, QVariant *resultOut) {
+            *resultOut = QVariant();
+            QJSValue box = restoredEngine.newObject();
+            box.setProperty(QStringLiteral("done"), false);
+            QJSValue runner = restoredEngine.evaluate(
+                QStringLiteral("(function(view, code, box) { view.runJavaScript(code, 1, function(val) { box.result = val; box.done = true; }); })"));
+            QVERIFY(!runner.isError());
+            const QJSValue callRes = runner.call({restoredEngine.newQObject(richView), QJSValue(script), box});
+            QVERIFY(!callRes.isError());
+            QTRY_VERIFY_WITH_TIMEOUT(box.property(QStringLiteral("done")).toBool(), 5000);
+            *resultOut = box.property(QStringLiteral("result")).toVariant();
+        };
+
+        // Wait briefly for the same-origin iframe to finish loading and appear in pageAgentStep snapshot.
+        QVariant snapVar;
+        QVariantMap snap;
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            runRichJs(restoredWorkspace.pageScript(), &snapVar);
+            snap = snapVar.toMap();
+            return snap.value(QStringLiteral("text")).toString().contains(QStringLiteral("CS-101 Midterm Exam"));
+        })(), 5000);
+
+        const QString snapId = snap.value(QStringLiteral("id")).toString();
+        const QVariantList richControls = snap.value(QStringLiteral("controls")).toList();
+        auto findControlId = [&](const QString &kind, const QString &label) -> int {
+            for (const QVariant &entry : richControls) {
+                const QVariantMap map = entry.toMap();
+                if (map.value(QStringLiteral("kind")).toString() == kind
+                    && map.value(QStringLiteral("label")).toString() == label) {
+                    return map.value(QStringLiteral("id")).toInt();
+                }
+            }
+            return -1;
+        };
+        const int priceId = findControlId(QStringLiteral("type"), QStringLiteral("Max price"));
+        const int dateId = findControlId(QStringLiteral("type"), QStringLiteral("Event date"));
+        const int notesId = findControlId(QStringLiteral("type"), QStringLiteral("Event notes"));
+        const int ramId = findControlId(QStringLiteral("click"), QStringLiteral("32GB RAM"));
+        const int frameBtnId = findControlId(QStringLiteral("click"), QStringLiteral("View submission"));
+        QVERIFY(priceId > 0);
+        QVERIFY(dateId > 0);
+        QVERIFY(notesId > 0);
+        QVERIFY(ramId > 0);
+        QVERIFY(frameBtnId > 0);
+
+        // Execute type on number, date, and contenteditable, click on ARIA checkbox, and press_key Enter.
+        QVariant stepOut;
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("type")}, {QStringLiteral("target"), priceId}, {QStringLiteral("value"), QStringLiteral("1400")}}, snapId), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("type")}, {QStringLiteral("target"), dateId}, {QStringLiteral("value"), QStringLiteral("2026-05-14")}}, snapId), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("type")}, {QStringLiteral("target"), notesId}, {QStringLiteral("value"), QStringLiteral("Bring calculator")}}, snapId), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("click")}, {QStringLiteral("target"), ramId}}, snapId), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+        runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("press_key")}, {QStringLiteral("target"), priceId}, {QStringLiteral("value"), QStringLiteral("Enter")}}, snapId), &stepOut);
+        QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
+
+        // Re-inspect and confirm values & ARIA state persisted in the live DOM.
+        runRichJs(restoredWorkspace.pageScript(), &snapVar);
+        const QVariantMap afterSnap = snapVar.toMap();
+        QVERIFY(afterSnap.value(QStringLiteral("text")).toString().contains(QStringLiteral("Enter")));
+        bool sawPrice = false, sawDate = false, sawNotes = false, sawRamChecked = false;
+        for (const QVariant &entry : afterSnap.value(QStringLiteral("controls")).toList()) {
+            const QVariantMap map = entry.toMap();
+            const QString label = map.value(QStringLiteral("label")).toString();
+            if (label == QStringLiteral("Max price") && map.value(QStringLiteral("value")).toString() == QStringLiteral("1400"))
+                sawPrice = true;
+            if (label == QStringLiteral("Event date") && map.value(QStringLiteral("value")).toString() == QStringLiteral("2026-05-14"))
+                sawDate = true;
+            if (label == QStringLiteral("Event notes") && map.value(QStringLiteral("value")).toString() == QStringLiteral("Bring calculator"))
+                sawNotes = true;
+            if (label == QStringLiteral("32GB RAM") && map.value(QStringLiteral("checked")).toBool())
+                sawRamChecked = true;
+        }
+        QVERIFY(sawPrice);
+        QVERIFY(sawDate);
+        QVERIFY(sawNotes);
+        QVERIFY(sawRamChecked);
+
+        // Verify Collected items card and Export .ics button render when TaskScratchpad has items for the active chat.
+        const QString companionChatId = restoredCompanion->property("chatId").toString();
+        const QVariantMap addedDeal = taskScratchpad.addItemFromJson(
+            companionChatId.isEmpty() ? QStringLiteral("active") : companionChatId,
+            QStringLiteral("{\"title\":\"CS-101 Midterm Exam\",\"category\":\"event\",\"fields\":{\"date\":\"2026-05-14\",\"startTime\":\"09:00\"}}"));
+        QVERIFY(addedDeal.value(QStringLiteral("ok")).toBool());
+        auto *collectedCard = item(restoredWindow->contentItem(), "collectedItemsCard");
+        QTRY_VERIFY(collectedCard && collectedCard->isVisible());
+        auto *exportIcsBtn = item(collectedCard, "exportCollectedIcs");
+        QTRY_VERIFY(exportIcsBtn && exportIcsBtn->isVisible());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

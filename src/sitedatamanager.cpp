@@ -33,7 +33,7 @@ struct ScopeAllowlist {
 
 const QHash<QString, ScopeAllowlist> &resetAllowlist() {
     static const QHash<QString, ScopeAllowlist> kMap{
-        {QStringLiteral("chats"), {{QStringLiteral("chats.ini")}, {}}},
+        {QStringLiteral("chats"), {{QStringLiteral("chats.ini"), QStringLiteral("scratchpad.ini")}, {}}},
         {QStringLiteral("meetings"), {{}, {QStringLiteral("meetings")}}},
         {QStringLiteral("reports"), {{QStringLiteral("reports.ini")}, {QStringLiteral("reports")}}},
         {QStringLiteral("settings"), {{QStringLiteral("settings.ini")}, {}}},
@@ -238,7 +238,7 @@ QVariantMap SiteDataManager::storageSummary(const QString &profileDir) const {
             if (name == QStringLiteral("waypoint.lock"))
                 continue;
 
-            if (name == QStringLiteral("chats.ini")) {
+            if (name == QStringLiteral("chats.ini") || name == QStringLiteral("scratchpad.ini")) {
                 accumulatePath(entry.filePath(), &chats);
             } else if (name == QStringLiteral("meetings")) {
                 accumulatePath(entry.filePath(), &meetings);
