@@ -31,6 +31,12 @@ Describe the outcome and press **Enter** or **Send**. In the default **Auto** mo
 
 Open a saved report to copy it, export Markdown or PDF to Downloads, or continue the conversation that produced it. The report search includes the body. The companion menu can also export the latest reply directly. PDFs render report text, headings, lists, and tables locally.
 
+## See Codex token usage
+
+Open **Library → Codex usage** or visit `waypoint://settings/usage`. The view shows input, cached input, output, and model calls for the last 7 or 30 days. It groups calls by chat, page actions, delegated browsing, public research, routines, and meeting notes.
+
+Choose **This chat’s usage** in the companion menu to see the selected conversation’s counts. A delegated plan, its workers, and its final report can each contribute calls. Waypoint reads the counts reported by Codex and stores them locally. Logging starts with this version, and private windows skip it. The provider’s account view manages plan balances and rate limits. [Codex usage events](https://learn.chatgpt.com/docs/non-interactive-mode#make-output-machine-readable)
+
 ## Save memory and skills
 
 Open **Library → Memory** or go to `waypoint://settings/memory`. Use **All companions** for facts you want to reuse across a profile, or choose a named companion for its own notes. Edit or clear the text and choose **Save memory**. You can also select text in a companion reply and choose **Save selected text to memory** from the companion menu to review it in the editor.
@@ -135,6 +141,8 @@ Set `WAYPOINT_LIVE_PLAN_REVISION=1` to first revise the delegated plan through s
 Set `WAYPOINT_LIVE_MENTIONS=1` to check a signed-in Codex answer that uses a mentioned tab and a mentioned chat while a different tab stays open.
 
 Set `WAYPOINT_LIVE_AUTO=1` to verify that the default composer chooses a delegated plan and returns prices and source links after approval on an authenticated local catalog fixture.
+
+Set `WAYPOINT_LIVE_TOKEN_USAGE=1` to check the token counts reported for that signed-in plan, its workers, and its synthesis.
 
 The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
 

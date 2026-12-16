@@ -71,6 +71,16 @@ ApplicationWindow {
             skillsPane.edit(draft)
     }
 
+    function openUsage(chatId = "") {
+        if (privateWindow)
+            return
+        libraryMode = "usage"
+        librarySection.currentIndex = librarySection.indexOfValue("usage")
+        selectedReport = null
+        usagePane.showFor(chatId)
+        libraryVisible = true
+    }
+
     function useSkill(entry) {
         if (!privateWindow && companion.loadWorkflow(entry)) {
             companionVisible = true
@@ -741,6 +751,10 @@ ApplicationWindow {
             openMemory()
             return
         }
+        if (address === "waypoint://settings/usage") {
+            openUsage()
+            return
+        }
         if (address === "waypoint://skills") {
             openSkills()
             return
@@ -1271,7 +1285,8 @@ ApplicationWindow {
                             ].filter(entry => !win.privateWindow || entry.key !== "workflows").concat(win.privateWindow ? [] : [
                                 { label: qsTr("Chats"), key: "chats" },
                                 { label: qsTr("Site permissions"), key: "permissions" },
-                                { label: qsTr("Memory"), key: "memory" }
+                                { label: qsTr("Memory"), key: "memory" },
+                                { label: qsTr("Codex usage"), key: "usage" }
                             ])
                             textRole: "label"
                             valueRole: "key"
@@ -1284,6 +1299,8 @@ ApplicationWindow {
                                     memoryPane.open()
                                 if (currentValue === "workflows")
                                     skillsPane.reset()
+                                if (currentValue === "usage")
+                                    usagePane.showFor("")
                             }
                         }
                         Item { Layout.fillWidth: true }
@@ -1332,6 +1349,14 @@ ApplicationWindow {
                         scopes: win.knowledgeScopes
                         shell: win
                     }
+                    UsagePane {
+                        id: usagePane
+                        objectName: "tokenUsagePane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !win.privateWindow && win.libraryMode === "usage"
+                        shell: win
+                    }
                     DownloadsPane {
                         id: downloadsPane
                         objectName: "downloadsPane"
@@ -1378,7 +1403,7 @@ ApplicationWindow {
                         id: libraryFilter
                         objectName: "libraryFilter"
                         visible: !win.selectedReport &&
-                            !["routines", "meetings", "chats", "downloads", "permissions", "workflows", "memory"].includes(win.libraryMode)
+                            !["routines", "meetings", "chats", "downloads", "permissions", "workflows", "memory", "usage"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }

@@ -32,7 +32,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
     app.setApplicationName("waypoint");
-    app.setApplicationVersion("0.11.0");
+    app.setApplicationVersion("0.11.1");
 
     QCommandLineParser arguments;
     arguments.setApplicationDescription("Waypoint web browser and Codex companion");
@@ -79,6 +79,10 @@ int main(int argc, char *argv[]) {
     Backend backend;
     ResearchGroup researchGroup;
     Workspace workspace(profileDirectory + "/workspace.ini");
+    if (!privateWindow) {
+        QObject::connect(&backend, &Backend::tokenUsage, &workspace, &Workspace::recordTokenUsage);
+        QObject::connect(&researchGroup, &ResearchGroup::tokenUsage, &workspace, &Workspace::recordTokenUsage);
+    }
     DocumentAttachments documentAttachments(workspace);
     PortalFilePicker filePicker;
     PortalFilePicker downloadPicker;

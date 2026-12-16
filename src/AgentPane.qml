@@ -735,7 +735,7 @@ Rectangle {
             phase = "research"
             snapshot = data
             status = qsTr("Researching primary and independent sources…")
-            researchGroup.start(goal, previousTurns(), runInstructions)
+            researchGroup.start(goal, previousTurns(), runInstructions, chatId)
             return
         }
         phase = "thinking"
@@ -745,6 +745,7 @@ Rectangle {
         status = automatic ? qsTr("Considering the request…") : qsTr("Waiting for Codex…")
         backend.askWithContext({
             question: goal,
+            usage_chat: chatId,
             browser_role: automatic ? "auto" : "",
             operate_tab: mode === "operate",
             result_table: mode !== "operate",
@@ -955,6 +956,8 @@ Rectangle {
             backend.askWithContext({
                 question: ("Synthesize the supplied research reports for this task. "
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
+                usage_chat: pane.chatId,
+                usage_category: "research",
                 sources: [...reports, ...pane.runSources],
                 result_table: true,
                 page: pane.snapshot?.url || "",
@@ -1087,6 +1090,13 @@ Rectangle {
                                 ? modePicker.currentValue : pane.requestMode),
                             scope: workspace.selectedCompanion
                         })
+                    }
+                    MenuItem {
+                        objectName: "openChatTokenUsage"
+                        text: qsTr("This chat’s usage")
+                        visible: !shell.privateWindow
+                        enabled: Boolean(pane.chatId)
+                        onTriggered: shell.openUsage(pane.chatId)
                     }
                 }
             }

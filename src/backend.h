@@ -43,6 +43,7 @@ public:
 signals:
     void changed();
     void completed();
+    void tokenUsage(const QString &category, const QString &chatId, const QVariantMap &usage);
 
 private:
     QTemporaryDir directory;
@@ -61,4 +62,10 @@ private:
     bool restrictTableSources = false;
     bool validReply = false;
     bool cancelled = false;
+    QString usageCategory;
+    QString usageChat;
+    QByteArray eventLine;
+    QJsonObject reportedUsage;
+    bool discardEventLine = false;
+    void readEvents();
 };

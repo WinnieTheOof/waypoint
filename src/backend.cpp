@@ -72,6 +72,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     timeout.setInterval(120000);
     connect(&timeout, &QTimer::timeout, &process, &QProcess::kill);
     connect(&process, &QProcess::stateChanged, this, &Backend::changed);
+    connect(&process, &QProcess::readyReadStandardOutput, this, &Backend::readEvents);
     connect(&process, &QProcess::started, this, [this] {
         process.write(pendingPrompt);
         pendingPrompt.clear();
@@ -88,6 +89,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     });
     connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         timeout.stop();
+        readEvents();
         QFile output(directory.filePath("reply.json"));
         if (cancelled) {
             response = tr("Stopped.");
@@ -124,9 +126,50 @@ Backend::Backend(QObject *parent) : QObject(parent) {
             if (!validReply)
                 response = tr("Codex returned an unreadable reply.");
         }
+        if (!reportedUsage.isEmpty()) {
+            auto category = usageCategory;
+            if (category == "auto") {
+                if (responseRoute == "operate")
+                    category = "browser";
+                else if (responseRoute == "delegate")
+                    category = "delegated";
+                else if (responseRoute == "research")
+                    category = "research";
+                else
+                    category = "chat";
+            }
+            emit tokenUsage(category, usageChat, reportedUsage.toVariantMap());
+        }
         emit changed();
         emit completed();
     });
+}
+
+void Backend::readEvents() {
+    const auto data = process.readAllStandardOutput();
+    constexpr qsizetype maxLineSize = 65536;
+    qsizetype offset = 0;
+    while (offset < data.size()) {
+        const auto newline = data.indexOf('\n', offset);
+        const auto end = newline < 0 ? data.size() : newline;
+        if (!discardEventLine) {
+            if (eventLine.size() + end - offset <= maxLineSize) {
+                eventLine.append(data.constData() + offset, end - offset);
+                if (newline >= 0) {
+                    const auto event = QJsonDocument::fromJson(eventLine).object();
+                    if (event.value("type") == "turn.completed")
+                        reportedUsage = event.value("usage").toObject();
+                }
+            } else {
+                discardEventLine = true;
+            }
+        }
+        if (newline < 0)
+            break;
+        eventLine.clear();
+        discardEventLine = false;
+        offset = end + 1;
+    }
 }
 
 QUrl Backend::address(const QString &input) {
@@ -321,7 +364,6 @@ void Backend::askWithContext(const QJsonObject &request) {
     environment.remove("CODEX_API_KEY");
     process.setProcessEnvironment(environment);
     process.setWorkingDirectory(directory.path());
-    process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());
     cancelled = false;
     validReply = false;
@@ -330,10 +372,27 @@ void Backend::askWithContext(const QJsonObject &request) {
     pageAction = {};
     browserAssignments = {};
     responseRoute.clear();
+    usageCategory = request.value("usage_category").toString();
+    if (usageCategory.isEmpty()) {
+        if (automatic)
+            usageCategory = "auto";
+        else if (browserRole == "plan" || browserRole == "worker")
+            usageCategory = "delegated";
+        else if (research)
+            usageCategory = "research";
+        else if (request.value("operate_tab").toBool())
+            usageCategory = "browser";
+        else
+            usageCategory = "chat";
+    }
+    usageChat = request.value("usage_chat").toString();
+    eventLine.clear();
+    discardEventLine = false;
+    reportedUsage = {};
     response.clear();
     pendingPrompt = prompt;
     timeout.start(research ? 240000 : 120000);
-    process.start("codex", {"exec", "--ephemeral", "--ignore-user-config",
+    process.start("codex", {"exec", "--ephemeral", "--ignore-user-config", "--json",
                            "--skip-git-repo-check", "--sandbox", "read-only",
                            "--disable", "shell_tool", "--disable", "plugins",
                            "-c", research ? "web_search=\"live\"" : "web_search=\"disabled\"", "--output-schema", schema.fileName(),

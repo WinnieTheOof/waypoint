@@ -4,6 +4,7 @@ import Waypoint.Native
 Item {
     id: worker
     required property var shell
+    required property string chatId
     required property var assignment
     visible: false
 
@@ -199,6 +200,7 @@ Item {
             model.askWithContext({
                 question: assignment.objective,
                 browser_role: "worker",
+                usage_chat: chatId,
                 browser_state: {
                     page: data.page,
                     text: data.text,
@@ -226,6 +228,10 @@ Item {
 
     CodexBackend {
         id: model
+        onTokenUsage: (category, ownerId, usage) => {
+            if (!worker.shell.privateWindow)
+                workspace.recordTokenUsage(category, ownerId, usage)
+        }
         onCompleted: {
             if (worker.phase !== "thinking")
                 return

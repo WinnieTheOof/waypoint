@@ -319,6 +319,59 @@ private slots:
         QTRY_COMPARE(backend.answer(), QString("Used all five sources."));
     }
 
+    void reportsCodexTokensAndPersistsOnlyCounts() {
+        QTemporaryDir directory;
+        const auto codex = directory.filePath("codex");
+        QVERIFY(write(codex,
+            "#!/usr/bin/env python3\n"
+            "import json, sys, time\n"
+            "from pathlib import Path\n"
+            "assert '--json' in sys.argv\n"
+            "sys.stdin.read()\n"
+            "print(json.dumps(dict(type='item.completed', text='fixture-private-event' * 6000)), flush=True)\n"
+            "sys.stdout.write('{\"type\":\"turn.completed\",')\n"
+            "sys.stdout.flush()\n"
+            "time.sleep(0.05)\n"
+            "print('\"usage\":{\"input_tokens\":100,\"cached_input_tokens\":40,\"output_tokens\":12}}', flush=True)\n"
+            "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "output.write_text(json.dumps({'answer':'Counted the fixture turn.'}))\n"));
+        QVERIFY(QFile::setPermissions(codex, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto originalPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", originalPath); });
+        qputenv("PATH", directory.path().toUtf8() + ":" + originalPath);
+
+        const auto settingsPath = directory.filePath("workspace.ini");
+        Workspace workspace(settingsPath);
+        const auto chat = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        Backend backend;
+        QSignalSpy usage(&backend, &Backend::tokenUsage);
+        connect(&backend, &Backend::tokenUsage, &workspace, &Workspace::recordTokenUsage);
+        backend.askWithContext({{"question", "Report the fixture"}, {"usage_chat", chat}, {"browser_role", "worker"}});
+        QTRY_COMPARE(backend.answer(), QString("Counted the fixture turn."));
+        QCOMPARE(usage.size(), 1);
+        QCOMPARE(usage.first().first().toString(), QString("delegated"));
+        QCOMPARE(usage.first().at(1).toString(), chat);
+
+        workspace.recordTokenUsage("research", QUuid::createUuid().toString(QUuid::WithoutBraces),
+                                   {{"input_tokens", 51}, {"cached_input_tokens", 60}, {"output_tokens", 9}});
+        workspace.recordTokenUsage("research", chat, {{"input_tokens", -1}, {"output_tokens", 3}});
+        Workspace restored(settingsPath);
+        const auto profile = restored.tokenUsage(7);
+        const auto totals = profile.value("totals").toMap();
+        QCOMPARE(totals.value("input").toLongLong(), 151);
+        QCOMPARE(totals.value("output").toLongLong(), 21);
+        QCOMPARE(totals.value("calls").toLongLong(), 2);
+        QCOMPARE(totals.value("cached").toLongLong(), 91);
+        QCOMPARE(profile.value("categories").toList().size(), 2);
+        QCOMPARE(profile.value("days").toList().size(), 7);
+        QCOMPARE(restored.tokenUsage(30, chat).value("totals").toMap().value("input").toLongLong(), 100);
+        Workspace other(directory.filePath("another-profile.ini"));
+        QVERIFY(other.tokenUsage(7).value("totals").toMap().isEmpty());
+        QFile saved(settingsPath);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QVERIFY(!saved.readAll().contains("fixture-private-event"));
+    }
+
     void workspaceRestoresLibraryAndSession() {
         QTemporaryDir directory;
         const auto path = directory.filePath("workspace.ini");
@@ -1092,6 +1145,8 @@ private slots:
         ResearchGroup researchGroup;
 
         Workspace workspace(dir.filePath("workspace.ini"));
+        connect(&backend, &Backend::tokenUsage, &workspace, &Workspace::recordTokenUsage);
+        connect(&researchGroup, &ResearchGroup::tokenUsage, &workspace, &Workspace::recordTokenUsage);
         DocumentAttachments documentAttachments(workspace);
         TestFilePicker filePicker;
         TestFilePicker downloadPicker;
@@ -1243,6 +1298,7 @@ private slots:
             "    if question == 'What did Alpha cost?':\n"
             "        assert json.loads(input['previous_turns'])[-1]['text'] == 'Alpha is 79 EUR.'\n"
             "        reply['answer'] = 'Alpha cost 79 EUR.'\n"
+            "        print(json.dumps(dict(type='turn.completed', usage=dict(input_tokens=100, cached_input_tokens=40, output_tokens=10))))\n"
             "    elif question == 'Answer without visible pages':\n"
             "        assert not input['page_text'] and not input['page_url'] and not input['sources']\n"
             "        reply['answer'] = 'Visible pages excluded.'\n"
@@ -1787,7 +1843,8 @@ private slots:
                                   QString("Both member prices verified."), 12000);
         QCOMPARE(window->property("tabCount").toInt(), 6);
         modePicker->setProperty("currentIndex", 0);
-        const bool verifyAuto = qEnvironmentVariableIsSet("WAYPOINT_LIVE_AUTO");
+        const bool verifyUsage = qEnvironmentVariableIsSet("WAYPOINT_LIVE_TOKEN_USAGE");
+        const bool verifyAuto = verifyUsage || qEnvironmentVariableIsSet("WAYPOINT_LIVE_AUTO");
         if (verifyAuto || qEnvironmentVariableIsSet("WAYPOINT_LIVE_SIGNED_IN_TABS")) {
             qputenv("PATH", savedPath);
             QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
@@ -1834,6 +1891,12 @@ private slots:
             qInfo("Signed-in Codex compared both authenticated product pages.");
             if (verifyAuto)
                 qInfo("The composer selected delegation from the request and waited for plan review.");
+            if (verifyUsage) {
+                const auto stats = workspace.tokenUsage(7, liveChat.value("id").toString()).value("totals").toMap();
+                QVERIFY(stats.value("input").toLongLong() > 0 && stats.value("output").toLongLong() > 0);
+                QVERIFY(stats.value("calls").toLongLong() >= 4);
+                qInfo("Signed-in Codex reported token usage for the plan, workers and synthesis in the same chat.");
+            }
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
         if (qEnvironmentVariableIsSet("WAYPOINT_LIVE_DELEGATION")) {
@@ -2886,6 +2949,24 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(privateCompanion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(privateCompanion->property("resultText").toString(),
                                   QString("Memory was left out."), 12000);
+
+        const QVariant usageAddress("waypoint://settings/usage");
+        QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, usageAddress)));
+        auto *privateUsage = item(privateWindow->contentItem(), "tokenUsagePane");
+        QVERIFY(privateUsage && !privateUsage->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, usageAddress)));
+        auto *usagePane = item(restoredWindow->contentItem(), "tokenUsagePane");
+        QTRY_VERIFY(usagePane && usagePane->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openUsage", Q_ARG(QVariant, QVariant(savedChat))));
+        QCOMPARE(usagePane->property("chatId").toString(), savedChat);
+        QQuickItem *inputUsage = nullptr;
+        QTRY_VERIFY((inputUsage = item(usagePane, "tokenUsage-input")) && inputUsage->isVisible());
+        const auto chatTokens = restoredWorkspace.tokenUsage(7, savedChat).value("totals").toMap().value("input").toLongLong();
+        QVERIFY(chatTokens >= 100);
+        QCOMPARE(inputUsage->property("text").toString(), QLocale().toString(chatTokens));
+        auto *profileUsage = item(usagePane, "showProfileTokenUsage");
+        QVERIFY(profileUsage && profileUsage->isVisible() && QMetaObject::invokeMethod(profileUsage, "click"));
+        QVERIFY(usagePane->property("chatId").toString().isEmpty());
 
         const QUrl permissionSite("https://example.com");
         const auto location = static_cast<int>(QWebEnginePermission::PermissionType::Geolocation);

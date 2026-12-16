@@ -13,13 +13,15 @@ public:
     bool busy() const { return running || primary.busy() || independent.busy(); }
     int completedCount() const { return int(primaryDone) + int(independentDone); }
 
-    Q_INVOKABLE void start(const QString &question, const QString &previousTurns = {}, const QString &instructions = {});
+    Q_INVOKABLE void start(const QString &question, const QString &previousTurns = {},
+                           const QString &instructions = {}, const QString &chatId = {});
     Q_INVOKABLE void stop();
 
 signals:
     void changed();
     void ready(const QJsonArray &reports);
     void failed(const QString &message);
+    void tokenUsage(const QString &category, const QString &chatId, const QVariantMap &usage);
 
 private:
     Backend primary;

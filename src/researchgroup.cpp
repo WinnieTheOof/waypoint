@@ -5,6 +5,8 @@
 ResearchGroup::ResearchGroup(QObject *parent) : QObject(parent) {
     connect(&primary, &Backend::changed, this, &ResearchGroup::changed);
     connect(&independent, &Backend::changed, this, &ResearchGroup::changed);
+    connect(&primary, &Backend::tokenUsage, this, &ResearchGroup::tokenUsage);
+    connect(&independent, &Backend::tokenUsage, this, &ResearchGroup::tokenUsage);
     connect(&primary, &Backend::completed, this, [this] {
         primaryDone = true;
         finishIfReady();
@@ -15,7 +17,8 @@ ResearchGroup::ResearchGroup(QObject *parent) : QObject(parent) {
     });
 }
 
-void ResearchGroup::start(const QString &question, const QString &previousTurns, const QString &instructions) {
+void ResearchGroup::start(const QString &question, const QString &previousTurns, const QString &instructions,
+                          const QString &chatId) {
     if (busy() || question.trimmed().isEmpty())
         return;
     running = true;
@@ -26,6 +29,7 @@ void ResearchGroup::start(const QString &question, const QString &previousTurns,
                      "Report direct links and information unavailable to the public.\n\n" + question},
         {"previous_turns", previousTurns},
         {"user_instructions", instructions},
+        {"usage_chat", chatId},
         {"research", true}
     });
     independent.askWithContext({
@@ -33,6 +37,7 @@ void ResearchGroup::start(const QString &question, const QString &previousTurns,
                      "coverage gaps and relevant alternatives. Give direct links.\n\n" + question},
         {"previous_turns", previousTurns},
         {"user_instructions", instructions},
+        {"usage_chat", chatId},
         {"research", true}
     });
 }

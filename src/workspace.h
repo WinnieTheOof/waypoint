@@ -90,6 +90,8 @@ public:
     Q_INVOKABLE bool canRememberSitePermission(int type) const;
     Q_INVOKABLE QString sitePermission(const QUrl &origin, int type) const;
     Q_INVOKABLE bool setSitePermission(const QUrl &origin, int type, const QString &decision);
+    Q_INVOKABLE QVariantMap tokenUsage(int days, const QString &chatId = {}) const;
+    Q_INVOKABLE void recordTokenUsage(const QString &category, const QString &chatId, const QVariantMap &usage);
     Q_INVOKABLE void copy(const QString &text) const;
 signals:
     void changed();
@@ -98,6 +100,7 @@ signals:
     void downloadPreferencesChanged();
     void downloadHistoryChanged();
     void sitePermissionsChanged();
+    void tokenUsageChanged();
 private:
     QSettings settings;
     bool hasCompanion(const QString &name) const;

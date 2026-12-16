@@ -41,6 +41,11 @@ RoutineScheduler::RoutineScheduler(Workspace &store, const QString &path, bool a
     });
 
     if (enabled) {
+        const auto recordUsage = [this](const QString &, const QString &, const QVariantMap &usage) {
+            workspace.recordTokenUsage("routine", {}, usage);
+        };
+        connect(&research, &ResearchGroup::tokenUsage, this, recordUsage);
+        connect(&synthesis, &Backend::tokenUsage, this, recordUsage);
         entries = settings.value("routines").toList();
         bool interrupted = false;
         for (auto &entry : entries) {

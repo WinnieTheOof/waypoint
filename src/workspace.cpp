@@ -39,6 +39,14 @@ QUrl permissionOrigin(const QUrl &url) {
         origin.setPort(-1);
     return origin;
 }
+
+const QStringList usageCategories{"chat", "browser", "delegated", "research", "routine", "meeting"};
+const QStringList usageCounters{"input", "cached", "output", "calls"};
+
+void addUsage(QVariantMap &total, const QVariantMap &usage) {
+    for (const auto &key : usageCounters)
+        total[key] = total.value(key).toLongLong() + usage.value(key).toLongLong();
+}
 }
 
 Workspace::Workspace(const QString &settingsPath, QObject *parent)
@@ -733,6 +741,74 @@ QString Workspace::exportTable(const QVariantMap &table) const {
 
 void Workspace::copy(const QString &text) const {
     QGuiApplication::clipboard()->setText(text);
+}
+
+void Workspace::recordTokenUsage(const QString &category, const QString &chatId, const QVariantMap &usage) {
+    constexpr qint64 maxReportedTokens = 1000000000;
+    const auto input = usage.value("input_tokens", -1).toLongLong();
+    const auto output = usage.value("output_tokens", -1).toLongLong();
+    if (!usageCategories.contains(category) || input < 0 || output < 0 || (input == 0 && output == 0)
+        || input > maxReportedTokens || output > maxReportedTokens)
+        return;
+    const auto cached = std::clamp<qint64>(usage.value("cached_input_tokens").toLongLong(), 0, input);
+    const QVariantMap counts{{"input", input}, {"cached", cached}, {"output", output}, {"calls", 1}};
+    const auto now = QDate::currentDate();
+    const auto date = now.toString(Qt::ISODate);
+    settings.beginGroup("tokenUsage");
+    auto daily = settings.value(date).toMap();
+    auto profile = daily.value("profile").toMap();
+    auto group = profile.value(category).toMap();
+    addUsage(group, counts);
+    profile[category] = group;
+    daily["profile"] = profile;
+    if (const auto id = QUuid::fromString(chatId); !id.isNull()) {
+        auto chats = daily.value("chats").toMap();
+        const auto key = id.toString(QUuid::WithoutBraces);
+        auto chat = chats.value(key).toMap();
+        auto chatGroup = chat.value(category).toMap();
+        addUsage(chatGroup, counts);
+        chat[category] = chatGroup;
+        chats[key] = chat;
+        daily["chats"] = chats;
+    }
+    settings.setValue(date, daily);
+    const auto cutoff = now.addDays(-29).toString(Qt::ISODate);
+    for (const auto &day : settings.childKeys())
+        if (day < cutoff)
+            settings.remove(day);
+    settings.endGroup();
+    settings.sync();
+    emit tokenUsageChanged();
+}
+
+QVariantMap Workspace::tokenUsage(int days, const QString &chatId) const {
+    const auto today = QDate::currentDate();
+    QVariantMap totals;
+    QMap<QString, QVariantMap> categories;
+    QVariantList daily;
+    for (int offset = std::clamp(days, 1, 30) - 1; offset >= 0; --offset) {
+        const auto date = today.addDays(-offset).toString(Qt::ISODate);
+        const auto entry = settings.value("tokenUsage/" + date).toMap();
+        const auto groups = chatId.isEmpty() ? entry.value("profile").toMap() :
+            entry.value("chats").toMap().value(chatId).toMap();
+        QVariantMap day{{"date", date}};
+        for (auto group = groups.cbegin(); group != groups.cend(); ++group) {
+            const auto counts = group.value().toMap();
+            addUsage(totals, counts);
+            addUsage(day, counts);
+            addUsage(categories[group.key()], counts);
+        }
+        daily.append(day);
+    }
+    QVariantList breakdown;
+    for (const auto &category : usageCategories) {
+        if (!categories.contains(category))
+            continue;
+        auto stats = categories.value(category);
+        stats["category"] = category;
+        breakdown.append(stats);
+    }
+    return {{"totals", totals}, {"categories", breakdown}, {"days", daily}};
 }
 
 void Workspace::remember(const QString &key, const QVariantMap &entry, int maximum) {

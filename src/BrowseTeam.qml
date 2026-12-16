@@ -55,6 +55,7 @@ Item {
         coordinator.askWithContext({
             question: goal,
             browser_role: "plan",
+            usage_chat: chatId,
             user_instructions: instructions,
             user_memory: memoryContext,
             previous_turns: previousTurns,
@@ -132,6 +133,7 @@ Item {
         coordinator.askWithContext({
             question: revision,
             browser_role: "plan",
+            usage_chat: chatId,
             browser_state: { plan_revision: true, goal, overview: summary,
                 assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective, url: entry.url })) },
             user_instructions: instructions,
@@ -249,6 +251,8 @@ Item {
             question: "Compare the supplied browser worker findings for this goal and the reviewed plan. Cite pages that were "
                 + "actually visited. Separate confirmed findings from unknowns and identify failed research.\n\n"
                 + goal,
+            usage_category: "delegated",
+            usage_chat: chatId,
             browser_state: { reviewed_plan: summary,
                 assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective })) },
             user_instructions: instructions,
@@ -262,6 +266,10 @@ Item {
 
     CodexBackend {
         id: coordinator
+        onTokenUsage: (category, ownerId, usage) => {
+            if (!team.shell.privateWindow)
+                workspace.recordTokenUsage(category, ownerId, usage)
+        }
         onCompleted: {
             if (team.phase === "revising") {
                 if (!coordinator.succeeded || !team.replacePlan(coordinator.answer, Array.from(coordinator.assignments))) {
@@ -292,6 +300,7 @@ Item {
             required property var modelData
             required property int index
             shell: team.shell
+            chatId: team.chatId
             assignment: modelData
             onPhaseChanged: team.refreshProgress()
             onStatusChanged: team.refreshProgress()

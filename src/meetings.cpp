@@ -106,6 +106,9 @@ Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObj
     });
 
     if (enabled) {
+        connect(&summaryBackend, &Backend::tokenUsage, this, [this](const QString &, const QString &, const QVariantMap &usage) {
+            workspace.recordTokenUsage("meeting", {}, usage);
+        });
         records = settings.value("records").toList();
         bool repaired = false;
         for (auto &entry : records) {
