@@ -380,8 +380,9 @@ QString TaskScratchpad::buildIcs(const QString &chatId, const QString &calendarN
         const QString url = item.value(QStringLiteral("url")).toString();
         const QString location = fields.value(QStringLiteral("location")).toString();
         const QString course = fields.value(QStringLiteral("course")).toString();
-        const QString notes = fields.value(QStringLiteral("description")).toString(
-            fields.value(QStringLiteral("notes")).toString());
+        QString notes = fields.value(QStringLiteral("description")).toString();
+        if (notes.isEmpty())
+            notes = fields.value(QStringLiteral("notes")).toString();
 
         QStringList descParts;
         if (!course.isEmpty())
@@ -547,8 +548,10 @@ QUrl TaskScratchpad::googleCalendarEventUrl(const QVariantMap &item) const {
     QStringList details;
     if (const QString course = fields.value(QStringLiteral("course")).toString(); !course.isEmpty())
         details << QStringLiteral("Course: ") + course;
-    if (const QString desc = fields.value(QStringLiteral("description")).toString(
-            fields.value(QStringLiteral("notes")).toString()); !desc.isEmpty())
+    QString desc = fields.value(QStringLiteral("description")).toString();
+    if (desc.isEmpty())
+        desc = fields.value(QStringLiteral("notes")).toString();
+    if (!desc.isEmpty())
         details << desc;
     if (const QString srcUrl = sanitizeWebUrl(item.value(QStringLiteral("url")).toString()); !srcUrl.isEmpty())
         details << srcUrl;
