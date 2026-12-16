@@ -570,3 +570,38 @@ void Meetings::remove(const QString &id) {
     saveRecords();
     setPhase("idle", tr("Meeting removed."));
 }
+
+void Meetings::reset() {
+    cancelWork();
+    stopTimeout.stop();
+    clock.stop();
+    if (process.state() != QProcess::NotRunning) {
+        cancelled = true;
+        process.kill();
+    }
+    summaryBackend.stop();
+    records.clear();
+    selected.clear();
+    parts.clear();
+    partFile.clear();
+    dictationId.clear();
+    pendingStop.clear();
+    elapsedSeconds = 0;
+    cancelled = false;
+    mergingSummary = false;
+    summaryParts.clear();
+    summaryNotes = QJsonArray();
+    phase = "idle";
+    message.clear();
+    if (enabled) {
+        const QString path = settings.fileName();
+        settings.clear();
+        settings.sync();
+        if (!path.isEmpty())
+            QFile::remove(path);
+        if (!root.isEmpty() && QFileInfo::exists(root) && !QFileInfo(root).isSymLink())
+            QDir(root).removeRecursively();
+    }
+    emit changed();
+    emit elapsedChanged();
+}

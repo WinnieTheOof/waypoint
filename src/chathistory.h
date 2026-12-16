@@ -36,6 +36,7 @@ public:
     Q_INVOKABLE bool markRoutine(const QString &id, const QString &routineId = {});
     Q_INVOKABLE QStringList companions() const;
     Q_INVOKABLE bool remove(const QString &id);
+    Q_INVOKABLE void reset();
 
 signals:
     void changed();

@@ -1515,6 +1515,21 @@ ApplicationWindow {
                             if (options.downloadHistory && !win.privateWindow)
                                 workspace.clearDownloadHistory()
                         }
+                        onLocalResetCompleted: function(result) {
+                            if (!result || !result.ok)
+                                return
+                            const scopes = result.resetScopes || []
+                            const removed = result.removedPaths || []
+                            if (scopes.indexOf("chats") >= 0)
+                                companion.clearActiveChatAfterReset()
+                            if (scopes.indexOf("reports") >= 0 || scopes.indexOf("workspace") >= 0)
+                                win.selectedReport = null
+                            if ((scopes.indexOf("cache") >= 0 || removed.indexOf("cache") >= 0
+                                        || privacyPane.selectedResetScopes().cache)
+                                    && typeof siteDataManager !== "undefined" && siteDataManager) {
+                                siteDataManager.clearWebEngineData(regularProfile, true, false, false)
+                            }
+                        }
                         onStatusChanged: function(message) { win.browserStatus = message }
                     }
                     Label {

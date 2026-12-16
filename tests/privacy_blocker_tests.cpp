@@ -1,15 +1,25 @@
+#include "browsersettings.h"
+#include "chathistory.h"
+#include "companionextras.h"
 #include "contentblocker.h"
+#include "meetings.h"
+#include "modelprefs.h"
+#include "routinescheduler.h"
 #include "sitedatamanager.h"
+#include "workspace.h"
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QtTest>
 
@@ -421,6 +431,181 @@ private slots:
         QVERIFY(exactResult.value(QStringLiteral("ok")).toBool());
         QCOMPARE(exactResult.value(QStringLiteral("path")).toString(), exactPath);
         QVERIFY(readText(exactPath).contains(QStringLiteral("okCount: 3")));
+    }
+
+    void resetClearsLiveInMemoryStateAndPreventsWriteBack() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString profileDir = root.filePath(QStringLiteral("live-profile"));
+        const QString otherDir = root.filePath(QStringLiteral("other-profile"));
+        QVERIFY(QDir().mkpath(profileDir));
+        QVERIFY(QDir().mkpath(otherDir));
+
+        // Seed a persisted meeting record before constructing Meetings so its in-memory list is populated.
+        {
+            const QString meetingsDir = profileDir + QStringLiteral("/meetings");
+            QVERIFY(QDir().mkpath(meetingsDir));
+            QSettings meetingSeed(meetingsDir + QStringLiteral("/meetings.ini"), QSettings::IniFormat);
+            QVariantList seededRecords;
+            seededRecords.append(QVariantMap{
+                {QStringLiteral("id"), QStringLiteral("0123456789abcdef0123456789abcdef")},
+                {QStringLiteral("title"), QStringLiteral("Weekly Sync")},
+                {QStringLiteral("state"), QStringLiteral("saved")},
+            });
+            meetingSeed.setValue(QStringLiteral("records"), seededRecords);
+            meetingSeed.sync();
+        }
+
+        BrowserSettings browserSettings(profileDir, false);
+        ContentBlocker contentBlocker(profileDir, false);
+        ModelPrefs modelPrefs(profileDir, false);
+        CompanionExtras companionExtras(profileDir, false);
+        ChatHistory chatHistory(profileDir + QStringLiteral("/chats.ini"), true);
+        Workspace workspace(profileDir + QStringLiteral("/workspace.ini"));
+        workspace.setBrowserSettings(&browserSettings);
+        RoutineScheduler routines(workspace, profileDir + QStringLiteral("/routines.ini"), true);
+        Meetings meetings(workspace, profileDir + QStringLiteral("/meetings"), true);
+
+        // Populate every live object with non-default state persisted to disk.
+        browserSettings.setSearchEngine(QStringLiteral("kagi"));
+        browserSettings.setStartupBehavior(QStringLiteral("homepage"));
+        browserSettings.setHomepage(QStringLiteral("https://custom.example/home"));
+        QVERIFY(browserSettings.setShortcut(QStringLiteral("reload"), QStringLiteral("F5")));
+
+        contentBlocker.setEnabled(false);
+        contentBlocker.setCosmeticEnabled(false);
+        contentBlocker.setHostAllowlisted(QStringLiteral("allow.example"), true);
+        QVERIFY(contentBlocker.addCustomRule(QStringLiteral("||stale-rule.example^")));
+        QVERIFY(contentBlocker.importFilterList(QStringLiteral("Extra List"), QStringLiteral("||extra-ad.example^\n")));
+
+        QVERIFY(modelPrefs.saveDefaults({{QStringLiteral("model"), QStringLiteral("o3")},
+                                         {QStringLiteral("effort"), QStringLiteral("high")}}));
+        QVERIFY(modelPrefs.saveChatOptions(QStringLiteral("chat-1"), {{QStringLiteral("model"), QStringLiteral("gpt-5")}}));
+
+        QVERIFY(companionExtras.setAvatar(QStringLiteral("Researcher"), QStringLiteral("R"), QStringLiteral("#112233")));
+
+        const QString oldChatId = chatHistory.appendExchange(QString(), QStringLiteral("Old question"), QStringLiteral("Old answer"));
+        QVERIFY(!oldChatId.isEmpty());
+        QVERIFY(chatHistory.select(oldChatId));
+        QVERIFY(chatHistory.setUnread(oldChatId, true));
+        QCOMPARE(chatHistory.unreadCount(), 1);
+
+        workspace.toggleBookmark(QUrl(QStringLiteral("https://bookmark.example/")), QStringLiteral("Bookmark"));
+        workspace.visit(QUrl(QStringLiteral("https://visited.example/")), QStringLiteral("Visited"));
+        workspace.saveReport(QStringLiteral("Old Report"), QStringLiteral("Old report body"));
+        QVERIFY(routines.add(QStringLiteral("Morning Brief"), QStringLiteral("Check headlines"),
+                             QDateTime::currentDateTime().addSecs(3600), 60));
+        QCOMPARE(meetings.entries().size(), 1);
+
+        SiteDataManager manager(profileDir, false);
+        manager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
+        manager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
+        manager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
+        manager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
+        manager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
+        manager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
+        manager.registerResetHandler(QStringLiteral("companions"), [&companionExtras] { companionExtras.reset(); });
+        manager.registerResetHandler(QStringLiteral("workspace"), [&workspace] { workspace.reset(); });
+        manager.registerResetHandler(QStringLiteral("workspace"), [&routines] { routines.reset(); });
+
+        // Resetting a different profile directory must NOT touch live objects bound to profileDir.
+        QVERIFY(writeFile(otherDir + QStringLiteral("/settings.ini"), QByteArray("stub")));
+        const QVariantMap otherResult = manager.resetLocalProfileData(otherDir, {{QStringLiteral("settings"), true}});
+        QVERIFY(otherResult.value(QStringLiteral("ok")).toBool());
+        QVERIFY(otherResult.value(QStringLiteral("resetScopes")).toStringList().isEmpty());
+        QCOMPARE(browserSettings.searchEngine(), QStringLiteral("kagi"));
+
+        // Resetting only reports clears Workspace::reports() while leaving bookmarks and settings intact.
+        const QVariantMap reportsReset = manager.resetLocalProfileData(profileDir, {{QStringLiteral("reports"), true}});
+        QVERIFY(reportsReset.value(QStringLiteral("ok")).toBool());
+        QVERIFY(reportsReset.value(QStringLiteral("resetScopes")).toStringList().contains(QStringLiteral("reports")));
+        QVERIFY(workspace.reports().isEmpty());
+        QCOMPARE(workspace.bookmarks().size(), 1);
+        QCOMPARE(browserSettings.searchEngine(), QStringLiteral("kagi"));
+
+        // Resetting all live scopes clears files on disk AND reinitializes every running object in memory.
+        const QVariantMap allScopes{
+            {QStringLiteral("chats"), true},
+            {QStringLiteral("meetings"), true},
+            {QStringLiteral("settings"), true},
+            {QStringLiteral("privacy"), true},
+            {QStringLiteral("models"), true},
+            {QStringLiteral("companions"), true},
+            {QStringLiteral("workspace"), true},
+        };
+        const QVariantMap resetAll = manager.resetLocalProfileData(profileDir, allScopes);
+        QVERIFY(resetAll.value(QStringLiteral("ok")).toBool());
+        const QStringList resetScopes = resetAll.value(QStringLiteral("resetScopes")).toStringList();
+        for (const QString &scope : QStringList{QStringLiteral("chats"), QStringLiteral("companions"),
+                                                QStringLiteral("meetings"), QStringLiteral("models"),
+                                                QStringLiteral("privacy"), QStringLiteral("settings"),
+                                                QStringLiteral("workspace")}) {
+            QVERIFY2(resetScopes.contains(scope), qPrintable(QStringLiteral("Missing reset scope: ") + scope));
+        }
+
+        // Verify in-memory state is immediately cleared/reinitialized.
+        QCOMPARE(browserSettings.searchEngine(), QStringLiteral("duckduckgo"));
+        QCOMPARE(browserSettings.startupBehavior(), QStringLiteral("restore"));
+        QVERIFY(browserSettings.homepage().isEmpty());
+        QCOMPARE(browserSettings.shortcut(QStringLiteral("reload")), QStringLiteral("Ctrl+R"));
+
+        QVERIFY(contentBlocker.enabled());
+        QVERIFY(contentBlocker.cosmeticEnabled());
+        QVERIFY(contentBlocker.allowlistedHosts().isEmpty());
+        QVERIFY(contentBlocker.customRules().isEmpty());
+        QCOMPARE(contentBlocker.filterLists().size(), 1);
+        QVERIFY(!contentBlocker.shouldBlock(QUrl(QStringLiteral("https://stale-rule.example/a.js"))));
+
+        QVERIFY(modelPrefs.defaults().value(QStringLiteral("model")).toString().isEmpty());
+        QVERIFY(modelPrefs.defaults().value(QStringLiteral("effort")).toString().isEmpty());
+        QVERIFY(!modelPrefs.hasChatOptions(QStringLiteral("chat-1")));
+
+        QVERIFY(companionExtras.profile(QStringLiteral("Researcher")).value(QStringLiteral("badge")).toString().isEmpty());
+        QVERIFY(chatHistory.selected().isEmpty());
+        QVERIFY(chatHistory.search(QString(), false).isEmpty());
+        QCOMPARE(chatHistory.unreadCount(), 0);
+        QVERIFY(meetings.entries().isEmpty());
+        QVERIFY(workspace.bookmarks().isEmpty());
+        QVERIFY(workspace.history().isEmpty());
+        QVERIFY(workspace.reports().isEmpty());
+        QVERIFY(routines.routines().isEmpty());
+
+        // Verify deleted files were not immediately recreated on disk.
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/chats.ini")));
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/settings.ini")));
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/privacy.ini")));
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/models.ini")));
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/companions.ini")));
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/workspace.ini")));
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/routines.ini")));
+        QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/meetings")));
+
+        // Subsequent mutations on the same running objects must NEVER write back stale pre-reset values.
+        browserSettings.setSearchEngine(QStringLiteral("google"));
+        contentBlocker.setHostAllowlisted(QStringLiteral("fresh.example"), true);
+        QVERIFY(modelPrefs.saveDefaults({{QStringLiteral("model"), QStringLiteral("gpt-4.1")}}));
+        const QString freshChatId = chatHistory.appendExchange(QString(), QStringLiteral("Fresh Q"), QStringLiteral("Fresh A"));
+        QVERIFY(!freshChatId.isEmpty());
+
+        BrowserSettings reloadedSettings(profileDir, false);
+        QCOMPARE(reloadedSettings.searchEngine(), QStringLiteral("google"));
+        QVERIFY(reloadedSettings.homepage().isEmpty());
+        QCOMPARE(reloadedSettings.shortcut(QStringLiteral("reload")), QStringLiteral("Ctrl+R"));
+
+        ContentBlocker reloadedBlocker(profileDir, false);
+        QCOMPARE(reloadedBlocker.allowlistedHosts(), QStringList{QStringLiteral("fresh.example")});
+        QVERIFY(reloadedBlocker.customRules().isEmpty());
+        QCOMPARE(reloadedBlocker.filterLists().size(), 1);
+
+        ModelPrefs reloadedModels(profileDir, false);
+        QCOMPARE(reloadedModels.defaults().value(QStringLiteral("model")).toString(), QStringLiteral("gpt-4.1"));
+        QVERIFY(!reloadedModels.hasChatOptions(QStringLiteral("chat-1")));
+
+        ChatHistory reloadedChats(profileDir + QStringLiteral("/chats.ini"), true);
+        const QVariantList reloadedThreads = reloadedChats.search(QString(), false);
+        QCOMPARE(reloadedThreads.size(), 1);
+        QVERIFY(reloadedChats.chat(oldChatId).isEmpty());
+        QCOMPARE(reloadedChats.chat(freshChatId).value(QStringLiteral("id")).toString(), freshChatId);
     }
 };
 

@@ -507,6 +507,32 @@ void ContentBlocker::resetBlockedCount() {
         emit statsChanged();
 }
 
+void ContentBlocker::reset() {
+    {
+        QWriteLocker locker(&m_lock);
+        m_enabled = true;
+        m_cosmeticEnabled = true;
+        m_allowlistedHosts.clear();
+        m_customRules.clear();
+        m_filterLists.clear();
+
+        FilterListEntry defaultList;
+        defaultList.id = QString::fromLatin1(kDefaultListId);
+        defaultList.name = QStringLiteral("Waypoint Built-in Ads & Trackers");
+        defaultList.enabled = true;
+        defaultList.builtIn = true;
+        defaultList.updatedAt = QStringLiteral("2026-01-01T00:00:00Z");
+        defaultList.text = defaultFilterListText();
+        m_filterLists.append(defaultList);
+
+        rebuildRulesLocked();
+    }
+    m_blockedCount.storeRelaxed(0);
+    syncAllProfiles();
+    emit changed();
+    emit statsChanged();
+}
+
 void ContentBlocker::interceptRequest(QWebEngineUrlRequestInfo &info) {
     if (shouldBlock(info.requestUrl(), info.firstPartyUrl())) {
         info.block(true);

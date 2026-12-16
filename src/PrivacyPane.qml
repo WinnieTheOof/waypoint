@@ -116,7 +116,14 @@ Item {
                     pane.refreshSummary()
                     pane.localResetCompleted(result)
                     if (result.ok) {
-                        pane.setNotice(qsTr("Removed %1 local files.").arg(result.removedFiles || 0))
+                        const removed = result.removedFiles || 0
+                        const resetCount = result.resetScopes ? result.resetScopes.length : 0
+                        if (removed > 0)
+                            pane.setNotice(qsTr("Removed %1 local files.").arg(removed))
+                        else if (resetCount > 0)
+                            pane.setNotice(qsTr("Selected local profile data reset."))
+                        else
+                            pane.setNotice(qsTr("Removed %1 local files.").arg(0))
                     } else {
                         pane.setNotice(result.error || qsTr("Could not reset local profile data."))
                     }
@@ -445,6 +452,13 @@ Item {
             font.weight: Font.DemiBold
         }
 
+        Label {
+            Layout.fillWidth: true
+            text: qsTr("Clears selected cookies, HTTP cache, and Waypoint history. Site storage such as LocalStorage or IndexedDB is not cleared while a profile is open.")
+            color: pane.mutedColor
+            wrapMode: Text.Wrap
+        }
+
         CheckBox {
             id: clearHttpCache
             objectName: "clearHttpCacheCheck"
@@ -454,7 +468,7 @@ Item {
         CheckBox {
             id: clearCookies
             objectName: "clearCookiesCheck"
-            text: qsTr("Cookies and site storage")
+            text: qsTr("Cookies")
             checked: true
         }
         CheckBox {

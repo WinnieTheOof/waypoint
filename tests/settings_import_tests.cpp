@@ -3,10 +3,12 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileDevice>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -581,6 +583,93 @@ private slots:
         const QVariantMap badJson = importer.parseImport(badJsonPath);
         QVERIFY(!badJson.value(QStringLiteral("ok")).toBool());
         QVERIFY(!badJson.value(QStringLiteral("error")).toString().isEmpty());
+    }
+
+    void importLiveWalSnapshotAndFailOnUnreadableSidecar() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString chromeProfile = dir.filePath(QStringLiteral("live-chrome"));
+        QVERIFY(QDir().mkpath(chromeProfile));
+        QVERIFY(writeBytes(QDir(chromeProfile).filePath(QStringLiteral("Bookmarks")),
+            "{\"roots\":{\"bookmark_bar\":{\"type\":\"folder\",\"name\":\"Bar\","
+            "\"children\":[{\"type\":\"url\",\"name\":\"Way\",\"url\":\"https://waypoint.example/\"}]}}}"));
+
+        const QString historyPath = QDir(chromeProfile).filePath(QStringLiteral("History"));
+        const QString walPath = historyPath + QStringLiteral("-wal");
+        const QString writerConn = QStringLiteral("test-live-wal-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+
+        {
+            QSqlDatabase writer = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), writerConn);
+            writer.setDatabaseName(historyPath);
+            QVERIFY(writer.open());
+
+            QSqlQuery q(writer);
+            QVERIFY(q.exec(QStringLiteral("PRAGMA journal_mode=WAL")));
+            QVERIFY(q.exec(QStringLiteral("PRAGMA wal_autocheckpoint=0")));
+            QVERIFY(q.exec(QStringLiteral(
+                "CREATE TABLE urls ("
+                "id INTEGER PRIMARY KEY, "
+                "url LONGVARCHAR, "
+                "title LONGVARCHAR, "
+                "visit_count INTEGER DEFAULT 1, "
+                "last_visit_time INTEGER DEFAULT 0)")));
+            QVERIFY(q.exec(QStringLiteral(
+                "INSERT INTO urls (url, title, visit_count, last_visit_time) VALUES "
+                "('https://checkpointed.example/one', 'Checkpointed', 1, 13381329600000000)")));
+            QVERIFY(q.exec(QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE)")));
+
+            // Insert a row that stays strictly inside History-wal while writer stays open.
+            QVERIFY(q.exec(QStringLiteral(
+                "INSERT INTO urls (url, title, visit_count, last_visit_time) VALUES "
+                "('https://wal-only.example/live', 'Live WAL Entry', 2, 13381416000000000)")));
+            QVERIFY(QFileInfo::exists(walPath));
+            QVERIFY(QFileInfo(walPath).size() > 0);
+
+            // 1. Live WAL snapshot captures both checkpointed and uncheckpointed WAL rows coherently.
+            BrowserImport importer;
+            const QVariantMap liveResult = importer.parseImport(historyPath);
+            QVERIFY2(liveResult.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(liveResult.value(QStringLiteral("error")).toString()));
+            const QVariantList liveHistory = liveResult.value(QStringLiteral("history")).toList();
+            QCOMPARE(liveHistory.size(), 2);
+            QCOMPARE(liveHistory.at(0).toMap().value(QStringLiteral("url")).toString(),
+                     QStringLiteral("https://wal-only.example/live"));
+            QCOMPARE(liveHistory.at(1).toMap().value(QStringLiteral("url")).toString(),
+                     QStringLiteral("https://checkpointed.example/one"));
+
+            // 2. Unreadable -wal sidecar fails clearly instead of being silently ignored.
+            const QFileDevice::Permissions origPerms = QFile::permissions(walPath);
+            QVERIFY(QFile::setPermissions(walPath, QFileDevice::Permissions{}));
+            const auto restoreWalPerms = qScopeGuard([&walPath, origPerms]() {
+                QFile::setPermissions(walPath, origPerms | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            });
+            QVERIFY(!QFileInfo(walPath).isReadable());
+
+            const QVariantMap unreadableDirect = importer.parseImport(historyPath);
+            QVERIFY(!unreadableDirect.value(QStringLiteral("ok")).toBool());
+            QVERIFY(!unreadableDirect.value(QStringLiteral("error")).toString().isEmpty());
+
+            // Importing the Chromium profile folder still imports Bookmarks but surfaces a clear warning for History.
+            const QVariantMap unreadableProfile = importer.parseImport(chromeProfile);
+            QVERIFY(unreadableProfile.value(QStringLiteral("ok")).toBool());
+            QCOMPARE(unreadableProfile.value(QStringLiteral("bookmarks")).toList().size(), 1);
+            QVERIFY(unreadableProfile.value(QStringLiteral("history")).toList().isEmpty());
+            QVERIFY(!unreadableProfile.value(QStringLiteral("warnings")).toStringList().isEmpty());
+
+            writer.close();
+        }
+        QSqlDatabase::removeDatabase(writerConn);
+
+        // 3. Corrupted SQLite file is rejected clearly by snapshot/quick_check.
+        const QString corruptPath = dir.filePath(QStringLiteral("CorruptHistory"));
+        QByteArray corruptBytes("SQLite format 3\0", 16);
+        corruptBytes.append(QByteArray(4096, '\xFF'));
+        QVERIFY(writeBytes(corruptPath, corruptBytes));
+        BrowserImport importer;
+        const QVariantMap corruptResult = importer.parseImport(corruptPath);
+        QVERIFY(!corruptResult.value(QStringLiteral("ok")).toBool());
+        QVERIFY(!corruptResult.value(QStringLiteral("error")).toString().isEmpty());
     }
 };
 

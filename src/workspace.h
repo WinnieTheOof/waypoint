@@ -70,6 +70,8 @@ public:
     Q_INVOKABLE void clearHistory();
     Q_INVOKABLE void clearSitePermissions();
     Q_INVOKABLE void clearDownloadHistory();
+    Q_INVOKABLE void clearReports();
+    Q_INVOKABLE void reset();
     void setBrowserSettings(BrowserSettings *browserSettings);
     void setPrivateMode(bool enabled);
     Q_INVOKABLE bool isMeetingPage(const QUrl &url) const;

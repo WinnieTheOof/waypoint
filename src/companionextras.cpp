@@ -2,6 +2,7 @@
 #include "documentattachments.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QStringList>
@@ -258,4 +259,18 @@ QString CompanionExtras::filesContext(const QString &companion) const {
 bool CompanionExtras::clearCompanion(const QString &companion) {
     const QString name = normalizeCompanionName(companion);
     return eraseEntry(name);
+}
+
+void CompanionExtras::reset() {
+    memoryStore.clear();
+    if (settings) {
+        const QString path = settings->fileName();
+        settings->clear();
+        settings->sync();
+        settings.reset();
+        if (!path.isEmpty())
+            QFile::remove(path);
+        settings = std::make_unique<QSettings>(path, QSettings::IniFormat);
+    }
+    emit changed();
 }

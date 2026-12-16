@@ -448,6 +448,32 @@ void Workspace::clearDownloadHistory() {
     emit downloadHistoryChanged();
 }
 
+void Workspace::clearReports() {
+    if (m_privateMode)
+        return;
+    settings.remove("reports");
+    settings.sync();
+    emit changed();
+}
+
+void Workspace::reset() {
+    if (m_privateMode)
+        return;
+    const QString path = settings.fileName();
+    settings.clear();
+    settings.sync();
+    if (!path.isEmpty())
+        QFile::remove(path);
+    emit changed();
+    emit memoryChanged();
+    emit savedDelegationsChanged();
+    emit downloadPreferencesChanged();
+    emit downloadHistoryChanged();
+    emit sitePermissionsChanged();
+    emit browserPermissionsChanged();
+    emit tokenUsageChanged();
+}
+
 bool Workspace::sameOrigin(const QUrl &left, const QUrl &right) const {
     if (!isWebUrl(left) || !isWebUrl(right) || left.scheme() != right.scheme() || left.host() != right.host())
         return false;

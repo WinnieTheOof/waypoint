@@ -3,6 +3,7 @@
 #include "resulttable.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
@@ -328,6 +329,17 @@ bool ChatHistory::remove(const QString &id) {
         settings.remove("selected");
     settings.remove(threadKey(id));
     return sync();
+}
+
+void ChatHistory::reset() {
+    if (!enabled)
+        return;
+    const QString path = settings.fileName();
+    settings.clear();
+    settings.sync();
+    if (!path.isEmpty())
+        QFile::remove(path);
+    emit changed();
 }
 
 bool ChatHistory::save(const QVariantMap &entry) {

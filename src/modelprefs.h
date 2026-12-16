@@ -23,6 +23,7 @@ public:
     Q_INVOKABLE bool saveChatOptions(const QString &chatId, const QVariantMap &options);
     Q_INVOKABLE bool clearChatOptions(const QString &chatId);
     Q_INVOKABLE QVariantMap effectiveOptions(const QString &chatId) const;
+    Q_INVOKABLE void reset();
 
 signals:
     void changed();

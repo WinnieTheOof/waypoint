@@ -4,6 +4,7 @@
 #include "workspace.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUuid>
@@ -236,4 +237,21 @@ void RoutineScheduler::finish(const QString &state, const QString &answer) {
     workspace.recordRun(row.value("question").toString(), "research", state, answer, routineChatId);
     persist();
     arm();
+}
+
+void RoutineScheduler::reset() {
+    stop();
+    timer.stop();
+    entries.clear();
+    currentId.clear();
+    statusMessage.clear();
+    writingFailed = false;
+    if (enabled) {
+        const QString path = settings.fileName();
+        settings.clear();
+        settings.sync();
+        if (!path.isEmpty())
+            QFile::remove(path);
+    }
+    emit changed();
 }

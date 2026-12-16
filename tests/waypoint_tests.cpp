@@ -9,15 +9,18 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMimeData>
+#include <QNetworkCookie>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
+#include <QQuickWebEngineProfile>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QWebEngineCookieStore>
 #include <QWebEnginePermission>
 #include <QtTest>
 
@@ -1198,6 +1201,15 @@ private slots:
         ChatHistory chatHistory(chatsPath, true);
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
         Meetings meetings(workspace, dir.filePath("meetings"), true);
+        siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
+        siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("companions"), [&companionExtras] { companionExtras.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&workspace] { workspace.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&routines] { routines.reset(); });
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -3113,6 +3125,28 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(resetPermission, "click"));
         QTRY_COMPARE(permissionList->property("count").toInt(), 0);
         QVERIFY(restoredWorkspace.sitePermission(permissionSite, location).isEmpty());
+
+        // Verify Privacy pane accurately labels cookie clearing and SiteDataManager clears cookies on a real profile.
+        const QVariant privacyAddress("waypoint://settings/privacy");
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, privacyAddress)));
+        auto *privacyPane = item(restoredWindow->contentItem(), "privacyPane");
+        QTRY_VERIFY(privacyPane && privacyPane->isVisible());
+        auto *clearCookiesCheck = item(privacyPane, "clearCookiesCheck");
+        QVERIFY(clearCookiesCheck);
+        QCOMPARE(clearCookiesCheck->property("text").toString(), QStringLiteral("Cookies"));
+
+        QQuickWebEngineProfile cookieTestProfile;
+        auto *cookieStore = cookieTestProfile.cookieStore();
+        QVERIFY(cookieStore);
+        QSignalSpy cookieAddedSpy(cookieStore, &QWebEngineCookieStore::cookieAdded);
+        QSignalSpy cookieRemovedSpy(cookieStore, &QWebEngineCookieStore::cookieRemoved);
+        QNetworkCookie testCookie(QByteArrayLiteral("waypoint_clear_test"), QByteArrayLiteral("1"));
+        testCookie.setDomain(QStringLiteral("example.com"));
+        testCookie.setPath(QStringLiteral("/"));
+        cookieStore->setCookie(testCookie, QUrl(QStringLiteral("https://example.com/")));
+        QTRY_VERIFY_WITH_TIMEOUT(!cookieAddedSpy.isEmpty(), 5000);
+        QVERIFY(siteDataManager.clearWebEngineData(&cookieTestProfile, true, true, true));
+        QTRY_VERIFY_WITH_TIMEOUT(!cookieRemovedSpy.isEmpty(), 5000);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

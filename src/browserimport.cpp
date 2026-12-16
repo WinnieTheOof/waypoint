@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QList>
 #include <QPair>
 #include <QRegularExpression>
 #include <QSet>
@@ -409,20 +410,162 @@ bool isSqliteFile(const QString &filePath) {
     return header == kMagic;
 }
 
-bool copySqliteToTempDir(const QString &sourcePath, QTemporaryDir &tempDir, QString *copiedPath) {
-    if (!tempDir.isValid())
+struct SqliteFileStamp {
+    bool exists = false;
+    qint64 size = 0;
+    qint64 modifiedMs = 0;
+
+    bool operator==(const SqliteFileStamp &other) const {
+        return exists == other.exists && size == other.size && modifiedMs == other.modifiedMs;
+    }
+};
+
+constexpr const char *kSqliteSidecarSuffixes[] = {"-wal", "-shm", "-journal"};
+
+SqliteFileStamp statSqliteFile(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.exists())
+        return {};
+    return {true, info.size(), info.lastModified().toMSecsSinceEpoch()};
+}
+
+QList<SqliteFileStamp> captureSqliteStamps(const QString &sourcePath) {
+    QList<SqliteFileStamp> stamps;
+    stamps.reserve(4);
+    stamps.append(statSqliteFile(sourcePath));
+    for (const char *suffix : kSqliteSidecarSuffixes)
+        stamps.append(statSqliteFile(sourcePath + QLatin1String(suffix)));
+    return stamps;
+}
+
+void cleanupSnapshotFiles(const QString &destPath) {
+    QFile::remove(destPath);
+    for (const char *suffix : kSqliteSidecarSuffixes)
+        QFile::remove(destPath + QLatin1String(suffix));
+}
+
+bool verifySqliteQuickCheck(const QString &dbPath) {
+    const QString connName = QStringLiteral("waypoint-check-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    bool ok = false;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connName);
+        db.setDatabaseName(dbPath);
+        if (db.open()) {
+            QSqlQuery query(db);
+            if (query.exec(QStringLiteral("PRAGMA quick_check(1)")) && query.next())
+                ok = (query.value(0).toString().compare(QStringLiteral("ok"), Qt::CaseInsensitive) == 0);
+            db.close();
+        }
+    }
+    QSqlDatabase::removeDatabase(connName);
+    return ok;
+}
+
+bool vacuumSqliteSnapshot(const QString &sourcePath, const QString &destPath) {
+    cleanupSnapshotFiles(destPath);
+    const QString connName = QStringLiteral("waypoint-vacuum-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    bool ok = false;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connName);
+        db.setDatabaseName(sourcePath);
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=1500"));
+        if (db.open()) {
+            QSqlQuery query(db);
+            if (query.prepare(QStringLiteral("VACUUM INTO ?"))) {
+                query.addBindValue(destPath);
+                ok = query.exec();
+            }
+            db.close();
+        }
+    }
+    QSqlDatabase::removeDatabase(connName);
+    if (!ok || !QFileInfo(destPath).isFile() || QFileInfo(destPath).size() <= 0) {
+        cleanupSnapshotFiles(destPath);
         return false;
-    const QString dest = tempDir.filePath(QStringLiteral("import.sqlite"));
-    if (!QFile::copy(sourcePath, dest))
-        return false;
-    const QString walSource = sourcePath + QStringLiteral("-wal");
-    if (QFileInfo::exists(walSource))
-        QFile::copy(walSource, dest + QStringLiteral("-wal"));
-    const QString shmSource = sourcePath + QStringLiteral("-shm");
-    if (QFileInfo::exists(shmSource))
-        QFile::copy(shmSource, dest + QStringLiteral("-shm"));
-    *copiedPath = dest;
+    }
     return true;
+}
+
+bool snapshotSqliteToTempDir(const QString &sourcePath, QTemporaryDir &tempDir, QString *copiedPath, QString *error) {
+    if (!tempDir.isValid()) {
+        *error = BrowserImport::tr("Could not copy the browser database for safe reading.");
+        return false;
+    }
+
+    // Fail clearly if any WAL/SHM/journal sidecar exists but cannot be read.
+    for (const char *suffix : kSqliteSidecarSuffixes) {
+        const QString sidecarPath = sourcePath + QLatin1String(suffix);
+        const QFileInfo sidecarInfo(sidecarPath);
+        if (sidecarInfo.exists() && (!sidecarInfo.isFile() || !sidecarInfo.isReadable())) {
+            *error = BrowserImport::tr("Could not copy the browser database journal files. Close the other browser and try again.");
+            return false;
+        }
+    }
+
+    const QString dest = tempDir.filePath(QStringLiteral("import.sqlite"));
+
+    // Primary strategy: transactionally consistent single-file snapshot via SQLite VACUUM INTO.
+    if (vacuumSqliteSnapshot(sourcePath, dest)) {
+        *copiedPath = dest;
+        return true;
+    }
+
+    // Fallback strategy (for example, read-only source directory or exclusive lock):
+    // copy main DB and every present sidecar while verifying no concurrent mutation and checking integrity.
+    constexpr int kMaxCopyAttempts = 3;
+    bool sawConcurrentChange = false;
+    bool sawIntegrityFailure = false;
+
+    for (int attempt = 0; attempt < kMaxCopyAttempts; ++attempt) {
+        cleanupSnapshotFiles(dest);
+        const QList<SqliteFileStamp> before = captureSqliteStamps(sourcePath);
+
+        if (!QFile::copy(sourcePath, dest)) {
+            cleanupSnapshotFiles(dest);
+            *error = BrowserImport::tr("Could not copy the browser database for safe reading.");
+            return false;
+        }
+
+        for (qsizetype i = 0; i < 3; ++i) {
+            const QString suffix = QLatin1String(kSqliteSidecarSuffixes[i]);
+            const QString sidecarSource = sourcePath + suffix;
+            const bool existedBefore = before.at(i + 1).exists;
+            const bool existsNow = QFileInfo::exists(sidecarSource);
+            if (existedBefore || existsNow) {
+                if (!QFile::copy(sidecarSource, dest + suffix)) {
+                    cleanupSnapshotFiles(dest);
+                    *error = BrowserImport::tr("Could not copy the browser database journal files. Close the other browser and try again.");
+                    return false;
+                }
+            }
+        }
+
+        const QList<SqliteFileStamp> after = captureSqliteStamps(sourcePath);
+        if (before != after) {
+            sawConcurrentChange = true;
+            cleanupSnapshotFiles(dest);
+            continue;
+        }
+
+        if (!verifySqliteQuickCheck(dest)) {
+            sawIntegrityFailure = true;
+            cleanupSnapshotFiles(dest);
+            continue;
+        }
+
+        *copiedPath = dest;
+        return true;
+    }
+
+    cleanupSnapshotFiles(dest);
+    if (sawConcurrentChange) {
+        *error = BrowserImport::tr("The browser database changed while being copied. Close the other browser and try again.");
+    } else if (sawIntegrityFailure) {
+        *error = BrowserImport::tr("The copied browser database snapshot is inconsistent. Close the other browser and try again.");
+    } else {
+        *error = BrowserImport::tr("Could not copy the browser database for safe reading.");
+    }
+    return false;
 }
 
 QSet<QString> sqliteTableNames(QSqlDatabase &db) {
@@ -560,10 +703,8 @@ bool readSqliteFile(const QString &dbPath, const QString &expectedKind, ImportAc
                     QString *detectedType, QString *error) {
     QTemporaryDir tempDir;
     QString copiedPath;
-    if (!copySqliteToTempDir(dbPath, tempDir, &copiedPath)) {
-        *error = BrowserImport::tr("Could not copy the browser database for safe reading.");
+    if (!snapshotSqliteToTempDir(dbPath, tempDir, &copiedPath, error))
         return false;
-    }
 
     const QString connName = QStringLiteral("waypoint-import-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     bool ok = false;

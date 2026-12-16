@@ -22,6 +22,7 @@
 #include <QWebEngineCookieStore>
 #include <QWebEngineProfile>
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -115,6 +116,12 @@ SiteDataManager::SiteDataManager(const QString &profileDirectory, bool privateMo
     : QObject(parent),
       m_profileDirectory(profileDirectory),
       m_privateMode(privateMode) {}
+
+void SiteDataManager::registerResetHandler(const QString &scope, std::function<void()> handler) {
+    if (scope.isEmpty() || !handler)
+        return;
+    m_resetHandlers[scope].append(std::move(handler));
+}
 
 QString SiteDataManager::formatBytes(qint64 bytes) {
     if (bytes < 0)
@@ -310,6 +317,7 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
             {QStringLiteral("ok"), false},
             {QStringLiteral("removedFiles"), 0},
             {QStringLiteral("removedPaths"), QStringList{}},
+            {QStringLiteral("resetScopes"), QStringList{}},
             {QStringLiteral("error"), tr("Local reset is disabled in a private session.")},
         };
     }
@@ -321,6 +329,7 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
             {QStringLiteral("ok"), false},
             {QStringLiteral("removedFiles"), 0},
             {QStringLiteral("removedPaths"), QStringList{}},
+            {QStringLiteral("resetScopes"), QStringList{}},
             {QStringLiteral("error"), tr("Profile directory does not exist.")},
         };
     }
@@ -331,11 +340,13 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
             {QStringLiteral("ok"), false},
             {QStringLiteral("removedFiles"), 0},
             {QStringLiteral("removedPaths"), QStringList{}},
+            {QStringLiteral("resetScopes"), QStringList{}},
             {QStringLiteral("error"), tr("Could not resolve profile directory.")},
         };
     }
 
     const auto &allowlist = resetAllowlist();
+    QStringList selectedScopes;
     QSet<QString> filesToRemove;
     QSet<QString> dirsToRemove;
 
@@ -345,15 +356,17 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
         const auto allowIt = allowlist.constFind(it.key());
         if (allowIt == allowlist.constEnd())
             continue;
+        selectedScopes.append(it.key());
         for (const QString &f : allowIt.value().files)
             filesToRemove.insert(f);
         for (const QString &d : allowIt.value().directories)
             dirsToRemove.insert(d);
     }
+    selectedScopes.sort();
 
     int removedFiles = 0;
     QStringList removedPaths;
-    QStringList errors;
+    QSet<QString> failedPaths;
     const QDir baseDir(baseCanonical);
 
     for (const QString &relFile : filesToRemove) {
@@ -369,7 +382,7 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
             ++removedFiles;
             removedPaths.append(relFile);
         } else {
-            errors.append(relFile);
+            failedPaths.insert(relFile);
         }
     }
 
@@ -388,19 +401,52 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
             removedFiles += fileCount;
             removedPaths.append(relDir);
         } else {
-            errors.append(relDir);
+            failedPaths.insert(relDir);
+        }
+    }
+
+    const QString ownCanonical = m_profileDirectory.isEmpty()
+        ? QString()
+        : QFileInfo(m_profileDirectory).canonicalFilePath();
+    const bool matchesLiveProfile = m_profileDirectory.isEmpty() || ownCanonical == baseCanonical;
+
+    QStringList resetScopes;
+    if (matchesLiveProfile) {
+        for (const QString &scope : selectedScopes) {
+            const auto allowIt = allowlist.constFind(scope);
+            if (allowIt == allowlist.constEnd())
+                continue;
+            bool scopeFailed = false;
+            for (const QString &f : allowIt.value().files) {
+                if (failedPaths.contains(f))
+                    scopeFailed = true;
+            }
+            for (const QString &d : allowIt.value().directories) {
+                if (failedPaths.contains(d))
+                    scopeFailed = true;
+            }
+            if (scopeFailed)
+                continue;
+            const auto handlers = m_resetHandlers.value(scope);
+            if (!handlers.isEmpty()) {
+                for (const auto &handler : handlers)
+                    handler();
+                resetScopes.append(scope);
+            }
         }
     }
 
     removedPaths.sort();
-    if (removedFiles > 0 || !removedPaths.isEmpty())
+    resetScopes.sort();
+    if (removedFiles > 0 || !removedPaths.isEmpty() || !resetScopes.isEmpty())
         emit dataChanged();
 
-    const bool ok = errors.isEmpty();
+    const bool ok = failedPaths.isEmpty();
     return {
         {QStringLiteral("ok"), ok},
         {QStringLiteral("removedFiles"), removedFiles},
         {QStringLiteral("removedPaths"), removedPaths},
+        {QStringLiteral("resetScopes"), resetScopes},
         {QStringLiteral("error"), ok ? QString() : tr("Could not remove all selected files.")},
     };
 }

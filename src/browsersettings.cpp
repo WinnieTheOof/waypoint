@@ -473,6 +473,21 @@ void BrowserSettings::resetShortcuts() {
     emit changed();
 }
 
+void BrowserSettings::reset() {
+    m_searchEngine = QStringLiteral("duckduckgo");
+    m_customSearchUrl.clear();
+    m_customSearchUrlError.clear();
+    m_startupBehavior = QStringLiteral("restore");
+    m_homepage.clear();
+    m_homepageError.clear();
+    for (const auto &spec : kShortcutSpecs) {
+        const QString action = QString::fromLatin1(spec.id);
+        m_shortcuts[action] = defaultShortcutFor(action);
+    }
+    m_shortcutError.clear();
+    emit changed();
+}
+
 QString BrowserSettings::shortcutError() const {
     return m_shortcutError;
 }

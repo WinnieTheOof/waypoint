@@ -27,6 +27,7 @@ public:
     Q_INVOKABLE void remove(const QString &id);
     Q_INVOKABLE void runNow(const QString &id);
     Q_INVOKABLE void stop();
+    Q_INVOKABLE void reset();
     void setChatHistory(ChatHistory *history);
     void setModelPrefs(ModelPrefs *prefs);
 

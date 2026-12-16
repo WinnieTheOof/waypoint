@@ -1,8 +1,11 @@
 #pragma once
 
+#include <QHash>
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QVariantMap>
+#include <functional>
 
 class SiteDataManager : public QObject {
     Q_OBJECT
@@ -21,6 +24,8 @@ public:
     Q_INVOKABLE QVariantMap resetLocalProfileData(const QString &profileDir, const QVariantMap &scopes);
     Q_INVOKABLE QVariantMap exportSupportLog(const QString &destinationPathOrDir,
                                              const QVariantMap &diagnostics = {}) const;
+
+    void registerResetHandler(const QString &scope, std::function<void()> handler);
 
     static QString formatBytes(qint64 bytes);
     static QString sanitizeString(const QString &input);
@@ -42,4 +47,5 @@ private:
 
     QString m_profileDirectory;
     bool m_privateMode = false;
+    QHash<QString, QList<std::function<void()>>> m_resetHandlers;
 };

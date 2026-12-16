@@ -48,6 +48,7 @@ public:
     Q_INVOKABLE void summarize(const QString &id);
     Q_INVOKABLE void cancelWork();
     Q_INVOKABLE void remove(const QString &id);
+    Q_INVOKABLE void reset();
 
 signals:
     void changed();

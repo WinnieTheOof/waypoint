@@ -20,6 +20,7 @@ public:
     Q_INVOKABLE bool removeFile(const QString &companion, const QString &fileId);
     Q_INVOKABLE QString filesContext(const QString &companion) const;
     Q_INVOKABLE bool clearCompanion(const QString &companion);
+    Q_INVOKABLE void reset();
 
 signals:
     void changed();

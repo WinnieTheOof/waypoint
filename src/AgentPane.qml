@@ -174,6 +174,28 @@ Rectangle {
         delete heldFollowups[id]
     }
 
+    function clearActiveChatAfterReset() {
+        draftTimer.stop()
+        heldFollowups = {}
+        followups = []
+        sendingFollowups = false
+        chatId = ""
+        chatTitle = ""
+        conversation = []
+        phase = "idle"
+        goal = ""
+        resultText = ""
+        status = ""
+        trace = []
+        suggestedUrl = ""
+        suggestedFind = ""
+        workflowMode = ""
+        attachedPages = []
+        loadingChat = true
+        prompt.text = ""
+        loadingChat = false
+    }
+
     function startNewChat() {
         if (openChat(""))
             prompt.forceActiveFocus()

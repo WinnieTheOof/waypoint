@@ -2,6 +2,7 @@
 #include "codexcatalog.h"
 
 #include <QDir>
+#include <QFile>
 #include <QLatin1Char>
 #include <QLatin1String>
 #include <QRegularExpression>
@@ -133,4 +134,19 @@ bool ModelPrefs::syncSettings() {
         return false;
     emit changed();
     return true;
+}
+
+void ModelPrefs::reset() {
+    memoryDefaults.clear();
+    memoryChats.clear();
+    if (settings) {
+        const QString path = settings->fileName();
+        settings->clear();
+        settings->sync();
+        settings.reset();
+        if (!path.isEmpty())
+            QFile::remove(path);
+        settings = std::make_unique<QSettings>(path, QSettings::IniFormat);
+    }
+    emit changed();
 }

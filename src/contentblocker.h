@@ -50,6 +50,7 @@ public:
     Q_INVOKABLE bool importFilterList(const QString &name, const QString &text);
     Q_INVOKABLE bool removeFilterList(const QString &id);
     Q_INVOKABLE void resetBlockedCount();
+    Q_INVOKABLE void reset();
 
     void interceptRequest(QWebEngineUrlRequestInfo &info) override;
 
