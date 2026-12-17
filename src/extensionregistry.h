@@ -46,6 +46,7 @@ private:
         QStringList hostPermissions;
         QString actionPopup;
         bool enabled = true;
+        bool loadRequested = false;
         bool loadedInEngine = false;
         QString engineStatus;
     };
@@ -61,4 +62,5 @@ private:
     QString m_lastError;
     QList<ExtensionRecord> m_extensions;
     QPointer<QQuickWebEngineProfile> m_profile;
+    QPointer<QObject> m_connectedManager;
 };
