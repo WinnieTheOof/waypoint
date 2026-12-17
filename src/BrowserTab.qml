@@ -12,7 +12,12 @@ WebEngineView {
     property bool crashed: false
     property string crashStatus: ""
     property string desiredLifecycle: "active"
+    property bool muted: false
+    property bool capturingMic: false
+    property bool capturingCamera: false
+    property bool capturingScreen: false
     readonly property bool audible: view.recentlyAudible
+    readonly property bool capturingMedia: capturingMic || capturingCamera || capturingScreen
 
     signal visited(url address, string heading)
     signal newTabRequested(var request)
@@ -21,7 +26,29 @@ WebEngineView {
     signal renderCrashed(string reason)
     signal jsDialogRequested(var request)
 
+    audioMuted: muted
     backgroundColor: typeof theme !== "undefined" ? theme.background : "#1e1e1e"
+
+    function markCaptureGranted(permissionType) {
+        if (permissionType === WebEnginePermission.MediaAudioCapture)
+            capturingMic = true
+        else if (permissionType === WebEnginePermission.MediaVideoCapture)
+            capturingCamera = true
+        else if (permissionType === WebEnginePermission.MediaAudioVideoCapture) {
+            capturingMic = true
+            capturingCamera = true
+        } else if (permissionType === WebEnginePermission.DesktopVideoCapture
+                || permissionType === WebEnginePermission.DesktopAudioVideoCapture) {
+            capturingScreen = true
+        }
+    }
+
+    function stopMediaCapture() {
+        capturingMic = false
+        capturingCamera = false
+        capturingScreen = false
+        view.reload()
+    }
     lifecycleState: desiredLifecycle === "frozen"
         ? WebEngineView.LifecycleState.Frozen
         : desiredLifecycle === "discarded"
@@ -34,6 +61,9 @@ WebEngineView {
 
     onUrlChanged: {
         revision++
+        capturingMic = false
+        capturingCamera = false
+        capturingScreen = false
         documentChanged()
     }
     onLoadingChanged: function (request) {

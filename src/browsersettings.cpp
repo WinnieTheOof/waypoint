@@ -6,6 +6,7 @@
 #include <QKeySequence>
 #include <QList>
 #include <QPair>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -563,6 +564,15 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
              QStringLiteral("freeze"), QStringLiteral("memory"), QStringLiteral("idle"), QStringLiteral("performance")},
         },
         {
+            QStringLiteral("default-browser"),
+            tr("Default browser"),
+            tr("Check whether Waypoint is registered as the system default web browser on Linux."),
+            tr("General"),
+            QStringLiteral("waypoint://settings"),
+            {QStringLiteral("default"), QStringLiteral("browser"), QStringLiteral("xdg"),
+             QStringLiteral("desktop"), QStringLiteral("links"), QStringLiteral("http"), QStringLiteral("https")},
+        },
+        {
             QStringLiteral("search-engine"),
             tr("Search engine"),
             tr("Choose the default web search provider or set a custom search URL template."),
@@ -801,4 +811,88 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
 
 bool BrowserSettings::privateMode() const {
     return m_privateMode;
+}
+
+QVariantMap BrowserSettings::defaultBrowserStatus() const {
+    const QString xdg = QStandardPaths::findExecutable(QStringLiteral("xdg-settings"));
+    if (xdg.isEmpty()) {
+        return {
+            {QStringLiteral("supported"), false},
+            {QStringLiteral("isDefault"), false},
+            {QStringLiteral("current"), QString()},
+            {QStringLiteral("error"), tr("xdg-settings is not available on this system.")}
+        };
+    }
+
+    QProcess proc;
+    proc.start(xdg, {QStringLiteral("get"), QStringLiteral("default-web-browser")});
+    if (!proc.waitForFinished(2500)) {
+        proc.kill();
+        proc.waitForFinished(500);
+        return {
+            {QStringLiteral("supported"), true},
+            {QStringLiteral("isDefault"), false},
+            {QStringLiteral("current"), QString()},
+            {QStringLiteral("error"), tr("Timed out checking the default browser.")}
+        };
+    }
+
+    const QString current = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    const bool ok = proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+    const bool isDefault = ok && current.compare(QStringLiteral("waypoint.desktop"), Qt::CaseInsensitive) == 0;
+    return {
+        {QStringLiteral("supported"), true},
+        {QStringLiteral("isDefault"), isDefault},
+        {QStringLiteral("current"), ok ? current : QString()},
+        {QStringLiteral("error"), ok ? QString() : QString::fromUtf8(proc.readAllStandardError()).trimmed()}
+    };
+}
+
+QVariantMap BrowserSettings::setAsDefaultBrowser() const {
+    if (m_privateMode) {
+        return {
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("isDefault"), false},
+            {QStringLiteral("message"), tr("Default browser cannot be changed from a private window.")}
+        };
+    }
+    const QString xdg = QStandardPaths::findExecutable(QStringLiteral("xdg-settings"));
+    if (xdg.isEmpty()) {
+        return {
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("isDefault"), false},
+            {QStringLiteral("message"), tr("xdg-settings is not available on this system.")}
+        };
+    }
+
+    QProcess proc;
+    proc.start(xdg, {QStringLiteral("set"), QStringLiteral("default-web-browser"), QStringLiteral("waypoint.desktop")});
+    if (!proc.waitForFinished(3000)) {
+        proc.kill();
+        proc.waitForFinished(500);
+        return {
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("isDefault"), false},
+            {QStringLiteral("message"), tr("Timed out updating the default browser.")}
+        };
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+        return {
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("isDefault"), false},
+            {QStringLiteral("message"), err.isEmpty() ? tr("Could not register Waypoint as the default browser.") : err}
+        };
+    }
+
+    const QVariantMap status = defaultBrowserStatus();
+    const bool isDefault = status.value(QStringLiteral("isDefault")).toBool();
+    return {
+        {QStringLiteral("ok"), isDefault},
+        {QStringLiteral("isDefault"), isDefault},
+        {QStringLiteral("current"), status.value(QStringLiteral("current")).toString()},
+        {QStringLiteral("message"), isDefault
+            ? tr("Waypoint is now your default web browser.")
+            : tr("Desktop settings did not confirm Waypoint as default.")}
+    };
 }

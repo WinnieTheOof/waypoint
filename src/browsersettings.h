@@ -56,6 +56,8 @@ public:
     Q_INVOKABLE QString shortcutError() const;
 
     Q_INVOKABLE QVariantList searchSettings(const QString &query) const;
+    Q_INVOKABLE QVariantMap defaultBrowserStatus() const;
+    Q_INVOKABLE QVariantMap setAsDefaultBrowser() const;
     Q_INVOKABLE void reset();
 
     bool privateMode() const;

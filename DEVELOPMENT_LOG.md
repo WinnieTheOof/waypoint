@@ -16,6 +16,28 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-17 14:56 UTC+2 — Antigravity (Gemini) — ThinkPad desktop polish, default-browser registration, media capture indicators, and tab hover previews
+- **Branch**: `dev/thinkpad-polish-and-desktop-parity` (stacked on `dev/agentic-mcp-and-followups` `0d50556`).
+- **PR #11 CI confirmed green**: `dev/agentic-mcp-and-followups` (`0d50556`, CI run `50056930983`) passed 11/11 suites on native x86-64 Arch Linux Qt 6.12.1 CI.
+- **Files changed**:
+  - `share/waypoint.desktop`: Added `%u` argument to `Exec=waypoint %u`, added HTTP/HTTPS/HTML `MimeType=` handlers for Linux default-browser registration, and updated `Comment=Browse with an AI companion`.
+  - `src/browsersettings.{h,cpp}`: Added `defaultBrowserStatus()` and `setAsDefaultBrowser()` backed by `xdg-settings` (with timeout guards, private-window protection, and graceful fallback), plus added `"default-browser"` to the `searchSettings()` catalog.
+  - `src/SettingsPane.qml`: Added a Default browser section under General (`defaultBrowserSection`, `setDefaultBrowserButton`) showing current desktop default status and allowing one-click Linux registration.
+  - `src/BrowserTab.qml`: Added live media capture tracking (`capturingMic`, `capturingCamera`, `capturingScreen`, `capturingMedia`), `markCaptureGranted()`, `stopMediaCapture()`, and per-tab `muted`/`audioMuted` control.
+  - `src/Main.qml` and `src/TabStrip.qml`: Wired capture tracking on permission grant, added one-click toolbar capture indicator pill (`stopMediaCaptureButton`), added Mute/Unmute tab option to `tabOptionsMenu`, added inline capture/audio/mute/sleep badges to tabs, and upgraded tab hover tooltips to rich multi-line preview cards via `tabPreviewInfo()`.
+  - `src/i18n/en.json`: Synchronized 29 new strings (`1072` total keys, pluralized `Finished · %n page(s)` preserved, `da.json` parity verified).
+  - `docs/feature-matrix.md`: Updated tab hover previews, media capture indicators, and Linux default-browser registration entries.
+  - `tests/settings_import_tests.cpp` and `tests/waypoint_tests.cpp`: Updated settings catalog count to 17, added `defaultBrowserRegistrationUsesXdgSettingsAndDesktopEntryHandlesHttp()` with fake `xdg-settings`, added live QML capture indicator/stop, tab mute, and hover preview checks, and fixed the deprecated `QDragEnterEvent(QPoint)` compiler warning (zero compiler warnings across the entire build).
+- **Build/test status (local `waypoint-build` Docker Arch Linux amd64, Qt 6.12.1)**:
+  - `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` — **passed** with zero warnings across all 11 binaries.
+  - `docker exec waypoint-build ctest --test-dir /home/builder/build -E '^waypoint_tests$' --output-on-failure` — **passed 10/10** (10.72s).
+  - `docker exec -e QT_QPA_PLATFORM=offscreen waypoint-build /home/builder/build/waypoint_tests englishCatalogListsEveryString catalogsMatchTheEnglishOne` — **passed 4/4** (85ms).
+  - Native x86-64 GitHub Actions CI for PR #12 queued next.
+- **Manual testing still needed (ThinkPad / Linux desktop)**: Interactive desktop testing of `xdg-settings set default-web-browser waypoint.desktop` with installed `waypoint.desktop`, live Google Meet/Zoom mic/camera/screen sharing with audio, real `claude`/`gemini` CLI binaries, real unpacked MV3 Chrome extensions, and Wayland/GPU rendering.
+- **Next concrete tasks**:
+  1. Confirm PR #12 (`dev/thinkpad-polish-and-desktop-parity`) passes 11/11 suites on GitHub Actions CI.
+  2. Next Strawberry parity candidates after PRs #7–#12 merge into `main`: opt-in local stdio command MCP servers (with allowlist/approval and environment sanitization), direct HTTP API provider adapters (OpenAI/Anthropic/Gemini) alongside the CLI runtimes, or tab-between-windows / drag-to-split gestures.
+
 ### 2026-12-17 14:43 UTC+2 — Antigravity (Gemini) — Permission-gated agent MCP tool calls, follow-up chips, and showcase E2E tests
 - **Branch**: `dev/agentic-mcp-and-followups` (stacked on `dev/showcase-final-polish` + `chore/docker-dev-workflow`).
 - **Files changed**:
