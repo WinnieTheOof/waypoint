@@ -3463,6 +3463,7 @@ private slots:
             QVERIFY(!finalState.value(QStringLiteral("status")).toString().isEmpty());
         }
         QVERIFY(extensionRegistry.removeExtension(liveExtId));
+        QTRY_COMPARE_WITH_TIMEOUT(extensionRegistry.pendingEngineOperations(), 0, 5000);
 
         // Verify profile accent color stripe renders when configured on BrowserSettings.
         browserSettings.setProfileAccentColor(QStringLiteral("#059669"));

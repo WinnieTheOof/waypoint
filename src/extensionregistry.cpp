@@ -57,17 +57,32 @@ bool ExtensionRegistry::nativeLoaderSupported() const {
 #endif
 }
 
+int ExtensionRegistry::pendingEngineOperations() const {
+    int pending = m_pendingUnloads;
+    for (const ExtensionRecord &rec : m_extensions) {
+        if (rec.loadRequested)
+            ++pending;
+    }
+    return pending;
+}
+
 void ExtensionRegistry::attachProfile(QObject *profileObject) {
     auto *profile = qobject_cast<QQuickWebEngineProfile *>(profileObject);
     if (!profile || m_profile == profile)
         return;
+    if (m_connectedManager) {
+        disconnect(m_connectedManager, nullptr, this, nullptr);
+        m_connectedManager = nullptr;
+    }
     m_profile = profile;
 #if WAYPOINT_HAS_WEBENGINE_EXTENSIONS
-    if (!m_privateMode) {
+    if (!m_privateMode && !m_profile->isOffTheRecord()) {
         if (auto *mgr = m_profile->extensionManager(); mgr && m_connectedManager != mgr) {
             m_connectedManager = mgr;
             connect(mgr, &QWebEngineExtensionManager::loadFinished, this,
                     [this, mgr](const QWebEngineExtensionInfo &info) {
+                if (m_connectedManager != mgr)
+                    return;
                 const QString infoCanonical = QFileInfo(info.path()).canonicalFilePath();
                 bool updated = false;
                 for (ExtensionRecord &rec : m_extensions) {
@@ -77,18 +92,14 @@ void ExtensionRegistry::attachProfile(QObject *profileObject) {
                     if (!matched)
                         continue;
                     rec.loadRequested = false;
-                    if (info.isLoaded()) {
+                    const QString err = info.error().trimmed();
+                    if (info.isLoaded() && err.isEmpty()) {
                         rec.loadedInEngine = true;
-                        if (rec.enabled) {
-                            mgr->setExtensionEnabled(info, true);
-                            rec.engineStatus = tr("Loaded in WebEngine");
-                        } else {
-                            mgr->setExtensionEnabled(info, false);
-                            rec.engineStatus = tr("Disabled");
-                        }
+                        if (info.isEnabled() != rec.enabled)
+                            mgr->setExtensionEnabled(info, rec.enabled);
+                        rec.engineStatus = rec.enabled ? tr("Loaded in WebEngine") : tr("Disabled");
                     } else {
                         rec.loadedInEngine = false;
-                        const QString err = info.error().trimmed();
                         rec.engineStatus = err.isEmpty()
                             ? tr("WebEngine failed to load extension")
                             : tr("Load failed: %1").arg(err);
@@ -101,7 +112,11 @@ void ExtensionRegistry::attachProfile(QObject *profileObject) {
                     emit changed();
             });
             connect(mgr, &QWebEngineExtensionManager::unloadFinished, this,
-                    [this](const QWebEngineExtensionInfo &info) {
+                    [this, mgr](const QWebEngineExtensionInfo &info) {
+                if (m_connectedManager != mgr)
+                    return;
+                if (m_pendingUnloads > 0)
+                    --m_pendingUnloads;
                 const QString infoCanonical = QFileInfo(info.path()).canonicalFilePath();
                 bool updated = false;
                 for (ExtensionRecord &rec : m_extensions) {
@@ -116,7 +131,7 @@ void ExtensionRegistry::attachProfile(QObject *profileObject) {
                     updated = true;
                     break;
                 }
-                if (updated)
+                if (updated || m_pendingUnloads == 0)
                     emit changed();
             });
         }
@@ -253,7 +268,7 @@ int ExtensionRegistry::findIndex(const QString &extensionId) const {
 
 void ExtensionRegistry::applyRecordToEngine(ExtensionRecord &rec) {
 #if WAYPOINT_HAS_WEBENGINE_EXTENSIONS
-    if (!m_profile || m_privateMode) {
+    if (!m_profile || m_privateMode || m_profile->isOffTheRecord()) {
         rec.loadedInEngine = false;
         rec.loadRequested = false;
         rec.engineStatus = rec.enabled ? tr("Waiting for browser profile") : tr("Disabled");
@@ -288,13 +303,19 @@ void ExtensionRegistry::applyRecordToEngine(ExtensionRecord &rec) {
 
 void ExtensionRegistry::unloadFromEngine(const ExtensionRecord &rec) {
 #if WAYPOINT_HAS_WEBENGINE_EXTENSIONS
-    if (!m_profile)
+    if (!m_profile || m_privateMode || m_profile->isOffTheRecord())
         return;
     auto *mgr = m_profile->extensionManager();
     if (!mgr)
         return;
     for (const QWebEngineExtensionInfo &info : mgr->extensions()) {
-        if (info.path() == rec.path || info.name() == rec.name) {
+        if (!info.isLoaded())
+            continue;
+        const QString infoCanonical = QFileInfo(info.path()).canonicalFilePath();
+        if ((!infoCanonical.isEmpty() && infoCanonical == rec.path)
+                || info.path() == rec.path
+                || (!info.name().isEmpty() && info.name() == rec.name)) {
+            ++m_pendingUnloads;
             mgr->unloadExtension(info);
             break;
         }
@@ -369,9 +390,9 @@ QVariantMap ExtensionRegistry::installUnpacked(const QString &directoryPath) {
     rec.hostPermissions = info.value(QStringLiteral("hostPermissions")).toStringList();
     rec.actionPopup = info.value(QStringLiteral("actionPopup")).toString();
     rec.enabled = true;
-    applyRecordToEngine(rec);
-
     m_extensions.append(rec);
+    applyRecordToEngine(m_extensions.last());
+
     m_lastError.clear();
     persist();
     emit changed();
