@@ -39,6 +39,15 @@ ScrollView {
         { value: 60, label: qsTr("After 60 minutes") }
     ]
 
+    readonly property var profileColors: [
+        { hex: "", label: qsTr("Default") },
+        { hex: "#2563eb", label: qsTr("Ocean") },
+        { hex: "#059669", label: qsTr("Emerald") },
+        { hex: "#7c3aed", label: qsTr("Violet") },
+        { hex: "#d97706", label: qsTr("Amber") },
+        { hex: "#e11d48", label: qsTr("Rose") }
+    ]
+
     readonly property var quickLinks: [
         { title: qsTr("Downloads"), description: qsTr("Folder and save prompt"), route: "waypoint://settings/downloads", profileOnly: false },
         { title: qsTr("Privacy"), description: qsTr("Content blocking and site data"), route: "waypoint://settings/privacy", profileOnly: false },
@@ -486,6 +495,27 @@ ScrollView {
                     onActivated: {
                         if (pane.settingsModel && typeof currentValue === "number")
                             pane.settingsModel.idleTabSuspendMinutes = currentValue
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Profile accent color")
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: pane.profileColors
+                        delegate: Button {
+                            required property var modelData
+                            readonly property bool selected: pane.settingsModel
+                                && pane.settingsModel.profileAccentColor === modelData.hex
+                            highlighted: selected
+                            text: modelData.label
+                            onClicked: if (pane.settingsModel) pane.settingsModel.profileAccentColor = modelData.hex
+                        }
                     }
                 }
             }

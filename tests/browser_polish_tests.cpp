@@ -1,4 +1,5 @@
 #include "browsersettings.h"
+#include "chathistory.h"
 #include "reportexport.h"
 #include "resulttable.h"
 #include "tablifecycle.h"
@@ -91,8 +92,18 @@ private slots:
         QVERIFY(!results.isEmpty());
         QCOMPARE(results.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("tab-lifecycle"));
 
+        // Profile accent color validation, persistence, and reset.
+        QVERIFY(reloaded.profileAccentColor().isEmpty());
+        reloaded.setProfileAccentColor(QStringLiteral("not-a-color"));
+        QVERIFY(reloaded.profileAccentColor().isEmpty());
+        reloaded.setProfileAccentColor(QStringLiteral("#059669"));
+        QCOMPARE(reloaded.profileAccentColor(), QStringLiteral("#059669"));
+        BrowserSettings reloadedColor(dir.path(), false);
+        QCOMPARE(reloadedColor.profileAccentColor(), QStringLiteral("#059669"));
+
         reloaded.reset();
         QCOMPARE(reloaded.idleTabSuspendMinutes(), 30);
+        QVERIFY(reloaded.profileAccentColor().isEmpty());
     }
 
     void htmlAndSlideDeckExportsEscapeHtmlStripUnsafeLinksAndRenderSvgChart() {
@@ -149,6 +160,81 @@ private slots:
         QVERIFY(QFileInfo::exists(outHtml));
         QVERIFY(QFileInfo::exists(outSlides));
         QVERIFY(outSlides.endsWith(QStringLiteral(".html")));
+    }
+
+    void editedResultTablesPersistInChatHistoryAndReports() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QVariantMap originalTable{
+            {QStringLiteral("title"), QStringLiteral("Cooler Prices")},
+            {QStringLiteral("columns"), QStringList{QStringLiteral("Model"), QStringLiteral("Price")}},
+            {QStringLiteral("rows"), QVariantList{
+                QVariantMap{{QStringLiteral("cells"), QStringList{QStringLiteral("Alpha"), QStringLiteral("79")}},
+                            {QStringLiteral("url"), QStringLiteral("https://shop.example/alpha")}},
+                QVariantMap{{QStringLiteral("cells"), QStringList{QStringLiteral("Beta"), QStringLiteral("99")}},
+                            {QStringLiteral("url"), QString()}}
+            }}
+        };
+
+        const QString chatsPath = dir.filePath(QStringLiteral("chats.ini"));
+        QString chatId;
+        {
+            ChatHistory chats(chatsPath, true);
+            chatId = chats.appendExchange({}, QStringLiteral("Compare coolers"), QStringLiteral("Summary"), {}, originalTable);
+            QVERIFY(!chatId.isEmpty());
+
+            // Out-of-bounds or invalid table updates are rejected cleanly.
+            QVERIFY(!chats.updateTurnTable(chatId, 99, originalTable));
+            QVERIFY(!chats.updateTurnTable(chatId, 1, QVariantMap{}));
+
+            QVariantMap updated = originalTable;
+            QVariantList rows = updated.value(QStringLiteral("rows")).toList();
+            QVariantMap betaRow = rows.at(1).toMap();
+            betaRow[QStringLiteral("cells")] = QStringList{QStringLiteral("Beta"), QStringLiteral("105")};
+            rows[1] = betaRow;
+            updated[QStringLiteral("rows")] = rows;
+            QVERIFY(chats.updateTurnTable(chatId, 1, updated));
+        }
+
+        ChatHistory reloadedChats(chatsPath, true);
+        const QVariantList reloadedTurns = reloadedChats.chat(chatId).value(QStringLiteral("turns")).toList();
+        QCOMPARE(reloadedTurns.size(), 2);
+        const QVariantList savedRows = reloadedTurns.at(1).toMap().value(QStringLiteral("table")).toMap().value(QStringLiteral("rows")).toList();
+        QCOMPARE(savedRows.size(), 2);
+        QCOMPARE(savedRows.at(0).toMap().value(QStringLiteral("cells")).toStringList(),
+                 (QStringList{QStringLiteral("Alpha"), QStringLiteral("79")}));
+        QCOMPARE(savedRows.at(1).toMap().value(QStringLiteral("cells")).toStringList(),
+                 (QStringList{QStringLiteral("Beta"), QStringLiteral("105")}));
+
+        // Saved report table edits persist across Workspace reload as well.
+        const QString wsPath = dir.filePath(QStringLiteral("workspace.ini"));
+        QString reportDate;
+        {
+            Workspace ws(wsPath);
+            ws.saveReport(QStringLiteral("Cooler Report"), QStringLiteral("Comparison body"), chatId, originalTable);
+            QCOMPARE(ws.reports().size(), 1);
+            reportDate = ws.reports().first().toMap().value(QStringLiteral("date")).toString();
+            QVERIFY(!reportDate.isEmpty());
+
+            QVariantMap updated = originalTable;
+            QVariantList rows = updated.value(QStringLiteral("rows")).toList();
+            QVariantMap alphaRow = rows.at(0).toMap();
+            alphaRow[QStringLiteral("cells")] = QStringList{QStringLiteral("Alpha"), QStringLiteral("75")};
+            rows[0] = alphaRow;
+            updated[QStringLiteral("rows")] = rows;
+            QVERIFY(ws.updateReportTable(QStringLiteral("Cooler Report"), reportDate, updated));
+            QVERIFY(!ws.updateReportTable(QStringLiteral("Missing Report"), reportDate, updated));
+        }
+
+        Workspace reloadedWs(wsPath);
+        QCOMPARE(reloadedWs.reports().size(), 1);
+        const QVariantList reportRows = reloadedWs.reports().first().toMap().value(QStringLiteral("table")).toMap().value(QStringLiteral("rows")).toList();
+        QCOMPARE(reportRows.size(), 2);
+        QCOMPARE(reportRows.at(0).toMap().value(QStringLiteral("cells")).toStringList(),
+                 (QStringList{QStringLiteral("Alpha"), QStringLiteral("75")}));
+        QCOMPARE(reportRows.at(1).toMap().value(QStringLiteral("cells")).toStringList(),
+                 (QStringList{QStringLiteral("Beta"), QStringLiteral("99")}));
     }
 };
 

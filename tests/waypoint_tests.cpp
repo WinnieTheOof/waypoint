@@ -3351,18 +3351,44 @@ private slots:
         auto *exportIcsBtn = item(collectedCard, "exportCollectedIcs");
         QTRY_VERIFY(exportIcsBtn && exportIcsBtn->isVisible());
 
-        // Verify sortable ResultTableCard column header sorting toggles cleanly on the active comparison table.
+        // Verify sortable ResultTableCard column sorting, sorted inline cell editing (updating sourceIndex, not display row),
+        // and automatic persistence back to ChatHistory.
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "resumeChat", Q_ARG(QVariant, QVariant(comparisonChat))));
         auto *companionTable = item(restoredCompanion, "companionResultTable");
-        if (companionTable && companionTable->isVisible()) {
-            auto *colHeader = item(companionTable, "resultColumnHeader-1");
-            QVERIFY(colHeader);
-            QCOMPARE(companionTable->property("sortColumn").toInt(), -1);
-            QVERIFY(QMetaObject::invokeMethod(colHeader, "click"));
-            QCOMPARE(companionTable->property("sortColumn").toInt(), 1);
-            QCOMPARE(companionTable->property("sortDescending").toBool(), false);
-            QVERIFY(QMetaObject::invokeMethod(colHeader, "click"));
-            QCOMPARE(companionTable->property("sortDescending").toBool(), true);
+        QVERIFY(companionTable);
+        QTRY_VERIFY(companionTable->isVisible());
+        auto *colHeader = item(companionTable, "resultColumnHeader-1");
+        QVERIFY(colHeader);
+        QCOMPARE(companionTable->property("sortColumn").toInt(), -1);
+        QVERIFY(QMetaObject::invokeMethod(colHeader, "click"));
+        QCOMPARE(companionTable->property("sortColumn").toInt(), 1);
+        QCOMPARE(companionTable->property("sortDescending").toBool(), false);
+        QVERIFY(QMetaObject::invokeMethod(colHeader, "click"));
+        QCOMPARE(companionTable->property("sortDescending").toBool(), true);
+        // Descending by Price puts Beta (99, sourceIndex 1) at displayed row 0 and Alpha (79, sourceIndex 0) at row 1.
+        companionTable->setProperty("editingCells", true);
+        auto *editNote = item(companionTable, "resultEditPersistenceNote");
+        QTRY_VERIFY(editNote && editNote->isVisible());
+        QVERIFY(editNote->property("text").toString().contains(QStringLiteral("saved automatically")));
+        auto *sortedCell01 = item(companionTable, "resultCellEditor-0-1");
+        QTRY_VERIFY(sortedCell01 && sortedCell01->isVisible());
+        QCOMPARE(sortedCell01->property("text").toString(), QStringLiteral("99"));
+        sortedCell01->setProperty("text", QStringLiteral("105"));
+        QVERIFY(QMetaObject::invokeMethod(sortedCell01, "editingFinished"));
+        // Verify Beta (source row 1) updated to 105 while Alpha (source row 0) stayed 79, and persisted in ChatHistory.
+        QVariantList persistedRows;
+        for (const QVariant &turnVar : restoredChats.chat(comparisonChat).value("turns").toList()) {
+            const auto rows = turnVar.toMap().value("table").toMap().value("rows").toList();
+            if (!rows.isEmpty())
+                persistedRows = rows;
         }
+        QCOMPARE(persistedRows.size(), 2);
+        QCOMPARE(persistedRows.at(0).toMap().value("cells").toStringList(), (QStringList{"Alpha", "79"}));
+        QCOMPARE(persistedRows.at(1).toMap().value("cells").toStringList(), (QStringList{"Beta", "105"}));
+        QCOMPARE(companionTable->property("sortColumn").toInt(), 1);
+        QCOMPARE(companionTable->property("sortDescending").toBool(), true);
+        QCOMPARE(companionTable->property("editingCells").toBool(), true);
+        companionTable->setProperty("editingCells", false);
 
         // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
         richView->setProperty("crashed", true);
@@ -3445,6 +3471,12 @@ private slots:
         }
         QVERIFY(extensionRegistry.removeExtension(liveExtId));
         QTRY_COMPARE_WITH_TIMEOUT(extensionRegistry.pendingEngineOperations(), 0, 5000);
+
+        // Verify profile accent color stripe renders when configured on BrowserSettings.
+        browserSettings.setProfileAccentColor(QStringLiteral("#059669"));
+        auto *accentStripe = item(restoredWindow->contentItem(), "profileAccentStripe");
+        QTRY_VERIFY(accentStripe && accentStripe->isVisible());
+        browserSettings.setProfileAccentColor(QString());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

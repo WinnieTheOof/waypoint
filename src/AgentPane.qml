@@ -37,7 +37,15 @@ Rectangle {
     property int sourceTab: -1
     property var conversation: []
     readonly property var replyTable: conversation[conversation.length - 1]?.table || {}
-    readonly property var conversationTables: conversation.filter(turn => turn.table).map(turn => turn.table).reverse()
+    readonly property var conversationTableEntries: {
+        const entries = []
+        for (let i = conversation.length - 1; i >= 0; --i) {
+            if (conversation[i]?.table)
+                entries.push({ turnIndex: i, table: conversation[i].table })
+        }
+        return entries
+    }
+    readonly property var conversationTables: conversationTableEntries.map(entry => entry.table)
     property string chatId: ""
     property string chatTitle: ""
     property bool loadingChat: false
@@ -57,6 +65,8 @@ Rectangle {
     property var pendingUserPrompt: null
     property var operateFeedback: []
     property bool collectedItemsExpanded: true
+    property string lastFailedGoal: ""
+    property string lastFailedMode: ""
     property string companionExtrasNotice: ""
     readonly property var companionProfile: {
         void pane.companionExtrasRevision
@@ -684,6 +694,8 @@ Rectangle {
         if ((request.mode === "operate" || request.includePage) && workspace.isWebUrl(request.pageUrl))
             approvedSites = [...approvedSites, request.pageUrl]
         goal = request.text
+        lastFailedGoal = ""
+        lastFailedMode = ""
         runInstructions = request.instructions
         runUsesMemory = Boolean(request.useMemory) && !shell.privateWindow
         runMemoryOwner = request.memoryOwner || ""
@@ -909,12 +921,19 @@ Rectangle {
         status = message
         if (message) {
             sendingFollowups = false
+            if (journal && goal) {
+                lastFailedGoal = goal
+                lastFailedMode = requestMode || "auto"
+            }
             if (journal)
                 recordRun("blocked", message)
             if (!prompt.text.trim()) {
                 prompt.text = goal
                 workflowMode = requestMode
             }
+        } else {
+            lastFailedGoal = ""
+            lastFailedMode = ""
         }
     }
 
@@ -1590,8 +1609,19 @@ Rectangle {
             objectName: "companionResultTable"
             Layout.fillWidth: true
             shell: pane.shell
+            persistable: !pane.shell.privateWindow && Boolean(pane.chatId)
             table: pane.running ? null : pane.conversationTables[Math.max(0, tableChoice.currentIndex)] || null
             onExportStatus: message => pane.status = message
+            onTableEdited: updatedTable => {
+                const entry = pane.conversationTableEntries[Math.max(0, tableChoice.currentIndex)]
+                if (!entry || entry.turnIndex < 0 || entry.turnIndex >= pane.conversation.length)
+                    return
+                const updated = pane.conversation.slice()
+                updated[entry.turnIndex] = Object.assign({}, updated[entry.turnIndex], { table: updatedTable })
+                pane.conversation = updated
+                if (!pane.shell.privateWindow && pane.chatId)
+                    chatHistory.updateTurnTable(pane.chatId, entry.turnIndex, updatedTable)
+            }
         }
 
         RowLayout {
@@ -1642,12 +1672,30 @@ Rectangle {
             }
         }
 
-        Label {
-            visible: Boolean(text)
+        RowLayout {
             Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            text: pane.phase === "delegated" ? browserTeam?.status || "" : pane.status
+            visible: Boolean(statusLabel.text)
+            Label {
+                id: statusLabel
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: pane.phase === "delegated" ? browserTeam?.status || "" : pane.status
+            }
+            Button {
+                objectName: "retryCompanionButton"
+                visible: !pane.running && Boolean(pane.lastFailedGoal)
+                enabled: pane.ready && pane.sourcesReady
+                text: qsTr("Retry")
+                onClicked: {
+                    const retryGoal = pane.lastFailedGoal
+                    const retryMode = pane.lastFailedMode || "auto"
+                    pane.lastFailedGoal = ""
+                    pane.lastFailedMode = ""
+                    prompt.text = retryGoal
+                    pane.start(retryMode)
+                }
+            }
         }
 
         Label {

@@ -95,6 +95,7 @@ public:
     void removeMeetingReport(const QString &meetingId);
     Q_INVOKABLE void saveReport(const QString &title, const QString &body, const QString &chatId = {},
                                 const QVariantMap &table = {});
+    Q_INVOKABLE bool updateReportTable(const QString &title, const QString &date, const QVariantMap &table);
     Q_INVOKABLE QString pageScript(const QVariantMap &action = {}, const QString &snapshot = {}) const;
     Q_INVOKABLE QString workerScript() const;
     Q_INVOKABLE QString pageControlDescription(const QVariantMap &action, const QVariantList &controls) const;

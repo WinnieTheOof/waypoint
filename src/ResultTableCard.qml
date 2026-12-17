@@ -6,20 +6,28 @@ ColumnLayout {
     id: card
     required property var table
     required property var shell
+    property bool persistable: false
+    property bool _internalUpdate: false
     signal exportStatus(string message)
+    signal tableEdited(var updatedTable)
     property bool chart: false
+    property string chartStyle: "bar"
+    property bool editingCells: false
+    property var editedTable: null
     property int sortColumn: -1
     property bool sortDescending: false
-    readonly property var columns: table?.columns || []
-    readonly property var rawRows: table?.rows || []
-    readonly property var rows: {
+    readonly property var activeTable: editedTable || table
+    readonly property var columns: activeTable?.columns || []
+    readonly property var rawRows: activeTable?.rows || []
+    readonly property var sortedEntries: {
+        const indexed = rawRows.map((row, idx) => ({ row: row, sourceIndex: idx }))
         if (sortColumn < 0 || sortColumn >= columns.length)
-            return rawRows
+            return indexed
         const col = sortColumn
         const dir = sortDescending ? -1 : 1
-        return rawRows.slice().sort((a, b) => {
-            const av = String(a?.cells?.[col] ?? "").trim()
-            const bv = String(b?.cells?.[col] ?? "").trim()
+        return indexed.slice().sort((a, b) => {
+            const av = String(a?.row?.cells?.[col] ?? "").trim()
+            const bv = String(b?.row?.cells?.[col] ?? "").trim()
             const an = parseMetric(av)
             const bn = parseMetric(bv)
             if (an !== null && bn !== null)
@@ -27,7 +35,8 @@ ColumnLayout {
             return av.localeCompare(bv) * dir
         })
     }
-    readonly property bool hasSources: table?.hasSources ?? false
+    readonly property var rows: sortedEntries.map(entry => entry.row)
+    readonly property bool hasSources: activeTable?.hasSources ?? false
     readonly property var numericColumns: columns.map((label, index) => ({ label, index }))
         .filter(column => column.index > 0 && rawRows.length > 0 && rawRows.every(row => parseMetric(row.cells[column.index]) !== null))
     readonly property int activeColumn: series.currentValue ?? -1
@@ -42,9 +51,36 @@ ColumnLayout {
     visible: rawRows.length > 0
     spacing: 4
     onTableChanged: {
+        if (_internalUpdate) {
+            editedTable = null
+            return
+        }
         chart = false
+        chartStyle = "bar"
+        editingCells = false
+        editedTable = null
         sortColumn = -1
         sortDescending = false
+    }
+
+    function updateCell(sourceRowIndex, colIndex, newValue) {
+        if (!activeTable || !activeTable.rows || sourceRowIndex < 0 || sourceRowIndex >= activeTable.rows.length)
+            return
+        const row = activeTable.rows[sourceRowIndex]
+        if (!row || !row.cells || colIndex < 0 || colIndex >= row.cells.length)
+            return
+        const normalized = String(newValue ?? "").trim().slice(0, 240)
+        if (String(row.cells[colIndex] ?? "") === normalized)
+            return
+        const copy = JSON.parse(JSON.stringify(activeTable))
+        copy.rows[sourceRowIndex].cells[colIndex] = normalized
+        editedTable = copy
+        _internalUpdate = true
+        try {
+            tableEdited(copy)
+        } finally {
+            _internalUpdate = false
+        }
     }
 
     function parseMetric(cell) {
@@ -86,6 +122,12 @@ ColumnLayout {
             font.weight: Font.DemiBold
         }
         ToolButton {
+            objectName: "toggleChartStyle"
+            visible: card.chart && card.numericColumns.length > 0 && card.values.length > 1
+            text: card.chartStyle === "bar" ? qsTr("Line") : qsTr("Bar")
+            onClicked: card.chartStyle = card.chartStyle === "bar" ? "line" : "bar"
+        }
+        ToolButton {
             objectName: "toggleResultChart"
             visible: card.numericColumns.length > 0
             text: card.chart ? qsTr("Table") : qsTr("Chart")
@@ -99,14 +141,22 @@ ColumnLayout {
             Menu {
                 id: tableMenu
                 MenuItem {
+                    objectName: "toggleEditResultCells"
+                    text: card.editingCells ? qsTr("Done editing") : qsTr("Edit cells")
+                    onTriggered: {
+                        card.chart = false
+                        card.editingCells = !card.editingCells
+                    }
+                }
+                MenuItem {
                     text: qsTr("Copy CSV")
-                    onTriggered: workspace.copy(workspace.tableCsv(card.table))
+                    onTriggered: workspace.copy(workspace.tableCsv(card.activeTable))
                 }
                 MenuItem {
                     objectName: "exportResultCsv"
                     text: qsTr("Export CSV")
                     onTriggered: {
-                        const path = workspace.exportTable(card.table)
+                        const path = workspace.exportTable(card.activeTable)
                         card.exportStatus(path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the table."))
                     }
                 }
@@ -135,6 +185,19 @@ ColumnLayout {
         visible: card.chart && card.values.length > 0
         text: qsTr("Range: %1 – %2 (%3 items)").arg(card.minMetric).arg(card.maxMetric).arg(card.values.length)
         textFormat: Text.PlainText
+        opacity: 0.72
+        font.pixelSize: 12
+        Layout.fillWidth: true
+    }
+
+    Label {
+        objectName: "resultEditPersistenceNote"
+        visible: !card.chart && card.editingCells
+        text: card.persistable
+            ? qsTr("Editing cells — changes are saved automatically.")
+            : qsTr("Editing cells — temporary edits for charts and export only.")
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
         opacity: 0.72
         font.pixelSize: 12
         Layout.fillWidth: true
@@ -186,33 +249,48 @@ ColumnLayout {
                 }
             }
             Repeater {
-                model: card.rows
+                model: card.sortedEntries
                 delegate: Row {
                     id: tableRow
+                    required property int index
                     required property var modelData
                     Repeater {
-                        model: tableRow.modelData.cells
-                        delegate: Label {
+                        model: tableRow.modelData.row.cells
+                        delegate: Item {
+                            id: cellBox
+                            required property int index
                             required property string modelData
                             width: card.cellWidth
                             height: 34
-                            leftPadding: 8
-                            rightPadding: 8
-                            text: modelData
-                            textFormat: Text.PlainText
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
+                            Label {
+                                anchors.fill: parent
+                                leftPadding: 8
+                                rightPadding: 8
+                                visible: !card.editingCells
+                                text: cellBox.modelData
+                                textFormat: Text.PlainText
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                            TextField {
+                                objectName: "resultCellEditor-" + tableRow.index + "-" + cellBox.index
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                visible: card.editingCells
+                                text: cellBox.modelData
+                                onEditingFinished: card.updateCell(tableRow.modelData.sourceIndex, cellBox.index, text)
+                            }
                         }
                     }
                     ToolButton {
                         objectName: "resultRowSource"
                         visible: card.hasSources
-                        enabled: workspace.isWebUrl(tableRow.modelData.url)
+                        enabled: workspace.isWebUrl(tableRow.modelData.row.url)
                         height: 34
                         width: card.sourceWidth
                         text: enabled ? qsTr("Open") : "—"
                         Accessible.name: qsTr("Open row source")
-                        onClicked: card.shell.openCompanionPage(tableRow.modelData.url)
+                        onClicked: card.shell.openCompanionPage(tableRow.modelData.row.url)
                     }
                 }
             }
@@ -222,7 +300,7 @@ ColumnLayout {
     ScrollView {
         id: chartView
         objectName: "resultChartView"
-        visible: card.chart
+        visible: card.chart && card.chartStyle === "bar"
         Layout.fillWidth: true
         Layout.preferredHeight: Math.min(180, bars.implicitHeight)
         contentWidth: availableWidth
@@ -271,6 +349,63 @@ ColumnLayout {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                     }
+                }
+            }
+        }
+    }
+
+    Item {
+        id: lineChartContainer
+        objectName: "resultLineChartView"
+        visible: card.chart && card.chartStyle === "line" && card.values.length > 1
+        Layout.fillWidth: true
+        Layout.preferredHeight: 170
+        onVisibleChanged: if (visible) lineCanvas.requestPaint()
+        Connections {
+            target: card
+            function onValuesChanged() { if (lineChartContainer.visible) lineCanvas.requestPaint() }
+            function onChartStyleChanged() { if (lineChartContainer.visible) lineCanvas.requestPaint() }
+        }
+        Canvas {
+            id: lineCanvas
+            anchors.fill: parent
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                const vals = card.values || []
+                if (vals.length < 2 || width < 40 || height < 40)
+                    return
+                const padL = 16, padR = 16, padT = 18, padB = 26
+                const w = width - padL - padR
+                const h = height - padT - padB
+                const minV = card.minMetric
+                const maxV = card.maxMetric
+                const spanV = (maxV - minV) || 1
+                ctx.strokeStyle = card.shell ? String(card.shell.edge) : "#555555"
+                ctx.lineWidth = 1
+                ctx.beginPath()
+                ctx.moveTo(padL, padT + h)
+                ctx.lineTo(padL + w, padT + h)
+                ctx.stroke()
+                ctx.strokeStyle = typeof theme !== "undefined" ? String(theme.accent) : "#2563eb"
+                ctx.lineWidth = 2.5
+                ctx.beginPath()
+                const pts = []
+                for (let i = 0; i < vals.length; i++) {
+                    const px = padL + (w * i) / (vals.length - 1)
+                    const py = padT + h - ((vals[i] - minV) / spanV) * h
+                    pts.push({ x: px, y: py })
+                    if (i === 0)
+                        ctx.moveTo(px, py)
+                    else
+                        ctx.lineTo(px, py)
+                }
+                ctx.stroke()
+                ctx.fillStyle = typeof theme !== "undefined" ? String(theme.accent) : "#2563eb"
+                for (let i = 0; i < pts.length; i++) {
+                    ctx.beginPath()
+                    ctx.arc(pts[i].x, pts[i].y, 4, 0, Math.PI * 2)
+                    ctx.fill()
                 }
             }
         }

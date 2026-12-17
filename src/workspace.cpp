@@ -834,6 +834,29 @@ void Workspace::saveReport(const QString &title, const QString &body, const QStr
     remember("reports", entry, 30);
 }
 
+bool Workspace::updateReportTable(const QString &title, const QString &date, const QVariantMap &table) {
+    if (m_privateMode || date.isEmpty())
+        return false;
+    const auto normalized = ResultTable::normalize(table);
+    if (normalized.isEmpty())
+        return false;
+    auto entries = reports();
+    for (int i = 0; i < entries.size(); ++i) {
+        auto entry = entries.at(i).toMap();
+        if (entry.value("date").toString() == date && entry.value("title").toString() == title) {
+            entry["table"] = normalized;
+            entries[i] = entry;
+            settings.setValue("reports", entries);
+            settings.sync();
+            if (settings.status() != QSettings::NoError)
+                return false;
+            emit changed();
+            return true;
+        }
+    }
+    return false;
+}
+
 void Workspace::saveMeetingReport(const QString &meetingId, const QString &title, const QString &body) {
     if (meetingId.isEmpty() || body.trimmed().isEmpty())
         return;

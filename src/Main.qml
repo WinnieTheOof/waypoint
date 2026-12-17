@@ -51,6 +51,8 @@ ApplicationWindow {
     readonly property string activeOwner: tabs.get(activeIndex)?.ownerChat || ""
     readonly property color surface: theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
     readonly property color edge: Qt.alpha(theme.foreground, 0.16)
+    readonly property color profileAccent: !privateWindow && typeof browserSettings !== "undefined" && browserSettings && browserSettings.profileAccentColor
+        ? browserSettings.profileAccentColor : theme.accent
     readonly property var knowledgeScopes: [{ name: "", label: qsTr("All companions") }]
         .concat(workspace.companions.map(entry => ({ name: entry.name, label: entry.name })))
 
@@ -1201,6 +1203,16 @@ ApplicationWindow {
             color: chatTabsStrip.dropTarget?.transfer ? Qt.tint(win.surface, Qt.alpha(theme.accent, 0.21)) : win.surface
             Layout.fillWidth: true
             implicitHeight: 49
+            Rectangle {
+                id: profileAccentStripe
+                objectName: "profileAccentStripe"
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 3
+                visible: !win.privateWindow && typeof browserSettings !== "undefined" && Boolean(browserSettings) && Boolean(browserSettings.profileAccentColor)
+                color: win.profileAccent
+            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12
@@ -1208,7 +1220,7 @@ ApplicationWindow {
                 spacing: 6
                 Label {
                     text: "Waypoint"
-                    color: theme.accent
+                    color: win.profileAccent
                     font.bold: true
                     font.pixelSize: 15
                     Layout.rightMargin: 10
@@ -1781,8 +1793,16 @@ ApplicationWindow {
                         objectName: "libraryResultTable"
                         Layout.fillWidth: true
                         shell: win
+                        persistable: !win.privateWindow && win.libraryMode === "reports" && Boolean(win.selectedReport?.date)
                         table: win.selectedReport?.table || null
                         onExportStatus: message => win.browserStatus = message
+                        onTableEdited: updatedTable => {
+                            if (!win.selectedReport)
+                                return
+                            win.selectedReport = Object.assign({}, win.selectedReport, { table: updatedTable })
+                            if (!win.privateWindow && win.libraryMode === "reports" && win.selectedReport.date)
+                                workspace.updateReportTable(win.selectedReport.title, win.selectedReport.date, updatedTable)
+                        }
                     }
                     Flow {
                         Layout.fillWidth: true
