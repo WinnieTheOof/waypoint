@@ -49,6 +49,10 @@ QByteArray fakeOperateCodexScript() {
         "    reply = {'answer': 'Submitting search.', 'open_url': '', 'find_text': '', 'action': {'kind': 'press_key', 'target': 1, 'value': 'Enter'}, 'result_table': None}\n"
         "elif 'STEP_GO_BACK' in prompt:\n"
         "    reply = {'answer': 'Returning to deals list.', 'open_url': '', 'find_text': '', 'action': {'kind': 'go_back', 'target': 0, 'value': ''}, 'result_table': None}\n"
+        "elif 'STEP_MCP_CALL' in prompt:\n"
+        "    assert 'mcp_tools' in prompt and 'lookup_deal' in prompt\n"
+        "    payload = json.dumps({'serverId': 'srv-1', 'tool': 'lookup_deal', 'arguments': {'sku': 'X1'}})\n"
+        "    reply = {'answer': 'Querying deal price via MCP.', 'open_url': '', 'find_text': '', 'action': {'kind': 'mcp_call', 'target': 0, 'value': payload}, 'result_table': None}\n"
         "else:\n"
         "    reply = {'answer': 'Best deals compared.', 'open_url': '', 'find_text': '', 'action': {'kind': 'done', 'target': 0, 'value': ''}, 'result_table': {'title': 'Lenovo Deals', 'columns': ['Model', 'Price'], 'rows': [{'cells': ['ThinkPad X1', '1299'], 'url': 'https://lenovo.example/x1'}]}}\n"
         "with open(out_file, 'w', encoding='utf-8') as f:\n"
@@ -247,6 +251,32 @@ private slots:
         runStep(QStringLiteral("STEP_GO_BACK"), &action, &table);
         QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("go_back"));
 
+        {
+            Backend mcpBackend;
+            QSignalSpy done(&mcpBackend, &Backend::completed);
+            mcpBackend.askWithContext({
+                {"question", QStringLiteral("STEP_MCP_CALL")},
+                {"operate_tab", true},
+                {"result_table", true},
+                {"browser_state", QJsonObject{
+                    {"page", "https://lenovo.example/edu"},
+                    {"mcp_tools", QJsonArray{QJsonObject{
+                        {"serverId", "srv-1"},
+                        {"serverName", "Deals MCP"},
+                        {"name", "lookup_deal"},
+                        {"permission", "ask"}
+                    }}}
+                }}
+            });
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+            QVERIFY(mcpBackend.succeeded());
+            QCOMPARE(mcpBackend.action().value(QStringLiteral("kind")).toString(), QStringLiteral("mcp_call"));
+            const QJsonObject mcpPayload = QJsonDocument::fromJson(
+                mcpBackend.action().value(QStringLiteral("value")).toString().toUtf8()).object();
+            QCOMPARE(mcpPayload.value(QStringLiteral("serverId")).toString(), QStringLiteral("srv-1"));
+            QCOMPARE(mcpPayload.value(QStringLiteral("tool")).toString(), QStringLiteral("lookup_deal"));
+        }
+
         runStep(QStringLiteral("STEP_DONE"), &action, &table);
         QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("done"));
         QCOMPARE(table.value(QStringLiteral("rows")).toList().size(), 1);
@@ -270,6 +300,95 @@ private slots:
         QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("press_key"));
         runWorkerStep(QStringLiteral("STEP_GO_BACK"), &action);
         QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("go_back"));
+    }
+
+    void showcaseLenovoStoreDealComparisonPipeline() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        TaskScratchpad pad(dir.path(), true);
+        const QString chatId = QStringLiteral("lenovo-showcase-chat");
+
+        // Simulate multi-page deal collection after a manual SSO login pause.
+        QVERIFY(pad.addItemFromJson(chatId, QStringLiteral(
+            "{\"title\":\"ThinkPad T14s Gen 6\",\"category\":\"deal\",\"url\":\"https://lenovo.example/edu/t14s\","
+            "\"fields\":{\"price\":\"1149 EUR\",\"ram\":\"32 GB\",\"cpu\":\"Ryzen AI 7\",\"display\":\"14 OLED\"}}"))
+            .value(QStringLiteral("ok")).toBool());
+        QVERIFY(pad.addItemFromJson(chatId, QStringLiteral(
+            "{\"title\":\"ThinkPad X1 Carbon Gen 13\",\"category\":\"deal\",\"url\":\"https://lenovo.example/edu/x1c\","
+            "\"fields\":{\"price\":\"1499 EUR\",\"ram\":\"32 GB\",\"cpu\":\"Core Ultra 7\",\"display\":\"14 2.8K\"}}"))
+            .value(QStringLiteral("ok")).toBool());
+        QVERIFY(pad.addItemFromJson(chatId, QStringLiteral(
+            "{\"title\":\"Yoga Pro 7 Gen 10\",\"category\":\"deal\",\"url\":\"https://lenovo.example/edu/yoga7\","
+            "\"fields\":{\"price\":\"999 EUR\",\"ram\":\"32 GB\",\"cpu\":\"Ryzen 7\",\"display\":\"14.5 3K\"}}"))
+            .value(QStringLiteral("ok")).toBool());
+
+        QCOMPARE(pad.itemCount(chatId), 3);
+        const QVariantMap table = pad.toResultTable(chatId, QStringLiteral("Lenovo Education Deals"));
+        QCOMPARE(table.value(QStringLiteral("title")).toString(), QStringLiteral("Lenovo Education Deals"));
+        QCOMPARE(table.value(QStringLiteral("rows")).toList().size(), 3);
+        QVERIFY(table.value(QStringLiteral("hasSources")).toBool());
+
+        // Verify CSV and HTML/Slides report exports include collected prices and direct URLs.
+        Workspace ws(dir.filePath(QStringLiteral("workspace.ini")));
+        ws.setDownloadFolder(QUrl::fromLocalFile(dir.path()));
+        const QString csv = ws.tableCsv(table);
+        QVERIFY(csv.contains(QStringLiteral("ThinkPad T14s Gen 6")));
+        QVERIFY(csv.contains(QStringLiteral("1149 EUR")));
+        QVERIFY(csv.contains(QStringLiteral("https://lenovo.example/edu/t14s")));
+        const QString htmlPath = ws.exportReportHtml(QStringLiteral("Lenovo Education Shortlist"),
+                                                     QStringLiteral("Top 32 GB student laptop deals."), table);
+        QVERIFY(QFileInfo::exists(htmlPath));
+        QFile htmlFile(htmlPath);
+        QVERIFY(htmlFile.open(QIODevice::ReadOnly));
+        const QString html = QString::fromUtf8(htmlFile.readAll());
+        QVERIFY(html.contains(QStringLiteral("Yoga Pro 7 Gen 10")));
+        QVERIFY(html.contains(QStringLiteral("999 EUR")));
+    }
+
+    void showcaseMoodleCalendarDeadlineExtractionPipeline() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        TaskScratchpad pad(dir.path(), true);
+        const QString chatId = QStringLiteral("moodle-showcase-chat");
+
+        // Simulate multi-course Moodle deadline collection after university SSO login pause.
+        QVERIFY(pad.addItemFromJson(chatId, QStringLiteral(
+            "{\"title\":\"Algorithms Problem Set 4\",\"category\":\"event\",\"url\":\"https://moodle.example/mod/assign/4\","
+            "\"fields\":{\"date\":\"2026-05-12\",\"startTime\":\"23:00\",\"endTime\":\"23:59\",\"course\":\"CS-201\",\"location\":\"Moodle\"}}"))
+            .value(QStringLiteral("ok")).toBool());
+        QVERIFY(pad.addItemFromJson(chatId, QStringLiteral(
+            "{\"title\":\"Operating Systems Midterm\",\"category\":\"event\",\"url\":\"https://moodle.example/mod/quiz/9\","
+            "\"fields\":{\"date\":\"2026-05-18\",\"startTime\":\"09:00\",\"endTime\":\"11:00\",\"course\":\"CS-310\",\"location\":\"Hall B123\"}}"))
+            .value(QStringLiteral("ok")).toBool());
+
+        QCOMPARE(pad.eventCount(chatId), 2);
+        const QVariantMap icsExport = pad.exportIcs(chatId, dir.path());
+        QVERIFY(icsExport.value(QStringLiteral("ok")).toBool());
+        const QString icsPath = icsExport.value(QStringLiteral("path")).toString();
+        QVERIFY(!icsPath.isEmpty());
+        QVERIFY(QFileInfo::exists(icsPath));
+
+        QFile icsFile(icsPath);
+        QVERIFY(icsFile.open(QIODevice::ReadOnly));
+        const QString ics = QString::fromUtf8(icsFile.readAll());
+        QVERIFY(ics.contains(QStringLiteral("BEGIN:VCALENDAR")));
+        QCOMPARE(ics.count(QStringLiteral("BEGIN:VEVENT")), 2);
+        QVERIFY(ics.contains(QStringLiteral("SUMMARY:Algorithms Problem Set 4")));
+        QVERIFY(ics.contains(QStringLiteral("SUMMARY:Operating Systems Midterm")));
+        QVERIFY(ics.contains(QStringLiteral("DTSTART:20260518T090000")));
+        QVERIFY(ics.contains(QStringLiteral("DTEND:20260518T110000")));
+        QVERIFY(ics.contains(QStringLiteral("LOCATION:Hall B123")));
+
+        const QVariantList items = pad.itemsForChat(chatId);
+        QCOMPARE(items.size(), 2);
+        const QUrl parsed = pad.googleCalendarEventUrl(items.at(1).toMap());
+        QCOMPARE(parsed.host(), QStringLiteral("calendar.google.com"));
+        const QUrlQuery q(parsed);
+        QCOMPARE(q.queryItemValue(QStringLiteral("text")), QStringLiteral("Operating Systems Midterm"));
+        QCOMPARE(q.queryItemValue(QStringLiteral("location")), QStringLiteral("Hall B123"));
+        QCOMPARE(q.queryItemValue(QStringLiteral("dates")), QStringLiteral("20260518T090000/20260518T110000"));
     }
 };
 

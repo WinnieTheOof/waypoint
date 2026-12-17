@@ -3,8 +3,10 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <memory>
 #include <QJSValue>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -1662,6 +1664,25 @@ private slots:
             "    sys.exit(0)\n"
             "state = input['browser_state']\n"
             "count = len(state['steps'])\n"
+            "if question == 'Check MCP price tool':\n"
+            "    fb = state.get('user_feedback') or []\n"
+            "    if fb:\n"
+            "        assert any('MCP-PRICE-899' in str(item.get('reply', '')) for item in fb)\n"
+            "        reply = dict(answer='MCP verified price: 899 EUR', open_url='', find_text='', action=dict(kind='done', target=0, value=''), result_table=None)\n"
+            "    else:\n"
+            "        tools = state.get('mcp_tools') or []\n"
+            "        assert len(tools) >= 1 and any(t['name'] == 'lookup_price' for t in tools)\n"
+            "        chosen = next(t for t in tools if t['name'] == 'lookup_price')\n"
+            "        payload = json.dumps(dict(serverId=chosen['serverId'], tool='lookup_price', arguments=dict(sku='X1')))\n"
+            "        reply = dict(answer='Need to query lookup_price via MCP.', open_url='', find_text='', action=dict(kind='mcp_call', target=0, value=payload), result_table=None)\n"
+            "    output.write_text(json.dumps(reply))\n"
+            "    sys.exit(0)\n"
+            "if question.startswith('Check blocked MCP tool:'):\n"
+            "    srv_id = question.split(':', 1)[1].strip()\n"
+            "    payload = json.dumps(dict(serverId=srv_id, tool='lookup_price', arguments=dict(sku='X1')))\n"
+            "    reply = dict(answer='Trying blocked MCP tool.', open_url='', find_text='', action=dict(kind='mcp_call', target=0, value=payload), result_table=None)\n"
+            "    output.write_text(json.dumps(reply))\n"
+            "    sys.exit(0)\n"
             "if question == 'Open a second chat page':\n"
             "    if count:\n"
             "        assert state['page'].endswith('/start') and 'Workflow start' in state['text']\n"
@@ -3389,6 +3410,100 @@ private slots:
         QCOMPARE(companionTable->property("sortDescending").toBool(), true);
         QCOMPARE(companionTable->property("editingCells").toBool(), true);
         companionTable->setProperty("editingCells", false);
+
+        // Verify contextual follow-up suggestion chips render on completed chat and prefill without firing unsolicited runs.
+        auto *followupRow = item(restoredCompanion, "followupSuggestionsRow");
+        QTRY_VERIFY(followupRow && followupRow->isVisible());
+        auto *followupChip0 = item(followupRow, "followupChip-0");
+        QTRY_VERIFY(followupChip0 && followupChip0->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(followupChip0, "click"));
+        auto *followupPrompt = item(restoredCompanion, "prompt");
+        QVERIFY(followupPrompt && !followupPrompt->property("text").toString().trimmed().isEmpty());
+        QCOMPARE(restoredCompanion->property("phase").toString(), QStringLiteral("idle"));
+
+        // Verify live permission-gated agent mcp_call (ask -> approve -> live HTTP call -> feedback -> done, and block).
+        QTcpServer liveMcpServer;
+        QVERIFY(liveMcpServer.listen(QHostAddress::LocalHost, 0));
+        int mcpCallCount = 0;
+        connect(&liveMcpServer, &QTcpServer::newConnection, &liveMcpServer, [&liveMcpServer, &mcpCallCount]() {
+            while (liveMcpServer.hasPendingConnections()) {
+                QTcpSocket *sock = liveMcpServer.nextPendingConnection();
+                auto buf = std::make_shared<QByteArray>();
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, buf, &mcpCallCount]() {
+                    buf->append(sock->readAll());
+                    const int sep = buf->indexOf("\r\n\r\n");
+                    if (sep < 0)
+                        return;
+                    const QByteArray header = buf->left(sep);
+                    int contentLen = 0;
+                    for (const QByteArray &line : header.split('\n')) {
+                        if (line.toLower().startsWith("content-length:"))
+                            contentLen = line.mid(15).trimmed().toInt();
+                    }
+                    const QByteArray body = buf->mid(sep + 4);
+                    if (body.size() < contentLen)
+                        return;
+                    const QJsonObject req = QJsonDocument::fromJson(body).object();
+                    const QString method = req.value(QStringLiteral("method")).toString();
+                    const int id = req.value(QStringLiteral("id")).toInt();
+                    QJsonObject result;
+                    if (method == QStringLiteral("initialize")) {
+                        result = QJsonObject{{QStringLiteral("protocolVersion"), QStringLiteral("2025-03-26")}};
+                    } else if (method == QStringLiteral("tools/list")) {
+                        result = QJsonObject{{QStringLiteral("tools"), QJsonArray{
+                            QJsonObject{{QStringLiteral("name"), QStringLiteral("lookup_price")},
+                                        {QStringLiteral("description"), QStringLiteral("Look up live deal price")}}
+                        }}};
+                    } else if (method == QStringLiteral("tools/call")) {
+                        ++mcpCallCount;
+                        result = QJsonObject{{QStringLiteral("content"), QJsonArray{
+                            QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
+                                        {QStringLiteral("text"), QStringLiteral("MCP-PRICE-899")}}
+                        }}};
+                    }
+                    const QByteArray payload = QJsonDocument(QJsonObject{
+                        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                        {QStringLiteral("id"), id},
+                        {QStringLiteral("result"), result}
+                    }).toJson(QJsonDocument::Compact);
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                + QByteArray::number(payload.size()) + "\r\nConnection: close\r\n\r\n" + payload);
+                    sock->disconnectFromHost();
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                });
+            }
+        });
+        const QString liveMcpEndpoint = QStringLiteral("http://127.0.0.1:%1/mcp").arg(liveMcpServer.serverPort());
+        const QString liveMcpServerId = mcpClient.addServer(QStringLiteral("Live Deal MCP"), liveMcpEndpoint)
+                                            .value(QStringLiteral("id")).toString();
+        QVERIFY(!liveMcpServerId.isEmpty());
+        QSignalSpy mcpDiscSpy(&mcpClient, &McpClient::discoveryFinished);
+        mcpClient.discoverTools(liveMcpServerId);
+        QTRY_COMPARE_WITH_TIMEOUT(mcpDiscSpy.size(), 1, 5000);
+        QCOMPARE(mcpDiscSpy.last().at(1).toBool(), true);
+        QCOMPARE(mcpClient.toolPermission(liveMcpServerId, QStringLiteral("lookup_price")), QStringLiteral("ask"));
+
+        // Run an operate turn that proposes mcp_call; must pause for approval before calling HTTP server.
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "startNewChat"));
+        followupPrompt->setProperty("text", QStringLiteral("Check MCP price tool"));
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "start", Q_ARG(QVariant, QVariant("operate"))));
+        QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("phase").toString(), QStringLiteral("approval"), 10000);
+        QCOMPARE(mcpCallCount, 0);
+        auto *approveMcpBtn = item(restoredCompanion, "approvePageStep");
+        QTRY_VERIFY(approveMcpBtn && approveMcpBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(approveMcpBtn, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("phase").toString(), QStringLiteral("idle"), 10000);
+        QCOMPARE(mcpCallCount, 1);
+        QCOMPARE(restoredCompanion->property("resultText").toString(), QStringLiteral("MCP verified price: 899 EUR"));
+
+        // Blocking the tool prevents execution and surfaces a clear permission block status.
+        QVERIFY(mcpClient.setToolPermission(liveMcpServerId, QStringLiteral("lookup_price"), QStringLiteral("block")));
+        followupPrompt->setProperty("text", QStringLiteral("Check blocked MCP tool:") + liveMcpServerId);
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "start", Q_ARG(QVariant, QVariant("operate"))));
+        QTRY_COMPARE_WITH_TIMEOUT(restoredCompanion->property("phase").toString(), QStringLiteral("idle"), 10000);
+        QCOMPARE(mcpCallCount, 1);
+        QVERIFY(restoredCompanion->property("status").toString().contains(QStringLiteral("MCP permissions block")));
+        QVERIFY(mcpClient.removeServer(liveMcpServerId));
 
         // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
         richView->setProperty("crashed", true);
