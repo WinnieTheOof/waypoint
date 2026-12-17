@@ -300,7 +300,11 @@ private slots:
         BrowserSettings settings(dir.path(), true);
 
         const QVariantList all = settings.searchSettings(QString());
-        QCOMPARE(all.size(), 16);
+        QCOMPARE(all.size(), 17);
+
+        const QVariantList defaultBrowserHits = settings.searchSettings(QStringLiteral("default browser"));
+        QVERIFY(!defaultBrowserHits.isEmpty());
+        QCOMPARE(defaultBrowserHits.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("default-browser"));
 
         const QVariantList searchHits = settings.searchSettings(QStringLiteral("search engine"));
         QVERIFY(!searchHits.isEmpty());
@@ -324,6 +328,74 @@ private slots:
         QCOMPARE(usageHits.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("usage"));
 
         QVERIFY(settings.searchSettings(QStringLiteral("zzzz-no-match-999")).isEmpty());
+    }
+
+    void defaultBrowserRegistrationUsesXdgSettingsAndDesktopEntryHandlesHttp() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.filePath(QStringLiteral("bin"));
+        QVERIFY(QDir().mkpath(binDir));
+        const QString stateFile = dir.filePath(QStringLiteral("default-browser.txt"));
+        {
+            QFile sf(stateFile);
+            QVERIFY(sf.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            sf.write("firefox.desktop\n");
+        }
+        const QString fakeXdg = binDir + QStringLiteral("/xdg-settings");
+        {
+            QFile script(fakeXdg);
+            QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            script.write(
+                "#!/bin/sh\n"
+                "STATE=\"$WAYPOINT_TEST_DEFAULT_BROWSER_FILE\"\n"
+                "if [ \"$1\" = \"get\" ] && [ \"$2\" = \"default-web-browser\" ]; then\n"
+                "  cat \"$STATE\"\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [ \"$1\" = \"set\" ] && [ \"$2\" = \"default-web-browser\" ]; then\n"
+                "  printf '%s\\n' \"$3\" > \"$STATE\"\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n");
+            QVERIFY(QFile::setPermissions(fakeXdg,
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                | QFileDevice::ReadGroup | QFileDevice::ExeGroup));
+        }
+
+        const QByteArray oldPath = qgetenv("PATH");
+        const QByteArray oldState = qgetenv("WAYPOINT_TEST_DEFAULT_BROWSER_FILE");
+        qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
+        qputenv("WAYPOINT_TEST_DEFAULT_BROWSER_FILE", stateFile.toUtf8());
+        const auto restoreEnv = qScopeGuard([oldPath, oldState]() {
+            qputenv("PATH", oldPath);
+            if (oldState.isEmpty())
+                qunsetenv("WAYPOINT_TEST_DEFAULT_BROWSER_FILE");
+            else
+                qputenv("WAYPOINT_TEST_DEFAULT_BROWSER_FILE", oldState);
+        });
+
+        BrowserSettings regular(dir.path(), false);
+        const QVariantMap before = regular.defaultBrowserStatus();
+        QCOMPARE(before.value(QStringLiteral("supported")).toBool(), true);
+        QCOMPARE(before.value(QStringLiteral("isDefault")).toBool(), false);
+        QCOMPARE(before.value(QStringLiteral("current")).toString(), QStringLiteral("firefox.desktop"));
+
+        // Private sessions cannot modify system default browser.
+        BrowserSettings priv(dir.path(), true);
+        QCOMPARE(priv.setAsDefaultBrowser().value(QStringLiteral("ok")).toBool(), false);
+
+        const QVariantMap after = regular.setAsDefaultBrowser();
+        QCOMPARE(after.value(QStringLiteral("ok")).toBool(), true);
+        QCOMPARE(after.value(QStringLiteral("isDefault")).toBool(), true);
+        QCOMPARE(regular.defaultBrowserStatus().value(QStringLiteral("isDefault")).toBool(), true);
+
+        // Verify waypoint.desktop declares %u and HTTP/HTTPS MIME handlers.
+        QFile desktop(QStringLiteral(QT_TESTCASE_SOURCEDIR) + QStringLiteral("/share/waypoint.desktop"));
+        QVERIFY(desktop.open(QIODevice::ReadOnly));
+        const QString desktopText = QString::fromUtf8(desktop.readAll());
+        QVERIFY(desktopText.contains(QStringLiteral("Exec=waypoint %u")));
+        QVERIFY(desktopText.contains(QStringLiteral("x-scheme-handler/http")));
+        QVERIFY(desktopText.contains(QStringLiteral("x-scheme-handler/https")));
     }
 
     void importChromiumBookmarksJson() {

@@ -2210,7 +2210,7 @@ private slots:
         const auto dropPoint = drop->mapToScene(QPointF(drop->width() / 2, drop->height() / 2));
         QMimeData document;
         document.setUrls({QUrl::fromLocalFile(notesFile)});
-        QDragEnterEvent enter(dropPoint.toPoint(), Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
+        QDragEnterEvent enter(dropPoint, Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
         QCoreApplication::sendEvent(window, &enter);
         QVERIFY(enter.isAccepted());
         QDropEvent dropped(dropPoint, Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
@@ -3420,6 +3420,25 @@ private slots:
         auto *followupPrompt = item(restoredCompanion, "prompt");
         QVERIFY(followupPrompt && !followupPrompt->property("text").toString().trimmed().isEmpty());
         QCOMPARE(restoredCompanion->property("phase").toString(), QStringLiteral("idle"));
+
+        // Verify live media capture indicator + one-click Stop button, tab mute toggle, and tab hover preview metadata.
+        const int activeRichTabId = restoredWindow->property("activeTabId").toInt();
+        QVariant previewVar;
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "tabPreviewInfo", Q_RETURN_ARG(QVariant, previewVar), Q_ARG(QVariant, activeRichTabId)));
+        const QVariantMap previewMap = previewVar.toMap();
+        QVERIFY(!previewMap.value(QStringLiteral("title")).toString().isEmpty());
+        QVERIFY(!previewMap.value(QStringLiteral("summary")).toString().isEmpty());
+        richView->setProperty("capturingScreen", true);
+        auto *stopCaptureBtn = item(restoredWindow->contentItem(), "stopMediaCaptureButton");
+        QTRY_VERIFY(stopCaptureBtn && stopCaptureBtn->isVisible());
+        QVERIFY(stopCaptureBtn->property("text").toString().contains(QStringLiteral("Screen")));
+        QVERIFY(QMetaObject::invokeMethod(stopCaptureBtn, "click"));
+        QTRY_VERIFY(!richView->property("capturingScreen").toBool());
+        QTRY_VERIFY(!stopCaptureBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "toggleTabMute", Q_ARG(QVariant, activeRichTabId)));
+        QCOMPARE(richView->property("muted").toBool(), true);
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "toggleTabMute", Q_ARG(QVariant, activeRichTabId)));
+        QCOMPARE(richView->property("muted").toBool(), false);
 
         // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
         richView->setProperty("crashed", true);

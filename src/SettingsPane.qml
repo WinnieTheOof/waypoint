@@ -17,6 +17,8 @@ ScrollView {
     property var previewData: null
     property string importNotice: ""
     property string importError: ""
+    property var defaultBrowserState: ({ supported: false, isDefault: false, current: "", error: "" })
+    property string defaultBrowserMessage: ""
 
     readonly property color surfaceColor: themePalette?.surface ?? shell?.surface
         ?? (typeof theme !== "undefined" ? (theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))) : "#222222")
@@ -83,6 +85,8 @@ ScrollView {
         const suspendIdx = idleSuspendCombo.indexOfValue(settingsModel.idleTabSuspendMinutes)
         if (suspendIdx >= 0 && idleSuspendCombo.currentIndex !== suspendIdx)
             idleSuspendCombo.currentIndex = suspendIdx
+        if (!privateWindow && typeof settingsModel.defaultBrowserStatus === "function")
+            defaultBrowserState = settingsModel.defaultBrowserStatus()
         updateSearchResults()
     }
 
@@ -156,7 +160,7 @@ ScrollView {
             target = importSection
         else if (sectionId === "shortcuts")
             target = shortcutsSection
-        else if (sectionId === "search-engine" || sectionId === "startup" || sectionId === "tab-lifecycle")
+        else if (sectionId === "search-engine" || sectionId === "startup" || sectionId === "tab-lifecycle" || sectionId === "default-browser")
             target = generalSection
         if (target && pane.contentItem)
             pane.contentItem.contentY = Math.max(0, target.y - 8)
@@ -516,6 +520,60 @@ ScrollView {
                             text: modelData.label
                             onClicked: if (pane.settingsModel) pane.settingsModel.profileAccentColor = modelData.hex
                         }
+                    }
+                }
+
+                ColumnLayout {
+                    objectName: "defaultBrowserSection"
+                    Layout.fillWidth: true
+                    visible: !pane.privateWindow
+                    spacing: 4
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Default browser")
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Label {
+                            objectName: "defaultBrowserStatusLabel"
+                            Layout.fillWidth: true
+                            text: pane.defaultBrowserState.isDefault
+                                ? qsTr("Waypoint is your default web browser.")
+                                : pane.defaultBrowserState.supported
+                                    ? (pane.defaultBrowserState.current
+                                        ? qsTr("Current default: %1").arg(pane.defaultBrowserState.current)
+                                        : qsTr("Waypoint is not currently set as the default browser."))
+                                    : (pane.defaultBrowserState.error || qsTr("Default browser registration is unavailable on this desktop."))
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            opacity: 0.82
+                        }
+                        Button {
+                            objectName: "setDefaultBrowserButton"
+                            text: pane.defaultBrowserState.isDefault ? qsTr("Default") : qsTr("Set as default")
+                            enabled: pane.defaultBrowserState.supported && !pane.defaultBrowserState.isDefault
+                            onClicked: {
+                                if (!pane.settingsModel)
+                                    return
+                                const res = pane.settingsModel.setAsDefaultBrowser()
+                                pane.defaultBrowserMessage = res.message || ""
+                                pane.defaultBrowserState = pane.settingsModel.defaultBrowserStatus()
+                                if (pane.defaultBrowserMessage)
+                                    pane.statusChanged(pane.defaultBrowserMessage)
+                            }
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: Boolean(pane.defaultBrowserMessage)
+                        text: pane.defaultBrowserMessage
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        opacity: 0.78
                     }
                 }
             }

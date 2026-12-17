@@ -207,6 +207,7 @@ ApplicationWindow {
         const decision = privateWindow ? "" : workspace.sitePermission(permission.origin, permission.permissionType)
         if (decision === "allow") {
             permission.grant()
+            view.markCaptureGranted(permission.permissionType)
         } else if (decision === "block") {
             permission.deny()
         } else {
@@ -231,10 +232,12 @@ ApplicationWindow {
         if (remember && !privateWindow && workspace.canRememberSitePermission(permission.permissionType)
             && !workspace.setSitePermission(permission.origin, permission.permissionType, allow ? "allow" : "block"))
             browserStatus = qsTr("Could not save the site permission.")
-        if (allow)
+        if (allow) {
             permission.grant()
-        else
+            view.markCaptureGranted(permission.permissionType)
+        } else {
             permission.deny()
+        }
     }
 
     function openTaskHistory() {
@@ -738,6 +741,84 @@ ApplicationWindow {
         saveSession()
     }
 
+    function tabPreviewInfo(tabId) {
+        const index = tabIndex(tabId)
+        if (index < 0)
+            return { title: "", host: "", url: "", badges: [], summary: "", capturingMic: false, capturingCamera: false, capturingScreen: false, audible: false, muted: false, suspended: false }
+        const row = tabs.get(index)
+        const view = viewAt(index)
+        const rawUrl = view ? String(view.url || "") : String(row.initialUrl || "")
+        let host = ""
+        if (rawUrl) {
+            const match = rawUrl.match(/^https?:\/\/([^\/?#]+)/i)
+            host = match ? match[1] : rawUrl
+        }
+        const suspended = typeof tabLifecycle !== "undefined" && Boolean(tabLifecycle) && tabLifecycle.isSuspended(tabId)
+        const capturingMic = Boolean(view?.capturingMic)
+        const capturingCamera = Boolean(view?.capturingCamera)
+        const capturingScreen = Boolean(view?.capturingScreen)
+        const audible = Boolean(view?.audible)
+        const muted = Boolean(view?.muted)
+        const group = tabGroup(row.groupId)
+        const badges = []
+        if (capturingScreen)
+            badges.push(qsTr("Sharing screen"))
+        if (capturingCamera)
+            badges.push(qsTr("Camera active"))
+        if (capturingMic)
+            badges.push(qsTr("Microphone active"))
+        if (muted)
+            badges.push(qsTr("Muted"))
+        else if (audible)
+            badges.push(qsTr("Playing audio"))
+        if (suspended)
+            badges.push(qsTr("Suspended"))
+        if (row.pinned)
+            badges.push(qsTr("Pinned"))
+        if (group?.name)
+            badges.push(group.name)
+        if (row.workerOrigin)
+            badges.push(qsTr("Worker"))
+        const title = row.heading || qsTr("New tab")
+        const lines = [title]
+        if (host)
+            lines.push(host)
+        if (badges.length)
+            lines.push(badges.join(" · "))
+        return {
+            title: title,
+            host: host,
+            url: rawUrl,
+            badges: badges,
+            summary: lines.join("\n"),
+            capturingMic: capturingMic,
+            capturingCamera: capturingCamera,
+            capturingScreen: capturingScreen,
+            audible: audible,
+            muted: muted,
+            suspended: suspended
+        }
+    }
+
+    function mediaCaptureBannerText(view) {
+        if (!view || !view.capturingMedia)
+            return ""
+        const kinds = []
+        if (view.capturingScreen)
+            kinds.push(qsTr("Screen"))
+        if (view.capturingCamera)
+            kinds.push(qsTr("Camera"))
+        if (view.capturingMic)
+            kinds.push(qsTr("Mic"))
+        return qsTr("● %1 · Stop").arg(kinds.join(" & "))
+    }
+
+    function toggleTabMute(id) {
+        const view = tabPage(id)
+        if (view)
+            view.muted = !view.muted
+    }
+
     function toggleTabPin(id) {
         const index = tabIndex(id)
         if (index < 0)
@@ -1130,6 +1211,12 @@ ApplicationWindow {
             onTriggered: win.toggleTabPin(tabOptionsMenu.targetTab)
         }
         MenuItem {
+            objectName: "muteTabMenuAction"
+            text: win.tabPage(tabOptionsMenu.targetTab)?.muted ? qsTr("Unmute tab") : qsTr("Mute tab")
+            enabled: Boolean(win.tabPage(tabOptionsMenu.targetTab))
+            onTriggered: win.toggleTabMute(tabOptionsMenu.targetTab)
+        }
+        MenuItem {
             text: qsTr("Move tab left")
             enabled: win.canMoveTab(tabOptionsMenu.targetIndex, -1)
             onTriggered: win.moveTab(tabOptionsMenu.targetTab, -1)
@@ -1362,6 +1449,19 @@ ApplicationWindow {
                     Connections {
                         target: win.page
                         function onUrlChanged() { addressField.text = String(win.page.url) }
+                    }
+                }
+                ToolButton {
+                    objectName: "stopMediaCaptureButton"
+                    visible: Boolean(win.page && win.page.capturingMedia)
+                    highlighted: true
+                    text: win.mediaCaptureBannerText(win.page)
+                    Accessible.name: qsTr("Stop active media capture")
+                    onClicked: {
+                        if (win.page) {
+                            win.page.stopMediaCapture()
+                            win.browserStatus = qsTr("Stopped media capture and reloaded the tab.")
+                        }
                     }
                 }
                 ToolButton {

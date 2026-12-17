@@ -146,12 +146,20 @@ ListView {
                     ToolButton {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        readonly property var previewInfo: strip.shell.tabPreviewInfo(row.tabId)
+                        readonly property string statePrefix: (previewInfo.capturingScreen ? "🖥 "
+                            : (previewInfo.capturingMic || previewInfo.capturingCamera) ? "● "
+                            : previewInfo.muted ? "🔇 "
+                            : previewInfo.audible ? "🔊 "
+                            : previewInfo.suspended ? "💤 "
+                            : "") + (row.pinned ? "📌 " : "")
                         text: row.heading || qsTr("New tab")
                         Accessible.description: row.pinned ? qsTr("Pinned tab") : ""
-                        ToolTip.visible: hovered && Boolean(row.heading)
-                        ToolTip.text: text
+                        ToolTip.visible: hovered && Boolean(previewInfo.summary)
+                        ToolTip.delay: 250
+                        ToolTip.text: previewInfo.summary
                         contentItem: Label {
-                            text: (row.pinned ? "📌 " : "") + (row.heading || qsTr("New tab"))
+                            text: parent.statePrefix + (row.heading || qsTr("New tab"))
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
                             verticalAlignment: Text.AlignVCenter
