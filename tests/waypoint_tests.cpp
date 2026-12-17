@@ -3389,6 +3389,28 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://projects"))));
         auto *projectsPane = item(restoredWindow->contentItem(), "projectsPane");
         QTRY_VERIFY(projectsPane && projectsPane->isVisible());
+
+        // Verify project delete requires confirmation dialog before removing the project.
+        QVERIFY(libraryProjects.createProject(QStringLiteral("Keep Or Delete"), QStringLiteral("Desc")).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        auto *delProjBtn = item(projectsPane, "deleteProjectButton");
+        QTRY_VERIFY(delProjBtn && delProjBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
+        auto *delProjDialog = restoredWindow->findChild<QObject *>(QStringLiteral("deleteProjectDialog"));
+        QVERIFY(delProjDialog);
+        QTRY_VERIFY(delProjDialog->property("visible").toBool());
+        // Project must still exist until explicitly confirmed.
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(delProjDialog, "reject"));
+        QTRY_VERIFY(!delProjDialog->property("visible").toBool());
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
+        QTRY_VERIFY(delProjDialog->property("visible").toBool());
+        auto *confirmDelBtn = restoredWindow->findChild<QObject *>(QStringLiteral("confirmDeleteProjectButton"));
+        QVERIFY(confirmDelBtn);
+        QVERIFY(QMetaObject::invokeMethod(confirmDelBtn, "click"));
+        QTRY_COMPARE(libraryProjects.projects().size(), 0);
+
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://settings/extensions"))));
         auto *extensionsPane = item(restoredWindow->contentItem(), "extensionsPane");
         QTRY_VERIFY(extensionsPane && extensionsPane->isVisible());
@@ -3419,27 +3441,6 @@ private slots:
             QVERIFY(!finalState.value(QStringLiteral("status")).toString().isEmpty());
         }
         QVERIFY(extensionRegistry.removeExtension(liveExtId));
-
-        // Verify project delete requires confirmation dialog before removing the project.
-        QVERIFY(libraryProjects.createProject(QStringLiteral("Keep Or Delete"), QStringLiteral("Desc")).value(QStringLiteral("ok")).toBool());
-        QCOMPARE(libraryProjects.projects().size(), 1);
-        auto *delProjBtn = item(projectsPane, "deleteProjectButton");
-        QTRY_VERIFY(delProjBtn && delProjBtn->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
-        auto *delProjDialog = restoredWindow->findChild<QObject *>(QStringLiteral("deleteProjectDialog"));
-        QVERIFY(delProjDialog);
-        QTRY_VERIFY(delProjDialog->property("visible").toBool());
-        // Project must still exist until explicitly confirmed.
-        QCOMPARE(libraryProjects.projects().size(), 1);
-        QVERIFY(QMetaObject::invokeMethod(delProjDialog, "reject"));
-        QTRY_VERIFY(!delProjDialog->property("visible").toBool());
-        QCOMPARE(libraryProjects.projects().size(), 1);
-        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
-        QTRY_VERIFY(delProjDialog->property("visible").toBool());
-        auto *confirmDelBtn = restoredWindow->findChild<QObject *>(QStringLiteral("confirmDeleteProjectButton"));
-        QVERIFY(confirmDelBtn);
-        QVERIFY(QMetaObject::invokeMethod(confirmDelBtn, "click"));
-        QTRY_COMPARE(libraryProjects.projects().size(), 0);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
