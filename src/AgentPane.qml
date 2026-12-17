@@ -37,7 +37,15 @@ Rectangle {
     property int sourceTab: -1
     property var conversation: []
     readonly property var replyTable: conversation[conversation.length - 1]?.table || {}
-    readonly property var conversationTables: conversation.filter(turn => turn.table).map(turn => turn.table).reverse()
+    readonly property var conversationTableEntries: {
+        const entries = []
+        for (let i = conversation.length - 1; i >= 0; --i) {
+            if (conversation[i]?.table)
+                entries.push({ turnIndex: i, table: conversation[i].table })
+        }
+        return entries
+    }
+    readonly property var conversationTables: conversationTableEntries.map(entry => entry.table)
     property string chatId: ""
     property string chatTitle: ""
     property bool loadingChat: false
@@ -1601,8 +1609,19 @@ Rectangle {
             objectName: "companionResultTable"
             Layout.fillWidth: true
             shell: pane.shell
+            persistable: !pane.shell.privateWindow && Boolean(pane.chatId)
             table: pane.running ? null : pane.conversationTables[Math.max(0, tableChoice.currentIndex)] || null
             onExportStatus: message => pane.status = message
+            onTableEdited: updatedTable => {
+                const entry = pane.conversationTableEntries[Math.max(0, tableChoice.currentIndex)]
+                if (!entry || entry.turnIndex < 0 || entry.turnIndex >= pane.conversation.length)
+                    return
+                const updated = pane.conversation.slice()
+                updated[entry.turnIndex] = Object.assign({}, updated[entry.turnIndex], { table: updatedTable })
+                pane.conversation = updated
+                if (!pane.shell.privateWindow && pane.chatId)
+                    chatHistory.updateTurnTable(pane.chatId, entry.turnIndex, updatedTable)
+            }
         }
 
         RowLayout {

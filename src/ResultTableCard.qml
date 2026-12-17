@@ -6,7 +6,10 @@ ColumnLayout {
     id: card
     required property var table
     required property var shell
+    property bool persistable: false
+    property bool _internalUpdate: false
     signal exportStatus(string message)
+    signal tableEdited(var updatedTable)
     property bool chart: false
     property string chartStyle: "bar"
     property bool editingCells: false
@@ -16,14 +19,15 @@ ColumnLayout {
     readonly property var activeTable: editedTable || table
     readonly property var columns: activeTable?.columns || []
     readonly property var rawRows: activeTable?.rows || []
-    readonly property var rows: {
+    readonly property var sortedEntries: {
+        const indexed = rawRows.map((row, idx) => ({ row: row, sourceIndex: idx }))
         if (sortColumn < 0 || sortColumn >= columns.length)
-            return rawRows
+            return indexed
         const col = sortColumn
         const dir = sortDescending ? -1 : 1
-        return rawRows.slice().sort((a, b) => {
-            const av = String(a?.cells?.[col] ?? "").trim()
-            const bv = String(b?.cells?.[col] ?? "").trim()
+        return indexed.slice().sort((a, b) => {
+            const av = String(a?.row?.cells?.[col] ?? "").trim()
+            const bv = String(b?.row?.cells?.[col] ?? "").trim()
             const an = parseMetric(av)
             const bn = parseMetric(bv)
             if (an !== null && bn !== null)
@@ -31,7 +35,8 @@ ColumnLayout {
             return av.localeCompare(bv) * dir
         })
     }
-    readonly property bool hasSources: table?.hasSources ?? false
+    readonly property var rows: sortedEntries.map(entry => entry.row)
+    readonly property bool hasSources: activeTable?.hasSources ?? false
     readonly property var numericColumns: columns.map((label, index) => ({ label, index }))
         .filter(column => column.index > 0 && rawRows.length > 0 && rawRows.every(row => parseMetric(row.cells[column.index]) !== null))
     readonly property int activeColumn: series.currentValue ?? -1
@@ -46,6 +51,10 @@ ColumnLayout {
     visible: rawRows.length > 0
     spacing: 4
     onTableChanged: {
+        if (_internalUpdate) {
+            editedTable = null
+            return
+        }
         chart = false
         chartStyle = "bar"
         editingCells = false
@@ -54,12 +63,24 @@ ColumnLayout {
         sortDescending = false
     }
 
-    function updateCell(rawRowIndex, colIndex, newValue) {
-        if (!activeTable || !activeTable.rows || rawRowIndex < 0 || rawRowIndex >= activeTable.rows.length)
+    function updateCell(sourceRowIndex, colIndex, newValue) {
+        if (!activeTable || !activeTable.rows || sourceRowIndex < 0 || sourceRowIndex >= activeTable.rows.length)
+            return
+        const row = activeTable.rows[sourceRowIndex]
+        if (!row || !row.cells || colIndex < 0 || colIndex >= row.cells.length)
+            return
+        const normalized = String(newValue ?? "").trim().slice(0, 240)
+        if (String(row.cells[colIndex] ?? "") === normalized)
             return
         const copy = JSON.parse(JSON.stringify(activeTable))
-        copy.rows[rawRowIndex].cells[colIndex] = String(newValue ?? "").trim().slice(0, 240)
+        copy.rows[sourceRowIndex].cells[colIndex] = normalized
         editedTable = copy
+        _internalUpdate = true
+        try {
+            tableEdited(copy)
+        } finally {
+            _internalUpdate = false
+        }
     }
 
     function parseMetric(cell) {
@@ -120,10 +141,10 @@ ColumnLayout {
             Menu {
                 id: tableMenu
                 MenuItem {
+                    objectName: "toggleEditResultCells"
                     text: card.editingCells ? qsTr("Done editing") : qsTr("Edit cells")
                     onTriggered: {
                         card.chart = false
-                        card.sortColumn = -1
                         card.editingCells = !card.editingCells
                     }
                 }
@@ -164,6 +185,19 @@ ColumnLayout {
         visible: card.chart && card.values.length > 0
         text: qsTr("Range: %1 – %2 (%3 items)").arg(card.minMetric).arg(card.maxMetric).arg(card.values.length)
         textFormat: Text.PlainText
+        opacity: 0.72
+        font.pixelSize: 12
+        Layout.fillWidth: true
+    }
+
+    Label {
+        objectName: "resultEditPersistenceNote"
+        visible: !card.chart && card.editingCells
+        text: card.persistable
+            ? qsTr("Editing cells — changes are saved automatically.")
+            : qsTr("Editing cells — temporary edits for charts and export only.")
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
         opacity: 0.72
         font.pixelSize: 12
         Layout.fillWidth: true
@@ -215,14 +249,15 @@ ColumnLayout {
                 }
             }
             Repeater {
-                model: card.rows
+                model: card.sortedEntries
                 delegate: Row {
                     id: tableRow
                     required property int index
                     required property var modelData
                     Repeater {
-                        model: tableRow.modelData.cells
+                        model: tableRow.modelData.row.cells
                         delegate: Item {
+                            id: cellBox
                             required property int index
                             required property string modelData
                             width: card.cellWidth
@@ -232,29 +267,30 @@ ColumnLayout {
                                 leftPadding: 8
                                 rightPadding: 8
                                 visible: !card.editingCells
-                                text: modelData
+                                text: cellBox.modelData
                                 textFormat: Text.PlainText
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
                             }
                             TextField {
+                                objectName: "resultCellEditor-" + tableRow.index + "-" + cellBox.index
                                 anchors.fill: parent
                                 anchors.margins: 2
                                 visible: card.editingCells
-                                text: modelData
-                                onEditingFinished: card.updateCell(tableRow.index, index, text)
+                                text: cellBox.modelData
+                                onEditingFinished: card.updateCell(tableRow.modelData.sourceIndex, cellBox.index, text)
                             }
                         }
                     }
                     ToolButton {
                         objectName: "resultRowSource"
                         visible: card.hasSources
-                        enabled: workspace.isWebUrl(tableRow.modelData.url)
+                        enabled: workspace.isWebUrl(tableRow.modelData.row.url)
                         height: 34
                         width: card.sourceWidth
                         text: enabled ? qsTr("Open") : "—"
                         Accessible.name: qsTr("Open row source")
-                        onClicked: card.shell.openCompanionPage(tableRow.modelData.url)
+                        onClicked: card.shell.openCompanionPage(tableRow.modelData.row.url)
                     }
                 }
             }

@@ -248,6 +248,27 @@ QString ChatHistory::appendExchange(const QString &id, const QString &question, 
     return save(entry) ? entry.value("id").toString() : QString();
 }
 
+bool ChatHistory::updateTurnTable(const QString &id, int turnIndex, const QVariantMap &table) {
+    if (!enabled || id.isEmpty() || turnIndex < 0)
+        return false;
+    auto entry = editableChat(id, {});
+    if (entry.isEmpty())
+        return false;
+    auto turns = entry.value("turns").toList();
+    if (turnIndex >= turns.size())
+        return false;
+    const auto normalized = ResultTable::normalize(table);
+    if (normalized.isEmpty())
+        return false;
+    auto turn = turns.at(turnIndex).toMap();
+    if (turn.isEmpty())
+        return false;
+    turn["table"] = normalized;
+    turns[turnIndex] = turn;
+    entry["turns"] = turns;
+    return save(entry);
+}
+
 bool ChatHistory::rename(const QString &id, const QString &title) {
     auto entry = chat(id);
     const auto name = title.simplified().left(100);

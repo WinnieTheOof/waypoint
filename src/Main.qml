@@ -1777,8 +1777,16 @@ ApplicationWindow {
                         objectName: "libraryResultTable"
                         Layout.fillWidth: true
                         shell: win
+                        persistable: !win.privateWindow && win.libraryMode === "reports" && Boolean(win.selectedReport?.date)
                         table: win.selectedReport?.table || null
                         onExportStatus: message => win.browserStatus = message
+                        onTableEdited: updatedTable => {
+                            if (!win.selectedReport)
+                                return
+                            win.selectedReport = Object.assign({}, win.selectedReport, { table: updatedTable })
+                            if (!win.privateWindow && win.libraryMode === "reports" && win.selectedReport.date)
+                                workspace.updateReportTable(win.selectedReport.title, win.selectedReport.date, updatedTable)
+                        }
                     }
                     Flow {
                         Layout.fillWidth: true
