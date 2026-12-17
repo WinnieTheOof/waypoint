@@ -62,6 +62,9 @@ private slots:
         QCOMPARE(entry.value(QStringLiteral("hostPermissions")).toStringList(),
                  (QStringList{QStringLiteral("https://example.com/*")}));
         QCOMPARE(entry.value(QStringLiteral("actionPopup")).toString(), QStringLiteral("popup.html"));
+        // Without a confirmed WebEngine loadFinished event, loadedInEngine must never falsely be true.
+        QCOMPARE(entry.value(QStringLiteral("loadedInEngine")).toBool(), false);
+        QVERIFY(entry.value(QStringLiteral("status")).toString() != QStringLiteral("Loaded in WebEngine"));
 
         // Duplicate install rejected cleanly.
         QVERIFY(!reg.installUnpacked(validExtDir).value(QStringLiteral("ok")).toBool());

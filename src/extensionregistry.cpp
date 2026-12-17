@@ -62,6 +62,66 @@ void ExtensionRegistry::attachProfile(QObject *profileObject) {
     if (!profile || m_profile == profile)
         return;
     m_profile = profile;
+#if WAYPOINT_HAS_WEBENGINE_EXTENSIONS
+    if (!m_privateMode) {
+        if (auto *mgr = m_profile->extensionManager(); mgr && m_connectedManager != mgr) {
+            m_connectedManager = mgr;
+            connect(mgr, &QWebEngineExtensionManager::loadFinished, this,
+                    [this, mgr](const QWebEngineExtensionInfo &info) {
+                const QString infoCanonical = QFileInfo(info.path()).canonicalFilePath();
+                bool updated = false;
+                for (ExtensionRecord &rec : m_extensions) {
+                    const bool matched = (!infoCanonical.isEmpty() && infoCanonical == rec.path)
+                        || info.path() == rec.path
+                        || (!info.name().isEmpty() && info.name() == rec.name);
+                    if (!matched)
+                        continue;
+                    rec.loadRequested = false;
+                    if (info.isLoaded()) {
+                        rec.loadedInEngine = true;
+                        if (rec.enabled) {
+                            mgr->setExtensionEnabled(info, true);
+                            rec.engineStatus = tr("Loaded in WebEngine");
+                        } else {
+                            mgr->setExtensionEnabled(info, false);
+                            rec.engineStatus = tr("Disabled");
+                        }
+                    } else {
+                        rec.loadedInEngine = false;
+                        const QString err = info.error().trimmed();
+                        rec.engineStatus = err.isEmpty()
+                            ? tr("WebEngine failed to load extension")
+                            : tr("Load failed: %1").arg(err);
+                        m_lastError = rec.engineStatus;
+                    }
+                    updated = true;
+                    break;
+                }
+                if (updated)
+                    emit changed();
+            });
+            connect(mgr, &QWebEngineExtensionManager::unloadFinished, this,
+                    [this](const QWebEngineExtensionInfo &info) {
+                const QString infoCanonical = QFileInfo(info.path()).canonicalFilePath();
+                bool updated = false;
+                for (ExtensionRecord &rec : m_extensions) {
+                    const bool matched = (!infoCanonical.isEmpty() && infoCanonical == rec.path)
+                        || info.path() == rec.path
+                        || (!info.name().isEmpty() && info.name() == rec.name);
+                    if (!matched)
+                        continue;
+                    rec.loadRequested = false;
+                    rec.loadedInEngine = false;
+                    rec.engineStatus = rec.enabled ? tr("Unloaded from WebEngine") : tr("Disabled");
+                    updated = true;
+                    break;
+                }
+                if (updated)
+                    emit changed();
+            });
+        }
+    }
+#endif
     syncToEngine();
 }
 
@@ -193,24 +253,36 @@ int ExtensionRegistry::findIndex(const QString &extensionId) const {
 
 void ExtensionRegistry::applyRecordToEngine(ExtensionRecord &rec) {
 #if WAYPOINT_HAS_WEBENGINE_EXTENSIONS
-    if (!m_profile || m_privateMode)
-        return;
-    auto *mgr = m_profile->extensionManager();
-    if (!mgr)
-        return;
-    if (rec.enabled) {
-        if (!rec.loadedInEngine) {
-            mgr->loadExtension(rec.path);
-            rec.loadedInEngine = true;
-            rec.engineStatus = tr("Loaded in WebEngine");
-        }
-    } else if (rec.loadedInEngine) {
-        unloadFromEngine(rec);
+    if (!m_profile || m_privateMode) {
         rec.loadedInEngine = false;
+        rec.loadRequested = false;
+        rec.engineStatus = rec.enabled ? tr("Waiting for browser profile") : tr("Disabled");
+        return;
+    }
+    auto *mgr = m_profile->extensionManager();
+    if (!mgr) {
+        rec.loadedInEngine = false;
+        rec.loadRequested = false;
+        rec.engineStatus = tr("WebEngine extension manager unavailable");
+        return;
+    }
+    if (rec.enabled) {
+        if (!rec.loadedInEngine && !rec.loadRequested) {
+            rec.loadRequested = true;
+            rec.engineStatus = tr("Load requested…");
+            mgr->loadExtension(rec.path);
+        }
+    } else {
+        if (rec.loadedInEngine || rec.loadRequested)
+            unloadFromEngine(rec);
+        rec.loadedInEngine = false;
+        rec.loadRequested = false;
         rec.engineStatus = tr("Disabled");
     }
 #else
-    Q_UNUSED(rec);
+    rec.loadedInEngine = false;
+    rec.loadRequested = false;
+    rec.engineStatus = rec.enabled ? tr("Requires Qt 6.10+ WebEngine") : tr("Disabled");
 #endif
 }
 
@@ -252,6 +324,7 @@ QVariantList ExtensionRegistry::extensions() const {
             {QStringLiteral("hostPermissions"), rec.hostPermissions},
             {QStringLiteral("actionPopup"), rec.actionPopup},
             {QStringLiteral("enabled"), rec.enabled},
+            {QStringLiteral("loadRequested"), rec.loadRequested},
             {QStringLiteral("loadedInEngine"), rec.loadedInEngine},
             {QStringLiteral("status"), rec.engineStatus}
         });

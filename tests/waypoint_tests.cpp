@@ -1213,6 +1213,8 @@ private slots:
         ChatHistory chatHistory(chatsPath, true);
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
         Meetings meetings(workspace, dir.filePath("meetings"), true);
+        meetings.setProviderRegistry(&agentProviders);
+        meetings.setModelPrefs(&modelPrefs);
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
@@ -3387,9 +3389,58 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://projects"))));
         auto *projectsPane = item(restoredWindow->contentItem(), "projectsPane");
         QTRY_VERIFY(projectsPane && projectsPane->isVisible());
+
+        // Verify project delete requires confirmation dialog before removing the project.
+        QVERIFY(libraryProjects.createProject(QStringLiteral("Keep Or Delete"), QStringLiteral("Desc")).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        auto *delProjBtn = item(projectsPane, "deleteProjectButton");
+        QTRY_VERIFY(delProjBtn && delProjBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
+        auto *delProjDialog = restoredWindow->findChild<QObject *>(QStringLiteral("deleteProjectDialog"));
+        QVERIFY(delProjDialog);
+        QTRY_VERIFY(delProjDialog->property("visible").toBool());
+        // Project must still exist until explicitly confirmed.
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(delProjDialog, "reject"));
+        QTRY_VERIFY(!delProjDialog->property("visible").toBool());
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
+        QTRY_VERIFY(delProjDialog->property("visible").toBool());
+        auto *confirmDelBtn = restoredWindow->findChild<QObject *>(QStringLiteral("confirmDeleteProjectButton"));
+        QVERIFY(confirmDelBtn);
+        QVERIFY(QMetaObject::invokeMethod(confirmDelBtn, "click"));
+        QTRY_COMPARE(libraryProjects.projects().size(), 0);
+
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://settings/extensions"))));
         auto *extensionsPane = item(restoredWindow->contentItem(), "extensionsPane");
         QTRY_VERIFY(extensionsPane && extensionsPane->isVisible());
+
+        // Verify ExtensionRegistry never falsely claims Loaded in WebEngine before loadFinished,
+        // and accurately reports real Qt WebEngine loadFinished status (success or error).
+        const QString liveExtDir = dir.filePath(QStringLiteral("live-mv3-ext"));
+        QVERIFY(QDir().mkpath(liveExtDir));
+        {
+            QFile mf(liveExtDir + QStringLiteral("/manifest.json"));
+            QVERIFY(mf.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            mf.write("{\"manifest_version\":3,\"name\":\"Live Test Ext\",\"version\":\"1.0.0\"}");
+        }
+        const QVariantMap liveInst = extensionRegistry.installUnpacked(liveExtDir);
+        QVERIFY(liveInst.value(QStringLiteral("ok")).toBool());
+        const QString liveExtId = liveInst.value(QStringLiteral("id")).toString();
+        const QVariantMap immediateState = extensionRegistry.extensions().first().toMap();
+        QCOMPARE(immediateState.value(QStringLiteral("loadedInEngine")).toBool(), false);
+        QVERIFY(immediateState.value(QStringLiteral("status")).toString() != QStringLiteral("Loaded in WebEngine"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !extensionRegistry.extensions().first().toMap().value(QStringLiteral("loadRequested")).toBool(),
+            5000);
+        const QVariantMap finalState = extensionRegistry.extensions().first().toMap();
+        if (finalState.value(QStringLiteral("loadedInEngine")).toBool()) {
+            QCOMPARE(finalState.value(QStringLiteral("status")).toString(), QStringLiteral("Loaded in WebEngine"));
+        } else {
+            QVERIFY(finalState.value(QStringLiteral("status")).toString() != QStringLiteral("Loaded in WebEngine"));
+            QVERIFY(!finalState.value(QStringLiteral("status")).toString().isEmpty());
+        }
+        QVERIFY(extensionRegistry.removeExtension(liveExtId));
 
         // Verify profile accent color stripe renders when configured on BrowserSettings.
         browserSettings.setProfileAccentColor(QStringLiteral("#059669"));

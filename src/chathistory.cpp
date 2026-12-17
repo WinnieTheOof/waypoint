@@ -23,7 +23,10 @@ QVariantMap withMetadataDefaults(QVariantMap entry) {
     if (entry.isEmpty())
         return entry;
     entry["companion"] = entry.value("companion").toString();
-    entry["provider"] = entry.value("provider").toString();
+    QString provider = entry.value("provider").toString().trimmed();
+    if (provider.isEmpty() && !entry.value("turns").toList().isEmpty())
+        provider = AgentProvider::defaultProviderId();
+    entry["provider"] = provider;
     entry["unread"] = entry.value("unread").toBool();
     entry["routine"] = entry.value("routine").toBool();
     entry["routineId"] = entry.value("routineId").toString();
@@ -104,10 +107,13 @@ QVariantList ChatHistory::searchFiltered(const QString &query, bool archived, bo
                 }))
                 continue;
         }
+        QString provider = entry.value("provider").toString().trimmed();
+        if (provider.isEmpty() && !entry.value("turns").toList().isEmpty())
+            provider = AgentProvider::defaultProviderId();
         matches.append(QVariantMap{
             {"id", entry.value("id")}, {"title", title}, {"pinned", entry.value("pinned").toBool()},
             {"updated", entry.value("updated")}, {"companion", companion},
-            {"provider", entry.value("provider").toString()}, {"unread", unread},
+            {"provider", provider}, {"unread", unread},
             {"routine", routine}, {"routineId", routineId}
         });
     }

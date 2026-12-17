@@ -1,4 +1,5 @@
 #include "codexcatalog.h"
+#include "agentprovider.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -65,10 +66,7 @@ void CodexCatalog::refresh() {
     cursors.clear();
     pendingId = 1;
     status.clear();
-    auto environment = QProcessEnvironment::systemEnvironment();
-    environment.remove("OPENAI_API_KEY");
-    environment.remove("CODEX_API_KEY");
-    process.setProcessEnvironment(environment);
+    process.setProcessEnvironment(AgentProvider::sanitizedEnvironment());
     process.setWorkingDirectory(directory.path());
     process.setStandardErrorFile(QProcess::nullDevice());
     timeout.start(timeoutMs);

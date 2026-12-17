@@ -566,7 +566,7 @@ Rectangle {
         if (!request.text || !ready || !sourcesReady)
             return
         if (!shell.privateWindow && chatId && conversation.length > 0) {
-            const existingProvider = chatHistory.chat(chatId).provider || ""
+            const existingProvider = chatHistory.chat(chatId).provider || "codex"
             const nextProvider = activeProviderId()
             if (existingProvider && existingProvider !== nextProvider) {
                 pendingCrossProviderRequest = request

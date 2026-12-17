@@ -206,8 +206,13 @@ QVariantMap LibraryProjects::addLink(const QString &projectId, const QString &ti
             return {{QStringLiteral("ok"), true}, {QStringLiteral("updated"), true}};
         }
     }
-    if (links.size() >= kMaxLinksPerProject)
-        links.removeLast();
+    if (links.size() >= kMaxLinksPerProject) {
+        m_lastError = tr("Maximum number of links (%1) reached for this project. Remove a link before adding another.")
+                          .arg(kMaxLinksPerProject);
+        emit changed();
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), m_lastError}};
+    }
+    m_lastError.clear();
     links.prepend(QVariantMap{{QStringLiteral("title"), cleanTitle}, {QStringLiteral("url"), cleanUrl}});
     m_projects[idx].updatedAt = QDateTime::currentDateTimeUtc().toUTC().toString(Qt::ISODate);
     persist();
@@ -273,8 +278,13 @@ bool LibraryProjects::addNote(const QString &projectId, const QString &note) {
     if (idx < 0 || clean.isEmpty())
         return false;
     auto &notes = m_projects[idx].notes;
-    if (notes.size() >= kMaxNotesPerProject)
-        notes.removeLast();
+    if (notes.size() >= kMaxNotesPerProject) {
+        m_lastError = tr("Maximum number of notes (%1) reached for this project. Remove a note before adding another.")
+                          .arg(kMaxNotesPerProject);
+        emit changed();
+        return false;
+    }
+    m_lastError.clear();
     notes.prepend(clean);
     m_projects[idx].updatedAt = QDateTime::currentDateTimeUtc().toUTC().toString(Qt::ISODate);
     persist();
@@ -327,6 +337,7 @@ QVariantList LibraryProjects::searchProjects(const QString &query) const {
 void LibraryProjects::reset() {
     m_projects.clear();
     m_selectedId.clear();
+    m_lastError.clear();
     if (!m_privateMode && !m_settingsPath.isEmpty())
         QFile::remove(m_settingsPath);
     emit changed();
