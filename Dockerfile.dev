@@ -1,0 +1,23 @@
+FROM archlinux:latest
+
+RUN pacman -Syu --noconfirm --needed \
+    --disable-sandbox-syscalls \
+    base-devel \
+    cmake \
+    ninja \
+    git \
+    qt6-base \
+    qt6-declarative \
+    qt6-svg \
+    qt6-webengine \
+    dbus \
+    mesa \
+    xorg-server-xvfb \
+    && pacman -Scc --noconfirm
+
+RUN useradd -m -s /bin/bash builder
+
+USER builder
+WORKDIR /src
+
+CMD ["/bin/bash"]
