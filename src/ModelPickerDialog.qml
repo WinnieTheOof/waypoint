@@ -26,7 +26,9 @@ Dialog {
         return {
             id: dialog.selectedProvider || "codex",
             name: dialog.selectedProvider === "claude" ? qsTr("Claude Code")
-                : dialog.selectedProvider === "gemini" ? qsTr("Gemini CLI") : qsTr("OpenAI Codex"),
+                : dialog.selectedProvider === "gemini" ? qsTr("Gemini CLI")
+                : dialog.selectedProvider === "antigravity" ? qsTr("Antigravity CLI")
+                : qsTr("OpenAI Codex"),
             installed: true,
             supportsModelDiscovery: dialog.selectedProvider === "codex",
             supportsEffort: dialog.selectedProvider !== "gemini",
@@ -203,10 +205,11 @@ Dialog {
 
         ScrollView {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(implicitHeight,
-                Math.max(160, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 600)) - 185))
+            Layout.preferredHeight: Math.min(body.implicitHeight + 6,
+                Math.max(200, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 600)) - 185))
             contentWidth: availableWidth
-            implicitHeight: body.implicitHeight
+            contentHeight: body.implicitHeight
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
             clip: true
 
             ColumnLayout {

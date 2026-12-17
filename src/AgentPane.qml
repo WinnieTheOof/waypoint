@@ -185,6 +185,8 @@ Rectangle {
             return qsTr("Claude Code")
         if (providerId === "gemini")
             return qsTr("Gemini CLI")
+        if (providerId === "antigravity")
+            return qsTr("Antigravity CLI")
         return qsTr("OpenAI Codex")
     }
 
@@ -198,6 +200,8 @@ Rectangle {
             return "Claude"
         if (providerId === "gemini")
             return "Gemini"
+        if (providerId === "antigravity")
+            return "Antigravity"
         return "Codex"
     }
 

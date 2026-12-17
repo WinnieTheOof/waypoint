@@ -4,17 +4,28 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Current Repository Baseline (2026-12-17)
 
-- **Default branch (`origin/main`)**: `9edb8d2` (includes merged PRs `#1`, `#3` multi-provider CLI, `#4` agentic browser workflows, `#5` showcase agentic UX, and `#6` browser polish & HTML/slides exports).
-- **Open stacked feature PRs (all green on GitHub Actions Arch Linux x86-64 Qt 6.12.1 CI and mergeable)**:
-  - **PR #7** (`dev/mcp-and-projects`, `5dd0016`, CI run `49994835035`): Opt-in remote HTTP JSON-RPC 2.0 MCP client and workspace projects manager.
-  - **PR #8** (`dev/extensions-and-companion-context`, `615c4a7`, CI run `49997807926`): Qt 6.10+ unpacked extension manager (using `WebEngineProfilePrototype` and `loadFinished`/`unloadFinished` signals), companion MCP/project context integration, and `Ctrl+K` indexing.
-  - **PR #9** (`dev/showcase-final-polish`, `c8e6860`, CI run `49997807392`): Profile accent colors, one-click failed-run retry, line charts, persistent sorted-safe inline editable tables, and `docs/showcase-demo.md`.
-- **Open docs PR**: **PR #2** (`docs/provider-neutral-agent-roadmap`, `e27b840`).
+- **Default branch (`origin/main`)**: `aaa4bb6` (includes merged PRs `#1`, `#3`, `#4`, `#5`, `#6`, `#7`, `#8`, `#9`, `#10`, `#11`, and `#12`).
+- **Open docs PR**: **PR #2** (`docs/provider-neutral-agent-roadmap`, `e27b840`, superseded by PR #3).
 - **Preserved local stash**: `stash@{0}` exists locally — do not drop it.
 
 ---
 
 ## Handoff Entries
+
+### 2026-12-17 18:54 UTC+2 — Antigravity (Gemini) — Add Google Antigravity CLI (`agy`) provider and fix onboarding/model picker dialog scrolling
+- **Branch**: `dev/antigravity-cli-provider` (branched off `main` `aaa4bb6`).
+- **Motivation**: Live ThinkPad testing showed only Codex and Claude visible in the provider picker (the `ScrollView` self-referencing `implicitHeight` binding clipped lower provider cards on laptop screens), and the user requested Antigravity (`agy`) as a first-class provider option.
+- **Files changed**:
+  - `src/agentprovider.cpp`: Added `antigravity` (`agy`) provider alongside `codex`, `claude`, and `gemini` with verified non-interactive flags (`--output-format json --disable-slash-commands --sandbox --json-schema <schemaFile> [--model <id>] [--effort <level>] -p -`), curated `agy` models (`gemini-4-neon-*`, `gemini-4-hydrogen-*`, `gemini-4-carbon-*`, `gemini-pro-orchestrator-neon`, `claude-sonnet-5-5-medium`, `claude-opus-5-5-medium`), `low`/`medium`/`high`/`xhigh` effort options, exact `agy` JSON envelope parsing (handling `status: "ERROR"` even on exit 0 and `usage.cache_read_tokens`), and clear error messages.
+  - `src/ProviderOnboardingDialog.qml` & `src/ModelPickerDialog.qml`: Fixed circular `ScrollView` `implicitHeight` height bindings (`Layout.preferredHeight: Math.min(providerColumn.implicitHeight + 6, ...)` and `contentHeight`), enabled visible `ScrollBar.AsNeeded`, tightened card padding so all four providers fit cleanly on laptop displays, and auto-selected the first installed CLI during first-run onboarding if `codex` is absent.
+  - `src/AgentPane.qml`, `src/browsersettings.cpp`, `src/i18n/en.json`, `docs/feature-matrix.md`: Added Antigravity display/short names, settings search keywords (`antigravity`, `agy`), synchronized `en.json` (`1078` keys, plurals preserved, `da.json` parity verified), and updated feature matrix.
+  - `tests/multi_provider_tests.cpp`: Added `fakeAntigravityScript`, expanded the full Ask/Operate/Delegate/ResearchGroup + env-isolation test matrix to all 4 providers (20 logged calls, zero leaked credentials), and added unit coverage for `agy` error envelopes with `cache_read_tokens`.
+- **Build/test status (local `waypoint-build` Docker Arch Linux amd64, Qt 6.12.1)**:
+  - `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` — **passed** with zero warnings across all 11 binaries.
+  - `docker exec waypoint-build ctest --test-dir /home/builder/build -E '^waypoint_tests$' --output-on-failure` — **passed 10/10** (11.75s, including `multi_provider_tests` in 3.93s).
+  - `docker exec -e QT_QPA_PLATFORM=offscreen waypoint-build /home/builder/build/waypoint_tests englishCatalogListsEveryString catalogsMatchTheEnglishOne` — **passed 4/4** (94ms).
+  - Native x86-64 GitHub Actions CI queued on PR #13.
+- **Manual testing needed (ThinkPad)**: Pull and build, verify all 4 providers (`OpenAI Codex`, `Claude Code`, `Gemini CLI`, `Antigravity CLI`) are visible in onboarding and the model picker, select `Antigravity CLI`, and run a live chat/operate turn against your signed-in `agy` CLI.
 
 ### 2026-12-17 14:56 UTC+2 — Antigravity (Gemini) — ThinkPad desktop polish, default-browser registration, media capture indicators, and tab hover previews
 - **Branch**: `dev/thinkpad-polish-and-desktop-parity` (stacked on `dev/agentic-mcp-and-followups` `0d50556`).

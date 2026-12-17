@@ -20,7 +20,15 @@ Dialog {
     onOpened: {
         if (registry) {
             registry.refreshAvailability()
-            selectedProvider = registry.activeProvider || "codex"
+            let initial = registry.activeProvider || "codex"
+            const list = registry.providers || []
+            const activeEntry = list.find(entry => entry.id === initial)
+            if (!registry.configured && (!activeEntry || !activeEntry.installed)) {
+                const firstInstalled = list.find(entry => entry.installed)
+                if (firstInstalled)
+                    initial = firstInstalled.id
+            }
+            selectedProvider = initial
         }
     }
 
@@ -50,16 +58,17 @@ Dialog {
 
         ScrollView {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(implicitHeight,
-                Math.max(180, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 600)) - 250))
+            Layout.preferredHeight: Math.min(providerColumn.implicitHeight + 6,
+                Math.max(240, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 640)) - 210))
             contentWidth: availableWidth
-            implicitHeight: providerColumn.implicitHeight
+            contentHeight: providerColumn.implicitHeight
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
             clip: true
 
             ColumnLayout {
                 id: providerColumn
                 width: parent.width
-                spacing: 8
+                spacing: 6
 
                 Repeater {
                     model: dialog.registry ? dialog.registry.providers : []
@@ -67,7 +76,7 @@ Dialog {
                         required property var modelData
                         objectName: "providerCard-" + modelData.id
                         Layout.fillWidth: true
-                        padding: 10
+                        padding: 8
                         background: Rectangle {
                             radius: 6
                             color: dialog.selectedProvider === modelData.id
@@ -86,7 +95,7 @@ Dialog {
 
                         ColumnLayout {
                             width: parent.width
-                            spacing: 4
+                            spacing: 2
 
                             RowLayout {
                                 Layout.fillWidth: true

@@ -161,6 +161,48 @@ QByteArray fakeGeminiScript(const QString &logPath) {
     return script.toUtf8();
 }
 
+QByteArray fakeAntigravityScript(const QString &logPath) {
+    QString script = QStringLiteral(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
+        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','OPENAI_ORG_ID','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_API_KEY','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','AWS_PROFILE','GEMINI_API_KEY','GOOGLE_API_KEY','GOOGLE_APPLICATION_CREDENTIALS','GOOGLE_CLOUD_PROJECT','CLOUDSDK_AUTH_ACCESS_TOKEN','GITHUB_TOKEN']\n"
+        "leaked = [k for k in ISOLATED if k in os.environ]\n"
+        "prompt = sys.stdin.read()\n"
+        "argv = sys.argv[1:]\n"
+        "with open(LOG_PATH, 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps({'bin': 'agy', 'argv': argv, 'leaked': leaked}) + '\\n')\n"
+        "if 'Plan a delegated read-only browser task' in prompt:\n"
+        "    payload = {\n"
+        "        'answer': 'Antigravity delegated plan',\n"
+        "        'assignments': [\n"
+        "            {'name': 'Deal 1', 'objective': 'Check deal 1', 'url': 'https://a.example/laptop'},\n"
+        "            {'name': 'Deal 2', 'objective': 'Check deal 2', 'url': 'https://b.example/laptop'}\n"
+        "        ]\n"
+        "    }\n"
+        "elif 'Operate the user\\'s tab' in prompt:\n"
+        "    payload = {'answer': 'Antigravity click', 'open_url': '', 'find_text': '', 'action': {'kind': 'click', 'target': 5, 'value': ''}}\n"
+        "elif 'Run live web searches' in prompt:\n"
+        "    payload = {'answer': 'Antigravity research evidence', 'open_url': '', 'find_text': '', 'action': {'kind': 'done', 'target': 0, 'value': ''}}\n"
+        "else:\n"
+        "    payload = {\n"
+        "        'answer': 'Antigravity answer',\n"
+        "        'open_url': '',\n"
+        "        'find_text': '',\n"
+        "        'action': {'kind': 'done', 'target': 0, 'value': ''},\n"
+        "        'result_table': {'title': 'Compare', 'columns': ['Item', 'Price'], 'rows': [{'cells': ['D', '400'], 'url': 'https://d.example/laptop'}]}\n"
+        "    }\n"
+        "out = {\n"
+        "    'conversation_id': 'conv-agy-1',\n"
+        "    'status': 'OK',\n"
+        "    'response': json.dumps(payload),\n"
+        "    'error': '',\n"
+        "    'usage': {'input_tokens': 160, 'output_tokens': 65, 'thinking_tokens': 20, 'cache_read_tokens': 40, 'total_tokens': 225}\n"
+        "}\n"
+        "print(json.dumps(out))\n");
+    return script.toUtf8();
+}
+
 QList<QJsonObject> readLogLines(const QString &logPath) {
     QList<QJsonObject> out;
     QFile f(logPath);
@@ -201,6 +243,8 @@ private slots:
         QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("OpenAI")), QStringLiteral("codex"));
         QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("Claude")), QStringLiteral("claude"));
         QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("Google")), QStringLiteral("gemini"));
+        QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("agy")), QStringLiteral("antigravity"));
+        QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("Antigravity")), QStringLiteral("antigravity"));
         QVERIFY(AgentProvider::normalizeProviderId(QStringLiteral("unknown-ai")).isEmpty());
 
         AgentProviderRegistry registry(profileDir, false);
@@ -211,9 +255,12 @@ private slots:
         QVERIFY(registry.providerDetails(QStringLiteral("codex")).value(QStringLiteral("installed")).toBool());
         QVERIFY(registry.providerDetails(QStringLiteral("claude")).value(QStringLiteral("installed")).toBool());
         QVERIFY(!registry.providerDetails(QStringLiteral("gemini")).value(QStringLiteral("installed")).toBool());
+        QVERIFY(!registry.providerDetails(QStringLiteral("antigravity")).value(QStringLiteral("installed")).toBool());
         QVERIFY(registry.providerDetails(QStringLiteral("codex")).value(QStringLiteral("supportsEffort")).toBool());
         QVERIFY(registry.providerDetails(QStringLiteral("claude")).value(QStringLiteral("supportsEffort")).toBool());
         QVERIFY(!registry.providerDetails(QStringLiteral("gemini")).value(QStringLiteral("supportsEffort")).toBool());
+        QVERIFY(registry.providerDetails(QStringLiteral("antigravity")).value(QStringLiteral("supportsEffort")).toBool());
+        QVERIFY(registry.providerDetails(QStringLiteral("antigravity")).value(QStringLiteral("supportsJsonSchema")).toBool());
 
         QVERIFY(!registry.setActiveProvider(QStringLiteral("bogus")));
         QVERIFY(registry.completeOnboarding(QStringLiteral("claude")));
@@ -313,6 +360,7 @@ private slots:
         QVERIFY(writeExecutable(binDir + QStringLiteral("/codex"), fakeCodexScript(logPath)));
         QVERIFY(writeExecutable(binDir + QStringLiteral("/claude"), fakeClaudeScript(logPath)));
         QVERIFY(writeExecutable(binDir + QStringLiteral("/gemini"), fakeGeminiScript(logPath)));
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/agy"), fakeAntigravityScript(logPath)));
 
         const QByteArray oldPath = qgetenv("PATH");
         qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
@@ -356,6 +404,8 @@ private slots:
              QStringLiteral("Claude answer"), QStringLiteral("Claude click"), 3, QStringLiteral("Claude delegated plan")},
             {QStringLiteral("gemini"), QStringLiteral("gemini-2.5-pro"), QString(),
              QStringLiteral("Gemini answer"), QStringLiteral("Gemini click"), 4, QStringLiteral("Gemini delegated plan")},
+            {QStringLiteral("antigravity"), QStringLiteral("gemini-4-neon-medium"), QStringLiteral("high"),
+             QStringLiteral("Antigravity answer"), QStringLiteral("Antigravity click"), 5, QStringLiteral("Antigravity delegated plan")},
         };
 
         for (const ProviderCase &tc : cases) {
@@ -439,10 +489,11 @@ private slots:
 
         // Verify zero API keys leaked to ANY child process and verify provider-specific flags.
         const QList<QJsonObject> logs = readLogLines(logPath);
-        QCOMPARE(logs.size(), 15); // 5 calls x 3 providers (Ask, Operate, Delegate, 2x Research)
+        QCOMPARE(logs.size(), 20); // 5 calls x 4 providers (Ask, Operate, Delegate, 2x Research)
         bool sawClaudeWebSearch = false;
         bool sawClaudeToolsDisabled = false;
         bool sawGeminiModel = false;
+        bool sawAgyFlags = false;
         for (const QJsonObject &entry : logs) {
             QVERIFY2(entry.value(QStringLiteral("leaked")).toArray().isEmpty(),
                      qPrintable(QStringLiteral("Credential env vars leaked to ") + entry.value(QStringLiteral("bin")).toString()));
@@ -458,10 +509,29 @@ private slots:
             }
             if (bin == QStringLiteral("gemini") && argv.contains(QStringLiteral("gemini-2.5-pro")))
                 sawGeminiModel = true;
+            if (bin == QStringLiteral("agy")) {
+                QVERIFY(argv.contains(QStringLiteral("--json-schema")));
+                QVERIFY(argv.contains(QStringLiteral("--disable-slash-commands")));
+                QVERIFY(argv.contains(QStringLiteral("--sandbox")));
+                QVERIFY(argv.contains(QStringLiteral("-p")));
+                QVERIFY(argv.contains(QStringLiteral("-")));
+                if (argv.contains(QStringLiteral("gemini-4-neon-medium")) && argv.contains(QStringLiteral("high")))
+                    sawAgyFlags = true;
+            }
         }
         QVERIFY(sawClaudeWebSearch);
         QVERIFY(sawClaudeToolsDisabled);
         QVERIFY(sawGeminiModel);
+        QVERIFY(sawAgyFlags);
+
+        // Verify Antigravity error envelope (even with exit code 0) reports the error cleanly.
+        const AgentProvider::ParsedReply agyErr = AgentProvider::parseStdoutReply(
+            QStringLiteral("antigravity"),
+            QByteArrayLiteral("AGY_ERROR: {\"status\":\"DEADLINE_EXCEEDED\"}\n"
+                              "{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"Quota exceeded\",\"usage\":{\"input_tokens\":10,\"cache_read_tokens\":2,\"output_tokens\":0}}\n"));
+        QVERIFY(!agyErr.ok);
+        QCOMPARE(agyErr.error, QStringLiteral("Quota exceeded"));
+        QCOMPARE(agyErr.usage.value(QStringLiteral("cached_input_tokens")).toInteger(), 2);
     }
 
     void noSilentFallbackWhenSelectedProviderMissingOrFails() {
