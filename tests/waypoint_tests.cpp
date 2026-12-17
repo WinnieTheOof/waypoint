@@ -1211,6 +1211,8 @@ private slots:
         ChatHistory chatHistory(chatsPath, true);
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
         Meetings meetings(workspace, dir.filePath("meetings"), true);
+        meetings.setProviderRegistry(&agentProviders);
+        meetings.setModelPrefs(&modelPrefs);
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
