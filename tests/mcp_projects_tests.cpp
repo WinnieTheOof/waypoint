@@ -186,6 +186,134 @@ private slots:
         QVERIFY(privProjects.createProject(QStringLiteral("Temp Project")).value(QStringLiteral("ok")).toBool());
         QVERIFY(!QFileInfo::exists(privDir.filePath(QStringLiteral("projects.ini"))));
     }
+
+    void libraryProjectsRejectsAdditionsAtLimitsWithoutEvictingOldest() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        LibraryProjects projects(dir.path(), false);
+        const QString pid = projects.createProject(QStringLiteral("Capacity Test")).value(QStringLiteral("id")).toString();
+        QVERIFY(!pid.isEmpty());
+
+        // Fill links to the 60-item limit.
+        for (int i = 0; i < 60; ++i) {
+            const QVariantMap res = projects.addLink(
+                pid,
+                QStringLiteral("Link %1").arg(i),
+                QStringLiteral("https://example.com/item/%1").arg(i));
+            QVERIFY(res.value(QStringLiteral("ok")).toBool());
+        }
+        // 61st distinct link must be rejected with an explicit error and preserve Link 0.
+        const QVariantMap overflowLink = projects.addLink(
+            pid, QStringLiteral("Overflow Link"), QStringLiteral("https://example.com/item/overflow"));
+        QCOMPARE(overflowLink.value(QStringLiteral("ok")).toBool(), false);
+        QVERIFY(!overflowLink.value(QStringLiteral("error")).toString().isEmpty());
+        const QVariantList linksAfter = projects.projects().first().toMap().value(QStringLiteral("links")).toList();
+        QCOMPARE(linksAfter.size(), 60);
+        QCOMPARE(linksAfter.last().toMap().value(QStringLiteral("url")).toString(),
+                 QStringLiteral("https://example.com/item/0"));
+
+        // Updating an existing link URL while at capacity still succeeds without exceeding limit.
+        const QVariantMap updateExisting = projects.addLink(
+            pid, QStringLiteral("Updated Link 0"), QStringLiteral("https://example.com/item/0"));
+        QVERIFY(updateExisting.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(updateExisting.value(QStringLiteral("updated")).toBool(), true);
+
+        // Fill notes to the 40-item limit.
+        for (int i = 0; i < 40; ++i)
+            QVERIFY(projects.addNote(pid, QStringLiteral("Note %1").arg(i)));
+        // 41st note must be rejected with an explicit error and preserve Note 0.
+        QCOMPARE(projects.addNote(pid, QStringLiteral("Overflow Note")), false);
+        QVERIFY(!projects.lastError().isEmpty());
+        const QStringList notesAfter = projects.projects().first().toMap().value(QStringLiteral("notes")).toStringList();
+        QCOMPARE(notesAfter.size(), 40);
+        QCOMPARE(notesAfter.last(), QStringLiteral("Note 0"));
+    }
+
+    void mcpRejectsNon2xxMismatchedIdAndMalformedJsonRpcResult() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        QTcpServer badServer;
+        QVERIFY(badServer.listen(QHostAddress::LocalHost, 0));
+        QString mode = QStringLiteral("http500");
+        connect(&badServer, &QTcpServer::newConnection, &badServer, [&badServer, &mode]() {
+            while (auto *sock = badServer.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, &mode]() {
+                    const QByteArray raw = sock->peek(16384);
+                    const qsizetype hdrEnd = raw.indexOf("\r\n\r\n");
+                    if (hdrEnd < 0)
+                        return;
+                    qsizetype contentLen = 0;
+                    for (const QByteArray &line : raw.left(hdrEnd).split('\n')) {
+                        const QByteArray lower = line.trimmed().toLower();
+                        if (lower.startsWith("content-length:"))
+                            contentLen = lower.mid(15).trimmed().toLongLong();
+                    }
+                    if (raw.size() < hdrEnd + 4 + contentLen)
+                        return;
+                    const QByteArray full = sock->readAll();
+                    const QByteArray reqBody = full.mid(hdrEnd + 4, contentLen);
+                    const QJsonObject req = QJsonDocument::fromJson(reqBody).object();
+                    const int reqId = req.value(QStringLiteral("id")).toInt();
+
+                    QByteArray resp;
+                    if (mode == QStringLiteral("http500")) {
+                        const QByteArray body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}";
+                        resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: "
+                            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    } else if (mode == QStringLiteral("bad_id")) {
+                        const QByteArray body = QJsonDocument(QJsonObject{
+                            {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                            {QStringLiteral("id"), reqId + 999},
+                            {QStringLiteral("result"), QJsonObject{}}
+                        }).toJson(QJsonDocument::Compact);
+                        resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    } else {
+                        const QByteArray body = QJsonDocument(QJsonObject{
+                            {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                            {QStringLiteral("id"), reqId}
+                        }).toJson(QJsonDocument::Compact);
+                        resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    }
+                    sock->write(resp);
+                    sock->disconnectFromHost();
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                });
+            }
+        });
+
+        McpClient client(dir.path(), false);
+        const QString endpoint = QStringLiteral("http://127.0.0.1:%1/rpc").arg(badServer.serverPort());
+        const QString serverId = client.addServer(QStringLiteral("Bad MCP"), endpoint).value(QStringLiteral("id")).toString();
+        QVERIFY(!serverId.isEmpty());
+
+        QSignalSpy discSpy(&client, &McpClient::discoveryFinished);
+
+        // 1. Non-2xx HTTP 500 must fail.
+        mode = QStringLiteral("http500");
+        client.discoverTools(serverId);
+        QTRY_COMPARE_WITH_TIMEOUT(discSpy.size(), 1, 5000);
+        QCOMPARE(discSpy.last().at(1).toBool(), false);
+        QVERIFY(discSpy.last().at(2).toString().contains(QStringLiteral("500")));
+
+        // 2. Mismatched JSON-RPC id must fail.
+        discSpy.clear();
+        mode = QStringLiteral("bad_id");
+        client.discoverTools(serverId);
+        QTRY_COMPARE_WITH_TIMEOUT(discSpy.size(), 1, 5000);
+        QCOMPARE(discSpy.last().at(1).toBool(), false);
+        QVERIFY(discSpy.last().at(2).toString().contains(QStringLiteral("id"), Qt::CaseInsensitive));
+
+        // 3. 200 OK JSON-RPC response missing result and error must fail.
+        discSpy.clear();
+        mode = QStringLiteral("missing_result");
+        client.discoverTools(serverId);
+        QTRY_COMPARE_WITH_TIMEOUT(discSpy.size(), 1, 5000);
+        QCOMPARE(discSpy.last().at(1).toBool(), false);
+        QVERIFY(discSpy.last().at(2).toString().contains(QStringLiteral("result"), Qt::CaseInsensitive));
+    }
 };
 
 QTEST_GUILESS_MAIN(McpProjectsTests)

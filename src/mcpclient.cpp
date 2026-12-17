@@ -270,9 +270,10 @@ void McpClient::postJsonRpc(const ServerRecord &server, const QString &method, c
         req.setRawHeader(header, value);
     }
 
+    const int expectedId = m_nextRpcId++;
     const QJsonObject payload{
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
-        {QStringLiteral("id"), m_nextRpcId++},
+        {QStringLiteral("id"), expectedId},
         {QStringLiteral("method"), method},
         {QStringLiteral("params"), QJsonObject::fromVariantMap(params)}
     };
@@ -289,19 +290,29 @@ void McpClient::postJsonRpc(const ServerRecord &server, const QString &method, c
     });
     timer->start(kRequestTimeoutMs);
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, timer, cb = std::move(callback)]() mutable {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, timer, expectedId, cb = std::move(callback)]() mutable {
         timer->stop();
         if (m_activeRequests > 0)
             --m_activeRequests;
         const QNetworkReply::NetworkError netErr = reply->error();
         const QString errStr = reply->errorString();
+        const QVariant statusAttr = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
+        const int httpStatus = statusAttr.isValid() ? statusAttr.toInt() : 0;
         const QByteArray body = reply->read(kMaxResponseBytes + 1);
         reply->deleteLater();
 
         if (netErr != QNetworkReply::NoError) {
-            m_lastError = errStr;
+            m_lastError = httpStatus >= 400
+                ? tr("MCP server returned HTTP %1.").arg(httpStatus)
+                : errStr;
             emit changed();
-            cb(false, {}, errStr);
+            cb(false, {}, m_lastError);
+            return;
+        }
+        if (httpStatus < 200 || httpStatus >= 300) {
+            m_lastError = tr("MCP server returned HTTP %1.").arg(httpStatus);
+            emit changed();
+            cb(false, {}, m_lastError);
             return;
         }
         if (body.size() > kMaxResponseBytes) {
@@ -319,9 +330,30 @@ void McpClient::postJsonRpc(const ServerRecord &server, const QString &method, c
             return;
         }
         const QJsonObject obj = doc.object();
-        if (obj.contains(QStringLiteral("error")) && obj.value(QStringLiteral("error")).isObject()) {
-            const QString msg = obj.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
+        if (obj.value(QStringLiteral("jsonrpc")).toString() != QStringLiteral("2.0")) {
+            m_lastError = tr("MCP server did not return a JSON-RPC 2.0 response.");
+            emit changed();
+            cb(false, {}, m_lastError);
+            return;
+        }
+        if (!obj.contains(QStringLiteral("id")) || !obj.value(QStringLiteral("id")).isDouble()
+                || obj.value(QStringLiteral("id")).toInt(-1) != expectedId) {
+            m_lastError = tr("MCP server returned a mismatched JSON-RPC response id.");
+            emit changed();
+            cb(false, {}, m_lastError);
+            return;
+        }
+        if (obj.contains(QStringLiteral("error"))) {
+            const QString msg = obj.value(QStringLiteral("error")).isObject()
+                ? obj.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString()
+                : QString();
             m_lastError = msg.isEmpty() ? tr("MCP server returned an error.") : msg;
+            emit changed();
+            cb(false, {}, m_lastError);
+            return;
+        }
+        if (!obj.contains(QStringLiteral("result")) || !obj.value(QStringLiteral("result")).isObject()) {
+            m_lastError = tr("MCP server returned a JSON-RPC response without a valid result.");
             emit changed();
             cb(false, {}, m_lastError);
             return;

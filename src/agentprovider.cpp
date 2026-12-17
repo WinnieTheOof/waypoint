@@ -8,6 +8,7 @@
 #include <QJsonParseError>
 #include <QList>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -283,20 +284,71 @@ QVariantList AgentProvider::availableProviders() {
 }
 
 QProcessEnvironment AgentProvider::sanitizedEnvironment() {
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-    // Strip direct API keys across providers so each CLI runs strictly with its own signed-in session
-    // and never receives another provider's credentials.
-    static const QStringList kIsolatedEnvVars{
-        QStringLiteral("OPENAI_API_KEY"),
-        QStringLiteral("CODEX_API_KEY"),
-        QStringLiteral("ANTHROPIC_API_KEY"),
-        QStringLiteral("CLAUDE_API_KEY"),
-        QStringLiteral("GEMINI_API_KEY"),
-        QStringLiteral("GOOGLE_API_KEY"),
+    // Build a minimal allowlisted environment so CLI children never inherit ambient API keys,
+    // ANTHROPIC_AUTH_TOKEN, AWS/Bedrock credentials, Google ADC/Vertex credentials, or stray
+    // shell secrets. Each CLI authenticates strictly via its own local CLI login state.
+    static const QSet<QString> kAllowedKeys{
+        QStringLiteral("PATH"),
+        QStringLiteral("HOME"),
+        QStringLiteral("USER"),
+        QStringLiteral("LOGNAME"),
+        QStringLiteral("SHELL"),
+        QStringLiteral("TERM"),
+        QStringLiteral("COLORTERM"),
+        QStringLiteral("NO_COLOR"),
+        QStringLiteral("LANG"),
+        QStringLiteral("LANGUAGE"),
+        QStringLiteral("TZ"),
+        QStringLiteral("TMPDIR"),
+        QStringLiteral("TEMP"),
+        QStringLiteral("TMP"),
+        QStringLiteral("DISPLAY"),
+        QStringLiteral("WAYLAND_DISPLAY"),
+        QStringLiteral("DBUS_SESSION_BUS_ADDRESS"),
+        QStringLiteral("XAUTHORITY"),
+        QStringLiteral("HTTP_PROXY"),
+        QStringLiteral("HTTPS_PROXY"),
+        QStringLiteral("NO_PROXY"),
+        QStringLiteral("ALL_PROXY"),
+        QStringLiteral("http_proxy"),
+        QStringLiteral("https_proxy"),
+        QStringLiteral("no_proxy"),
+        QStringLiteral("all_proxy"),
+        QStringLiteral("SSL_CERT_FILE"),
+        QStringLiteral("SSL_CERT_DIR"),
+        QStringLiteral("NODE_EXTRA_CA_CERTS"),
+        QStringLiteral("REQUESTS_CA_BUNDLE"),
+        QStringLiteral("CURL_CA_BUNDLE"),
+        QStringLiteral("NODE_OPTIONS"),
+        QStringLiteral("NVM_DIR"),
+        QStringLiteral("SSH_AUTH_SOCK"),
+        QStringLiteral("GNUPGHOME"),
+        QStringLiteral("PWD"),
+        QStringLiteral("SHLVL"),
     };
-    for (const QString &var : kIsolatedEnvVars)
-        environment.remove(var);
-    return environment;
+    static const QStringList kAllowedPrefixes{
+        QStringLiteral("LC_"),
+        QStringLiteral("XDG_"),
+        QStringLiteral("WAYPOINT_ARGV_"),
+        QStringLiteral("WAYPOINT_CATALOG_"),
+    };
+
+    const QProcessEnvironment ambient = QProcessEnvironment::systemEnvironment();
+    QProcessEnvironment clean;
+    for (const QString &key : ambient.keys()) {
+        bool allowed = kAllowedKeys.contains(key);
+        if (!allowed) {
+            for (const QString &prefix : kAllowedPrefixes) {
+                if (key.startsWith(prefix)) {
+                    allowed = true;
+                    break;
+                }
+            }
+        }
+        if (allowed)
+            clean.insert(key, ambient.value(key));
+    }
+    return clean;
 }
 
 AgentProvider::Invocation AgentProvider::prepareInvocation(const QString &providerId, const QString &prompt,
