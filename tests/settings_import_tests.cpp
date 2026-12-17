@@ -300,7 +300,7 @@ private slots:
         BrowserSettings settings(dir.path(), true);
 
         const QVariantList all = settings.searchSettings(QString());
-        QCOMPARE(all.size(), 12);
+        QCOMPARE(all.size(), 13);
 
         const QVariantList searchHits = settings.searchSettings(QStringLiteral("search engine"));
         QVERIFY(!searchHits.isEmpty());

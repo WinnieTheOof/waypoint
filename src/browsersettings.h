@@ -16,6 +16,7 @@ class BrowserSettings : public QObject {
     Q_PROPERTY(QString startupBehavior READ startupBehavior WRITE setStartupBehavior NOTIFY changed)
     Q_PROPERTY(QString homepage READ homepage WRITE setHomepage NOTIFY changed)
     Q_PROPERTY(QString homepageError READ homepageError NOTIFY changed)
+    Q_PROPERTY(int idleTabSuspendMinutes READ idleTabSuspendMinutes WRITE setIdleTabSuspendMinutes NOTIFY changed)
     Q_PROPERTY(QVariantMap shortcuts READ shortcuts NOTIFY changed)
     Q_PROPERTY(QString shortcutError READ shortcutError NOTIFY changed)
     Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
@@ -39,6 +40,9 @@ public:
     QString homepage() const;
     Q_INVOKABLE void setHomepage(const QString &url);
     QString homepageError() const;
+
+    int idleTabSuspendMinutes() const;
+    Q_INVOKABLE void setIdleTabSuspendMinutes(int minutes);
 
     QVariantMap shortcuts() const;
     Q_INVOKABLE QVariantList shortcutEntries() const;
@@ -72,6 +76,7 @@ private:
     QString m_startupBehavior;
     QString m_homepage;
     QString m_homepageError;
+    int m_idleTabSuspendMinutes = 30;
     QHash<QString, QString> m_shortcuts;
     QString m_shortcutError;
 };

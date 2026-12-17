@@ -41,6 +41,7 @@
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "sitedatamanager.h"
+#include "tablifecycle.h"
 #include "taskscratchpad.h"
 #include "theme.h"
 #include "translator.h"
@@ -1183,6 +1184,7 @@ private slots:
         BrowserImport browserImport;
         ContentBlocker contentBlocker(dir.path(), false);
         SiteDataManager siteDataManager(dir.path(), false);
+        TabLifecycle tabLifecycle;
         TaskScratchpad taskScratchpad(dir.path(), false);
         CompanionExtras companionExtras(dir.path(), false);
         ResearchGroup researchGroup;
@@ -1238,6 +1240,7 @@ private slots:
             context->setContextProperty("browserImport", &browserImport);
             context->setContextProperty("contentBlocker", &contentBlocker);
             context->setContextProperty("siteDataManager", &siteDataManager);
+            context->setContextProperty("tabLifecycle", &tabLifecycle);
             context->setContextProperty("taskScratchpad", &taskScratchpad);
             context->setContextProperty("companionExtras", &companionExtras);
             context->setContextProperty("researchGroup", &researchGroup);
@@ -3348,6 +3351,15 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(colHeader, "click"));
             QCOMPARE(companionTable->property("sortDescending").toBool(), true);
         }
+
+        // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
+        richView->setProperty("crashed", true);
+        auto *crashOverlay = item(qobject_cast<QQuickItem *>(richView), "tabCrashOverlay");
+        QTRY_VERIFY(crashOverlay && crashOverlay->isVisible());
+        auto *reloadCrashed = item(crashOverlay, "reloadCrashedTab");
+        QVERIFY(reloadCrashed && reloadCrashed->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(reloadCrashed, "click"));
+        QTRY_VERIFY(!richView->property("crashed").toBool());
 
         // Verify Quick workflows launcher renders on an empty chat and loads a showcase playbook.
         QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "startNewChat"));

@@ -30,6 +30,7 @@
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "sitedatamanager.h"
+#include "tablifecycle.h"
 #include "taskscratchpad.h"
 #include "meetings.h"
 #include "theme.h"
@@ -93,6 +94,11 @@ int main(int argc, char *argv[]) {
     BrowserImport browserImport;
     ContentBlocker contentBlocker(profileDirectory, privateWindow);
     SiteDataManager siteDataManager(profileDirectory, privateWindow);
+    TabLifecycle tabLifecycle;
+    tabLifecycle.setIdleTimeoutMinutes(browserSettings.idleTabSuspendMinutes());
+    QObject::connect(&browserSettings, &BrowserSettings::changed, &tabLifecycle, [&browserSettings, &tabLifecycle] {
+        tabLifecycle.setIdleTimeoutMinutes(browserSettings.idleTabSuspendMinutes());
+    });
     TaskScratchpad taskScratchpad(profileDirectory, privateWindow);
     CompanionExtras companionExtras(profileDirectory, privateWindow);
     ResearchGroup researchGroup;
@@ -140,6 +146,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("browserImport", &browserImport);
     engine.rootContext()->setContextProperty("contentBlocker", &contentBlocker);
     engine.rootContext()->setContextProperty("siteDataManager", &siteDataManager);
+    engine.rootContext()->setContextProperty("tabLifecycle", &tabLifecycle);
     engine.rootContext()->setContextProperty("taskScratchpad", &taskScratchpad);
     engine.rootContext()->setContextProperty("companionExtras", &companionExtras);
     engine.rootContext()->setContextProperty("researchGroup", &researchGroup);

@@ -32,6 +32,13 @@ ScrollView {
         { id: "homepage", label: qsTr("Open homepage") }
     ]
 
+    readonly property var idleSuspendOptions: [
+        { value: 0, label: qsTr("Never suspend background tabs") },
+        { value: 15, label: qsTr("After 15 minutes") },
+        { value: 30, label: qsTr("After 30 minutes") },
+        { value: 60, label: qsTr("After 60 minutes") }
+    ]
+
     readonly property var quickLinks: [
         { title: qsTr("Downloads"), description: qsTr("Folder and save prompt"), route: "waypoint://settings/downloads", profileOnly: false },
         { title: qsTr("Privacy"), description: qsTr("Content blocking and site data"), route: "waypoint://settings/privacy", profileOnly: false },
@@ -64,6 +71,9 @@ ScrollView {
             startupBehaviorCombo.currentIndex = startupIndex
         if (!homepageField.activeFocus)
             homepageField.text = settingsModel.homepage || ""
+        const suspendIdx = idleSuspendCombo.indexOfValue(settingsModel.idleTabSuspendMinutes)
+        if (suspendIdx >= 0 && idleSuspendCombo.currentIndex !== suspendIdx)
+            idleSuspendCombo.currentIndex = suspendIdx
         updateSearchResults()
     }
 
@@ -137,7 +147,7 @@ ScrollView {
             target = importSection
         else if (sectionId === "shortcuts")
             target = shortcutsSection
-        else if (sectionId === "search-engine" || sectionId === "startup")
+        else if (sectionId === "search-engine" || sectionId === "startup" || sectionId === "tab-lifecycle")
             target = generalSection
         if (target && pane.contentItem)
             pane.contentItem.contentY = Math.max(0, target.y - 8)
@@ -459,6 +469,24 @@ ScrollView {
                     textFormat: Text.PlainText
                     color: pane.accentColor
                     wrapMode: Text.Wrap
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Pause idle background tabs")
+                }
+
+                ComboBox {
+                    id: idleSuspendCombo
+                    objectName: "idleSuspendCombo"
+                    Layout.fillWidth: true
+                    model: pane.idleSuspendOptions
+                    textRole: "label"
+                    valueRole: "value"
+                    onActivated: {
+                        if (pane.settingsModel && typeof currentValue === "number")
+                            pane.settingsModel.idleTabSuspendMinutes = currentValue
+                    }
                 }
             }
         }

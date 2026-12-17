@@ -942,6 +942,26 @@ QString Workspace::exportReport(const QString &title, const QString &body, bool 
     return ReportExport::write(path, title, body + tableText(table), pdf) ? path : QString();
 }
 
+QString Workspace::exportReportHtml(const QString &title, const QString &body, const QVariantMap &table) const {
+    const auto directory = downloadDirectory();
+    if (directory.isEmpty() || (body.trimmed().isEmpty() && ResultTable::normalize(table).isEmpty()) || !QDir().mkpath(directory))
+        return {};
+    const auto fileName = QStringLiteral("waypoint-") + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd"))
+        + QStringLiteral("-") + QUuid::createUuid().toString(QUuid::Id128).left(12) + QStringLiteral(".html");
+    const auto path = QDir(directory).filePath(fileName);
+    return ReportExport::writeHtml(path, title, body, table, tr("Source")) ? path : QString();
+}
+
+QString Workspace::exportReportSlides(const QString &title, const QString &body, const QVariantMap &table) const {
+    const auto directory = downloadDirectory();
+    if (directory.isEmpty() || (body.trimmed().isEmpty() && ResultTable::normalize(table).isEmpty()) || !QDir().mkpath(directory))
+        return {};
+    const auto fileName = QStringLiteral("waypoint-slides-") + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd"))
+        + QStringLiteral("-") + QUuid::createUuid().toString(QUuid::Id128).left(12) + QStringLiteral(".html");
+    const auto path = QDir(directory).filePath(fileName);
+    return ReportExport::writeSlidesHtml(path, title, body, table, tr("Source")) ? path : QString();
+}
+
 QString Workspace::tableText(const QVariantMap &table) const {
     const auto text = ResultTable::markdown(table, tr("Source"));
     return text.isEmpty() ? QString() : "\n\n" + text;
