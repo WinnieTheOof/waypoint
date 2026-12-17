@@ -3441,6 +3441,7 @@ private slots:
             QVERIFY(!finalState.value(QStringLiteral("status")).toString().isEmpty());
         }
         QVERIFY(extensionRegistry.removeExtension(liveExtId));
+        QTRY_COMPARE_WITH_TIMEOUT(extensionRegistry.pendingEngineOperations(), 0, 5000);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

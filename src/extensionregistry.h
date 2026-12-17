@@ -14,6 +14,7 @@ class ExtensionRegistry : public QObject {
     Q_PROPERTY(bool nativeLoaderSupported READ nativeLoaderSupported CONSTANT)
     Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
     Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
+    Q_PROPERTY(int pendingEngineOperations READ pendingEngineOperations NOTIFY changed)
 
 public:
     explicit ExtensionRegistry(const QString &profileDirectory = {}, bool privateMode = false, QObject *parent = nullptr);
@@ -22,6 +23,7 @@ public:
     bool nativeLoaderSupported() const;
     bool privateMode() const { return m_privateMode; }
     QString lastError() const { return m_lastError; }
+    int pendingEngineOperations() const;
 
     Q_INVOKABLE void attachProfile(QObject *profileObject);
     Q_INVOKABLE QVariantMap inspectManifest(const QString &directoryPath) const;
@@ -63,4 +65,5 @@ private:
     QList<ExtensionRecord> m_extensions;
     QPointer<QQuickWebEngineProfile> m_profile;
     QPointer<QObject> m_connectedManager;
+    int m_pendingUnloads = 0;
 };
