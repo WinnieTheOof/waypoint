@@ -9,6 +9,7 @@ class LibraryProjects : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList projects READ projects NOTIFY changed)
     Q_PROPERTY(QString selectedProjectId READ selectedProjectId WRITE selectProject NOTIFY changed)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
     Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
 
 public:
@@ -16,6 +17,7 @@ public:
 
     QVariantList projects() const;
     QString selectedProjectId() const { return m_selectedId; }
+    QString lastError() const { return m_lastError; }
     bool privateMode() const { return m_privateMode; }
 
     Q_INVOKABLE void selectProject(const QString &projectId);
@@ -58,5 +60,6 @@ private:
     QString m_settingsPath;
     bool m_privateMode = false;
     QString m_selectedId;
+    QString m_lastError;
     QList<ProjectRecord> m_projects;
 };
