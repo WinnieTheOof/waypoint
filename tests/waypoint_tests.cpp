@@ -3421,6 +3421,15 @@ private slots:
         QVERIFY(followupPrompt && !followupPrompt->property("text").toString().trimmed().isEmpty());
         QCOMPARE(restoredCompanion->property("phase").toString(), QStringLiteral("idle"));
 
+        // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
+        richView->setProperty("crashed", true);
+        auto *crashOverlay = item(qobject_cast<QQuickItem *>(richView), "tabCrashOverlay");
+        QTRY_VERIFY(crashOverlay && crashOverlay->isVisible());
+        auto *reloadCrashed = item(crashOverlay, "reloadCrashedTab");
+        QVERIFY(reloadCrashed && reloadCrashed->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(reloadCrashed, "click"));
+        QTRY_VERIFY(!richView->property("crashed").toBool());
+
         // Verify live permission-gated agent mcp_call (ask -> approve -> live HTTP call -> feedback -> done, and block).
         QTcpServer liveMcpServer;
         QVERIFY(liveMcpServer.listen(QHostAddress::LocalHost, 0));
@@ -3504,15 +3513,6 @@ private slots:
         QCOMPARE(mcpCallCount, 1);
         QVERIFY(restoredCompanion->property("status").toString().contains(QStringLiteral("MCP permissions block")));
         QVERIFY(mcpClient.removeServer(liveMcpServerId));
-
-        // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
-        richView->setProperty("crashed", true);
-        auto *crashOverlay = item(qobject_cast<QQuickItem *>(richView), "tabCrashOverlay");
-        QTRY_VERIFY(crashOverlay && crashOverlay->isVisible());
-        auto *reloadCrashed = item(crashOverlay, "reloadCrashedTab");
-        QVERIFY(reloadCrashed && reloadCrashed->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(reloadCrashed, "click"));
-        QTRY_VERIFY(!richView->property("crashed").toBool());
 
         // Verify Quick workflows launcher renders on an empty chat and loads a showcase playbook.
         QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "startNewChat"));
