@@ -50,6 +50,9 @@ Rectangle {
     property var snapshot: null
     property int modelPrefsRevision: 0
     property int companionExtrasRevision: 0
+    property var pendingCrossProviderRequest: null
+    property string pendingChatProvider: ""
+    property string runProvider: "codex"
     property int scratchpadRevision: 0
     property var pendingUserPrompt: null
     property var operateFeedback: []
@@ -94,8 +97,43 @@ Rectangle {
     readonly property var savedPlan: !shell.privateWindow && chatId
         ? workspace.savedDelegations.find(entry => entry.chatId === chatId) || null : null
 
+    function activeProviderId() {
+        void pane.modelPrefsRevision
+        return typeof agentProviders !== "undefined" && agentProviders
+            ? (agentProviders.activeProvider || "codex") : "codex"
+    }
+
+    function providerDisplayName(providerId) {
+        if (typeof agentProviders !== "undefined" && agentProviders) {
+            const info = agentProviders.providerDetails(providerId)
+            if (info && info.name)
+                return info.name
+        }
+        if (providerId === "claude")
+            return qsTr("Claude Code")
+        if (providerId === "gemini")
+            return qsTr("Gemini CLI")
+        return qsTr("OpenAI Codex")
+    }
+
+    function providerShortName(providerId) {
+        if (typeof agentProviders !== "undefined" && agentProviders) {
+            const info = agentProviders.providerDetails(providerId)
+            if (info && info.shortName)
+                return info.shortName
+        }
+        if (providerId === "claude")
+            return "Claude"
+        if (providerId === "gemini")
+            return "Gemini"
+        return "Codex"
+    }
+
     function activeModelOptions() {
-        return typeof modelPrefs !== "undefined" && modelPrefs ? modelPrefs.effectiveOptions(chatId) : ({})
+        const provider = activeProviderId()
+        const opts = typeof modelPrefs !== "undefined" && modelPrefs
+            ? modelPrefs.effectiveOptionsForProvider(chatId, provider) : ({})
+        return Object.assign({ provider }, opts)
     }
 
     function activeModelLabel() {
@@ -103,11 +141,21 @@ Rectangle {
         const catalogModels = typeof codexCatalog !== "undefined" && codexCatalog ? codexCatalog.models : []
         void catalogModels
         const opts = activeModelOptions()
+        const provider = opts.provider || "codex"
+        const shortLabel = providerShortName(provider)
         if (!opts.model && !opts.effort)
-            return qsTr("Model")
-        const resolved = typeof codexCatalog !== "undefined" && codexCatalog ? codexCatalog.resolveSelection(opts) : null
-        const modelName = resolved?.modelLabel || opts.model || qsTr("Codex default")
-        return opts.effort ? modelName + " · " + (resolved?.effortLabel || opts.effort) : modelName
+            return shortLabel
+        let modelName = opts.model || ""
+        let effortText = opts.effort || ""
+        if (provider === "codex" && typeof codexCatalog !== "undefined" && codexCatalog) {
+            const resolved = codexCatalog.resolveSelection(opts)
+            modelName = resolved?.modelLabel || opts.model || shortLabel
+            effortText = opts.effort ? (resolved?.effortLabel || opts.effort) : ""
+        } else if (!modelName) {
+            modelName = shortLabel
+        }
+        const prefix = (provider !== "codex" && modelName !== shortLabel) ? (shortLabel + " · " + modelName) : modelName
+        return effortText ? prefix + " · " + effortText : prefix
     }
 
     function openModelPicker(preferChatScope = true) {
@@ -126,6 +174,8 @@ Rectangle {
         }
         if (workspace.selectedCompanion)
             chatHistory.setCompanion(id, workspace.selectedCompanion)
+        if (!chatHistory.chat(id).provider)
+            chatHistory.setProvider(id, activeProviderId())
         if (id !== chatId) {
             chatId = id
             chatHistory.select(id)
@@ -468,6 +518,16 @@ Rectangle {
         const request = draftRequest(selectedMode)
         if (!request.text || !ready || !sourcesReady)
             return
+        if (!shell.privateWindow && chatId && conversation.length > 0) {
+            const existingProvider = chatHistory.chat(chatId).provider || "codex"
+            const nextProvider = activeProviderId()
+            if (existingProvider && existingProvider !== nextProvider) {
+                pendingCrossProviderRequest = request
+                pendingChatProvider = existingProvider
+                crossProviderDialog.open()
+                return
+            }
+        }
         if (draftTimer.running)
             persistDraft()
         clearPrompt()
@@ -573,6 +633,7 @@ Rectangle {
         workflowMode = ""
         mode = request.mode
         requestMode = request.mode
+        runProvider = activeProviderId()
         runPermissions = request.browserPermissions || workspace.defaultBrowserPermissions()
         approvedSites = workspace.requestedSites(request.text)
         if ((request.mode === "operate" || request.includePage) && workspace.isWebUrl(request.pageUrl))
@@ -841,10 +902,12 @@ Rectangle {
         const automatic = mode === "auto"
         if (automatic)
             snapshot = data
-        status = automatic ? qsTr("Considering the request…") : qsTr("Waiting for Codex…")
+        status = automatic ? qsTr("Considering the request…")
+            : qsTr("Waiting for %1…").arg(providerDisplayName(modelOpts.provider || activeProviderId()))
         backend.askWithContext({
             question: goal,
             usage_chat: chatId,
+            provider: modelOpts.provider || activeProviderId(),
             model: modelOpts.model || "",
             effort: modelOpts.effort || "",
             browser_role: automatic ? "auto" : "",
@@ -1061,6 +1124,7 @@ Rectangle {
         if (id) {
             if (runMemoryOwner || workspace.selectedCompanion)
                 chatHistory.setCompanion(id, runMemoryOwner || workspace.selectedCompanion)
+            chatHistory.setProvider(id, runProvider || activeProviderId())
             chatId = id
             chatHistory.select(id)
             chatTitle = chatHistory.chat(id).title
@@ -1137,6 +1201,7 @@ Rectangle {
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
                 usage_chat: pane.chatId,
                 usage_category: "research",
+                provider: modelOpts.provider || pane.activeProviderId(),
                 model: modelOpts.model || "",
                 effort: modelOpts.effort || "",
                 sources: [...reports, ...pane.runSources],
@@ -1216,6 +1281,10 @@ Rectangle {
 
     Connections {
         target: typeof modelPrefs !== "undefined" ? modelPrefs : null
+        function onChanged() { pane.modelPrefsRevision++ }
+    }
+    Connections {
+        target: typeof agentProviders !== "undefined" ? agentProviders : null
         function onChanged() { pane.modelPrefsRevision++ }
     }
     Connections {
@@ -1907,7 +1976,80 @@ Rectangle {
         shell: pane.shell
         catalog: typeof codexCatalog !== "undefined" ? codexCatalog : null
         prefs: typeof modelPrefs !== "undefined" ? modelPrefs : null
+        providers: typeof agentProviders !== "undefined" ? agentProviders : null
         privateWindow: pane.shell.privateWindow
+    }
+
+    Dialog {
+        id: crossProviderDialog
+        objectName: "crossProviderDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, Math.max(300, pane.shell.width - 30))
+        modal: true
+        title: qsTr("Switch AI provider for this chat?")
+        ColumnLayout {
+            width: parent.width
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: qsTr("This conversation started with %1. Continuing with %2 will share earlier messages and page context with %2.")
+                    .arg(pane.providerDisplayName(pane.pendingChatProvider))
+                    .arg(pane.providerDisplayName(pane.activeProviderId()))
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Button {
+                    objectName: "crossProviderNewChat"
+                    Layout.fillWidth: true
+                    text: qsTr("Start a new chat with %1").arg(pane.providerDisplayName(pane.activeProviderId()))
+                    highlighted: true
+                    onClicked: {
+                        const req = pane.pendingCrossProviderRequest
+                        pane.pendingCrossProviderRequest = null
+                        pane.pendingChatProvider = ""
+                        crossProviderDialog.close()
+                        if (req && pane.openChat("", false)) {
+                            pane.clearPrompt()
+                            pane.startRequest(req)
+                        }
+                    }
+                }
+                Button {
+                    objectName: "crossProviderContinue"
+                    Layout.fillWidth: true
+                    text: qsTr("Continue this chat with %1").arg(pane.providerDisplayName(pane.activeProviderId()))
+                    onClicked: {
+                        const req = pane.pendingCrossProviderRequest
+                        pane.pendingCrossProviderRequest = null
+                        pane.pendingChatProvider = ""
+                        crossProviderDialog.close()
+                        if (req) {
+                            if (pane.chatId)
+                                chatHistory.setProvider(pane.chatId, pane.activeProviderId())
+                            pane.clearPrompt()
+                            pane.startRequest(req)
+                        }
+                    }
+                }
+                Button {
+                    objectName: "crossProviderSwitchBack"
+                    Layout.fillWidth: true
+                    text: qsTr("Switch back to %1").arg(pane.providerDisplayName(pane.pendingChatProvider))
+                    onClicked: {
+                        const prev = pane.pendingChatProvider
+                        pane.pendingCrossProviderRequest = null
+                        pane.pendingChatProvider = ""
+                        crossProviderDialog.close()
+                        if (typeof agentProviders !== "undefined" && agentProviders && prev)
+                            agentProviders.setActiveProvider(prev)
+                    }
+                }
+            }
+        }
     }
 
     Dialog {

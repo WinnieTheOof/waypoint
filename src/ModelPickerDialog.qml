@@ -7,26 +7,61 @@ Dialog {
     objectName: "modelPickerDialog"
     required property var catalog
     required property var prefs
+    property var providers: typeof agentProviders !== "undefined" ? agentProviders : null
     property var shell: null
     property string chatId: ""
     property bool privateWindow: false
     property string scope: "profile"
+    property string selectedProvider: "codex"
     property string selectedModel: ""
     property string selectedEffort: ""
     property bool clearingChatOverride: false
     property string notice: ""
     readonly property bool chatScopeAvailable: Boolean(chatId)
+    readonly property var activeProviderDetails: {
+        const list = dialog.providers ? (dialog.providers.providers || []) : []
+        const found = list.find(entry => entry.id === dialog.selectedProvider)
+        if (found)
+            return found
+        return {
+            id: dialog.selectedProvider || "codex",
+            name: dialog.selectedProvider === "claude" ? qsTr("Claude Code")
+                : dialog.selectedProvider === "gemini" ? qsTr("Gemini CLI") : qsTr("OpenAI Codex"),
+            installed: true,
+            supportsModelDiscovery: dialog.selectedProvider === "codex",
+            supportsEffort: dialog.selectedProvider !== "gemini",
+            supportsLiveWebSearch: true,
+            loginHint: ""
+        }
+    }
+    readonly property bool effortSupported: Boolean(activeProviderDetails.supportsEffort)
+    readonly property bool discoverySupported: Boolean(activeProviderDetails.supportsModelDiscovery)
 
     signal selectionChanged(var options)
 
     anchors.centerIn: parent
-    width: Math.min(480, Math.max(300, (shell ? shell.width : (parent ? parent.width : 520)) - 30))
-    title: qsTr("Model and reasoning")
+    width: Math.min(500, Math.max(320, (shell ? shell.width : (parent ? parent.width : 540)) - 30))
+    title: qsTr("Provider, model and reasoning")
     modal: true
 
+    readonly property var providerChoices: {
+        const list = dialog.providers ? (dialog.providers.providers || []) : []
+        if (list.length === 0)
+            return [{ id: "codex", label: qsTr("OpenAI Codex") }]
+        return list.map(entry => ({
+            id: entry.id,
+            label: entry.installed ? entry.name : qsTr("%1 (not found on PATH)").arg(entry.name)
+        }))
+    }
+
     readonly property var modelChoices: {
-        const items = [{ id: "", label: qsTr("Codex default") }]
-        const list = dialog.catalog ? (dialog.catalog.models || []) : []
+        const defaultLabel = dialog.selectedProvider === "codex"
+            ? qsTr("Codex default")
+            : qsTr("Provider default")
+        const items = [{ id: "", label: defaultLabel }]
+        const list = dialog.selectedProvider === "codex"
+            ? (dialog.catalog ? (dialog.catalog.models || []) : [])
+            : (dialog.providers ? (dialog.providers.modelsForProvider(dialog.selectedProvider) || []) : [])
         for (const entry of list) {
             const label = entry.default
                 ? qsTr("%1 (default)").arg(entry.label || entry.id)
@@ -39,10 +74,17 @@ Dialog {
     }
 
     readonly property var effortChoices: {
-        const catalogModels = dialog.catalog ? (dialog.catalog.models || []) : []
+        if (!dialog.effortSupported)
+            return []
         const items = [{ id: "", label: qsTr("Default"), description: "" }]
-        const supported = dialog.catalog && catalogModels.length >= 0
-            ? dialog.catalog.effortsForModel(dialog.selectedModel) : []
+        let supported = []
+        if (dialog.selectedProvider === "codex") {
+            const catalogModels = dialog.catalog ? (dialog.catalog.models || []) : []
+            supported = dialog.catalog && catalogModels.length >= 0
+                ? dialog.catalog.effortsForModel(dialog.selectedModel) : []
+        } else if (dialog.providers) {
+            supported = dialog.providers.effortsForProvider(dialog.selectedProvider) || []
+        }
         for (const entry of supported) {
             items.push({
                 id: entry.id,
@@ -80,7 +122,7 @@ Dialog {
         open()
     }
 
-    function reload() {
+    function loadOptionsForProvider(providerId) {
         notice = ""
         clearingChatOverride = false
         if (!prefs) {
@@ -89,15 +131,21 @@ Dialog {
             return
         }
         const current = (scope === "chat" && chatScopeAvailable)
-            ? prefs.effectiveOptions(chatId) : prefs.defaults
+            ? prefs.effectiveOptionsForProvider(chatId, providerId)
+            : prefs.defaultsForProvider(providerId)
         selectedModel = current?.model || ""
         selectedEffort = current?.effort || ""
+    }
+
+    function reload() {
+        selectedProvider = providers ? (providers.activeProvider || "codex") : "codex"
+        loadOptionsForProvider(selectedProvider)
     }
 
     function resetSelection() {
         notice = ""
         if (scope === "chat" && chatScopeAvailable) {
-            const profileDefaults = prefs ? prefs.defaults : ({})
+            const profileDefaults = prefs ? prefs.defaultsForProvider(selectedProvider) : ({})
             selectedModel = profileDefaults?.model || ""
             selectedEffort = profileDefaults?.effort || ""
             clearingChatOverride = true
@@ -109,33 +157,44 @@ Dialog {
     }
 
     function apply() {
+        if (providers && selectedProvider)
+            providers.setActiveProvider(selectedProvider)
         if (!prefs) {
             close()
             return
         }
+        const payload = {
+            model: selectedModel,
+            effort: effortSupported ? selectedEffort : ""
+        }
         let ok = false
         if (scope === "chat" && chatScopeAvailable) {
             if (clearingChatOverride)
-                ok = prefs.clearChatOptions(chatId)
+                ok = prefs.clearChatOptionsForProvider(chatId, selectedProvider)
             else
-                ok = prefs.saveChatOptions(chatId, { model: selectedModel, effort: selectedEffort })
+                ok = prefs.saveChatOptionsForProvider(chatId, selectedProvider, payload)
         } else {
-            ok = prefs.saveDefaults({ model: selectedModel, effort: selectedEffort })
+            ok = prefs.saveDefaultsForProvider(selectedProvider, payload)
         }
         if (!ok) {
             notice = qsTr("Could not save model preferences.")
             return
         }
         clearingChatOverride = false
-        selectionChanged(scope === "chat" && chatScopeAvailable ? prefs.effectiveOptions(chatId) : prefs.defaults)
+        const resolved = scope === "chat" && chatScopeAvailable
+            ? prefs.effectiveOptionsForProvider(chatId, selectedProvider)
+            : prefs.defaultsForProvider(selectedProvider)
+        selectionChanged(Object.assign({ provider: selectedProvider }, resolved))
         close()
     }
 
     onOpened: {
         if (!chatScopeAvailable)
             scope = "profile"
+        if (providers)
+            providers.refreshAvailability()
         reload()
-        if (catalog && !catalog.busy && (!catalog.models || catalog.models.length === 0))
+        if (selectedProvider === "codex" && catalog && !catalog.busy && (!catalog.models || catalog.models.length === 0))
             catalog.refresh()
     }
 
@@ -145,7 +204,7 @@ Dialog {
         ScrollView {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(implicitHeight,
-                Math.max(140, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 600)) - 185))
+                Math.max(160, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 600)) - 185))
             contentWidth: availableWidth
             implicitHeight: body.implicitHeight
             clip: true
@@ -154,6 +213,43 @@ Dialog {
                 id: body
                 width: parent.width
                 spacing: 10
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: Boolean(dialog.providers)
+                    spacing: 4
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("AI CLI provider")
+                    }
+                    ComboBox {
+                        id: providerCombo
+                        objectName: "providerChoice"
+                        Layout.fillWidth: true
+                        textRole: "label"
+                        valueRole: "id"
+                        Accessible.name: qsTr("AI CLI provider")
+                        model: dialog.providerChoices
+                        currentIndex: Math.max(0, dialog.providerChoices.findIndex(entry => entry.id === dialog.selectedProvider))
+                        onActivated: {
+                            const nextProvider = dialog.providerChoices[currentIndex]?.id || "codex"
+                            dialog.selectedProvider = nextProvider
+                            dialog.loadOptionsForProvider(nextProvider)
+                            if (nextProvider === "codex" && dialog.catalog && !dialog.catalog.busy
+                                    && (!dialog.catalog.models || dialog.catalog.models.length === 0)) {
+                                dialog.catalog.refresh()
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: Boolean(dialog.activeProviderDetails.loginHint)
+                        text: dialog.activeProviderDetails.loginHint || ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        opacity: 0.78
+                    }
+                }
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -177,7 +273,7 @@ Dialog {
                         currentIndex: dialog.scope === "chat" && dialog.chatScopeAvailable ? 1 : 0
                         onActivated: {
                             dialog.scope = currentValue
-                            dialog.reload()
+                            dialog.loadOptionsForProvider(dialog.selectedProvider)
                         }
                     }
                 }
@@ -205,7 +301,7 @@ Dialog {
                                 const nextModel = dialog.modelChoices[currentIndex]?.id ?? ""
                                 dialog.selectedModel = nextModel
                                 dialog.clearingChatOverride = false
-                                if (dialog.selectedEffort && dialog.catalog) {
+                                if (dialog.selectedEffort && dialog.selectedProvider === "codex" && dialog.catalog) {
                                     const supported = dialog.catalog.effortsForModel(nextModel)
                                     if (supported.length > 0 && !supported.some(entry => entry.id === dialog.selectedEffort))
                                         dialog.selectedEffort = ""
@@ -214,6 +310,7 @@ Dialog {
                         }
                         Button {
                             objectName: "refreshModels"
+                            visible: dialog.discoverySupported
                             text: dialog.catalog && dialog.catalog.busy ? qsTr("Refreshing…") : qsTr("Refresh")
                             enabled: Boolean(dialog.catalog) && !dialog.catalog.busy
                             onClicked: dialog.catalog.refresh()
@@ -223,10 +320,10 @@ Dialog {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: Boolean(dialog.catalog) && dialog.catalog.busy
+                    visible: dialog.discoverySupported && Boolean(dialog.catalog) && dialog.catalog.busy
                     spacing: 8
                     BusyIndicator {
-                        running: Boolean(dialog.catalog) && dialog.catalog.busy
+                        running: dialog.discoverySupported && Boolean(dialog.catalog) && dialog.catalog.busy
                         implicitWidth: 20
                         implicitHeight: 20
                     }
@@ -239,6 +336,7 @@ Dialog {
 
                 ColumnLayout {
                     Layout.fillWidth: true
+                    visible: dialog.effortSupported
                     spacing: 4
                     Label {
                         Layout.fillWidth: true
@@ -270,9 +368,17 @@ Dialog {
 
                 Label {
                     Layout.fillWidth: true
+                    visible: !dialog.effortSupported
+                    text: qsTr("Reasoning effort is not supported by this CLI provider.")
+                    wrapMode: Text.Wrap
+                    opacity: 0.78
+                }
+
+                Label {
+                    Layout.fillWidth: true
                     visible: dialog.scope === "chat" && dialog.chatScopeAvailable
                         && (dialog.clearingChatOverride
-                            || (Boolean(dialog.prefs && dialog.prefs.defaults) && !dialog.prefs.hasChatOptions(dialog.chatId)))
+                            || (Boolean(dialog.prefs) && !dialog.prefs.hasChatOptionsForProvider(dialog.chatId, dialog.selectedProvider)))
                     text: qsTr("Using profile default for this chat.")
                     wrapMode: Text.Wrap
                     opacity: 0.78
@@ -289,7 +395,7 @@ Dialog {
                 Label {
                     objectName: "modelCatalogNotice"
                     Layout.fillWidth: true
-                    visible: Boolean(dialog.catalog && dialog.catalog.notice)
+                    visible: dialog.discoverySupported && Boolean(dialog.catalog && dialog.catalog.notice)
                     text: dialog.catalog ? dialog.catalog.notice : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap

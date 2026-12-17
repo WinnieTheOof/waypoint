@@ -16,6 +16,7 @@
 #include <QUrl>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
+#include "agentprovider.h"
 #include "backend.h"
 #include "browserimport.h"
 #include "browsersettings.h"
@@ -86,6 +87,7 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend;
     CodexCatalog codexCatalog;
+    AgentProviderRegistry agentProviders(profileDirectory, privateWindow);
     ModelPrefs modelPrefs(profileDirectory, privateWindow);
     BrowserSettings browserSettings(profileDirectory, privateWindow);
     BrowserImport browserImport;
@@ -108,7 +110,10 @@ int main(int argc, char *argv[]) {
     RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
     routines.setChatHistory(&chatHistory);
     routines.setModelPrefs(&modelPrefs);
+    routines.setProviderRegistry(&agentProviders);
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
+    meetings.setProviderRegistry(&agentProviders);
+    meetings.setModelPrefs(&modelPrefs);
     if (!privateWindow) {
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
@@ -117,6 +122,7 @@ int main(int argc, char *argv[]) {
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("models"), [&agentProviders] { agentProviders.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("companions"), [&companionExtras] { companionExtras.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&workspace] { workspace.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&routines] { routines.reset(); });
@@ -128,6 +134,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("codexCatalog", &codexCatalog);
+    engine.rootContext()->setContextProperty("agentProviders", &agentProviders);
     engine.rootContext()->setContextProperty("modelPrefs", &modelPrefs);
     engine.rootContext()->setContextProperty("browserSettings", &browserSettings);
     engine.rootContext()->setContextProperty("browserImport", &browserImport);

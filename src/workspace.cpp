@@ -1,5 +1,6 @@
 #include "workspace.h"
 
+#include "agentprovider.h"
 #include "backend.h"
 #include "browsersettings.h"
 #include "documentattachments.h"
@@ -972,6 +973,8 @@ void Workspace::recordTokenUsage(const QString &category, const QString &chatId,
         || input > maxReportedTokens || output > maxReportedTokens)
         return;
     const auto cached = std::clamp<qint64>(usage.value("cached_input_tokens").toLongLong(), 0, input);
+    const auto providerId = AgentProvider::normalizeProviderId(usage.value("provider").toString());
+    const QString providerKey = providerId.isEmpty() ? AgentProvider::defaultProviderId() : providerId;
     const QVariantMap counts{{"input", input}, {"cached", cached}, {"output", output}, {"calls", 1}};
     const auto now = QDate::currentDate();
     const auto date = now.toString(Qt::ISODate);
@@ -982,6 +985,11 @@ void Workspace::recordTokenUsage(const QString &category, const QString &chatId,
     addUsage(group, counts);
     profile[category] = group;
     daily["profile"] = profile;
+    auto providers = daily.value("providers").toMap();
+    auto providerGroup = providers.value(providerKey).toMap();
+    addUsage(providerGroup, counts);
+    providers[providerKey] = providerGroup;
+    daily["providers"] = providers;
     if (const auto id = QUuid::fromString(chatId); !id.isNull()) {
         auto chats = daily.value("chats").toMap();
         const auto key = id.toString(QUuid::WithoutBraces);
@@ -991,6 +999,13 @@ void Workspace::recordTokenUsage(const QString &category, const QString &chatId,
         chat[category] = chatGroup;
         chats[key] = chat;
         daily["chats"] = chats;
+        auto chatProviders = daily.value("chatProviders").toMap();
+        auto chatProv = chatProviders.value(key).toMap();
+        auto chatProvGroup = chatProv.value(providerKey).toMap();
+        addUsage(chatProvGroup, counts);
+        chatProv[providerKey] = chatProvGroup;
+        chatProviders[key] = chatProv;
+        daily["chatProviders"] = chatProviders;
     }
     settings.setValue(date, daily);
     const auto cutoff = now.addDays(-29).toString(Qt::ISODate);
@@ -1006,6 +1021,7 @@ QVariantMap Workspace::tokenUsage(int days, const QString &chatId) const {
     const auto today = QDate::currentDate();
     QVariantMap totals;
     QMap<QString, QVariantMap> categories;
+    QMap<QString, QVariantMap> byProvider;
     QVariantList daily;
     for (int offset = std::clamp(days, 1, 30) - 1; offset >= 0; --offset) {
         const auto date = today.addDays(-offset).toString(Qt::ISODate);
@@ -1019,6 +1035,10 @@ QVariantMap Workspace::tokenUsage(int days, const QString &chatId) const {
             addUsage(day, counts);
             addUsage(categories[group.key()], counts);
         }
+        const auto provGroups = chatId.isEmpty() ? entry.value("providers").toMap()
+            : entry.value("chatProviders").toMap().value(chatId).toMap();
+        for (auto prov = provGroups.cbegin(); prov != provGroups.cend(); ++prov)
+            addUsage(byProvider[prov.key()], prov.value().toMap());
         daily.append(day);
     }
     QVariantList breakdown;
@@ -1029,7 +1049,16 @@ QVariantMap Workspace::tokenUsage(int days, const QString &chatId) const {
         stats["category"] = category;
         breakdown.append(stats);
     }
-    return {{"totals", totals}, {"categories", breakdown}, {"days", daily}};
+    QVariantList providerBreakdown;
+    for (const auto &pid : AgentProvider::providerIds()) {
+        if (!byProvider.contains(pid))
+            continue;
+        auto stats = byProvider.value(pid);
+        stats["provider"] = pid;
+        stats["label"] = AgentProvider::displayName(pid);
+        providerBreakdown.append(stats);
+    }
+    return {{"totals", totals}, {"categories", breakdown}, {"providers", providerBreakdown}, {"days", daily}};
 }
 
 void Workspace::remember(const QString &key, const QVariantMap &entry, int maximum) {

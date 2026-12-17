@@ -1,0 +1,106 @@
+#pragma once
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QObject>
+#include <QProcessEnvironment>
+#include <QString>
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
+
+class AgentProvider {
+public:
+    struct Invocation {
+        QString providerId;
+        QString program;
+        QStringList arguments;
+        QByteArray stdinPayload;
+        QProcessEnvironment environment;
+        QString replyFilePath;
+        int timeoutMs = 120000;
+        bool valid = false;
+        QString error;
+    };
+
+    struct ParsedReply {
+        bool ok = false;
+        QJsonObject reply;
+        QJsonObject usage;
+        QString error;
+    };
+
+    static QString defaultProviderId();
+    static QString normalizeProviderId(const QString &providerId);
+    static bool isKnownProvider(const QString &providerId);
+    static QStringList providerIds();
+    static QString displayName(const QString &providerId);
+    static QString shortName(const QString &providerId);
+    static QString binaryName(const QString &providerId);
+    static QString loginHint(const QString &providerId);
+    static bool supportsLiveWebSearch(const QString &providerId);
+    static bool supportsModelDiscovery(const QString &providerId);
+    static bool supportsEffort(const QString &providerId);
+    static bool supportsJsonSchema(const QString &providerId);
+    static bool isInstalled(const QString &providerId);
+
+    static QVariantMap providerInfo(const QString &providerId);
+    static QVariantList availableProviders();
+    static QVariantList curatedModelsForProvider(const QString &providerId);
+    static QVariantList supportedEffortsForProvider(const QString &providerId);
+
+    static QProcessEnvironment sanitizedEnvironment();
+    static Invocation prepareInvocation(const QString &providerId, const QString &prompt,
+                                        const QByteArray &schemaBytes, const QString &schemaFilePath,
+                                        const QString &replyFilePath, bool research,
+                                        const QString &model, const QString &effort);
+    static QJsonObject extractJsonObjectFromText(const QString &text);
+    static ParsedReply parseStdoutReply(const QString &providerId, const QByteArray &stdoutData);
+    static QString startErrorMessage(const QString &providerId);
+    static QString failureErrorMessage(const QString &providerId);
+    static QString unreadableReplyMessage(const QString &providerId);
+};
+
+class AgentProviderRegistry : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList providers READ providers NOTIFY changed)
+    Q_PROPERTY(QString activeProvider READ activeProvider WRITE setActiveProvider NOTIFY changed)
+    Q_PROPERTY(QString activeProviderName READ activeProviderName NOTIFY changed)
+    Q_PROPERTY(bool configured READ configured NOTIFY changed)
+    Q_PROPERTY(bool needsOnboarding READ needsOnboarding NOTIFY changed)
+    Q_PROPERTY(bool shouldAutoPromptOnboarding READ shouldAutoPromptOnboarding NOTIFY changed)
+    Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
+
+public:
+    explicit AgentProviderRegistry(const QString &profileDirectory = {}, bool privateMode = false,
+                                   QObject *parent = nullptr);
+
+    QVariantList providers() const;
+    QString activeProvider() const;
+    QString activeProviderName() const;
+    bool configured() const;
+    bool needsOnboarding() const;
+    bool shouldAutoPromptOnboarding() const;
+    bool privateMode() const;
+
+    Q_INVOKABLE void refreshAvailability();
+    Q_INVOKABLE bool setActiveProvider(const QString &providerId);
+    Q_INVOKABLE bool completeOnboarding(const QString &providerId);
+    Q_INVOKABLE QVariantMap providerDetails(const QString &providerId) const;
+    Q_INVOKABLE QVariantList modelsForProvider(const QString &providerId) const;
+    Q_INVOKABLE QVariantList effortsForProvider(const QString &providerId) const;
+    Q_INVOKABLE void reset();
+
+signals:
+    void changed();
+
+private:
+    void loadFromDisk();
+    void persist() const;
+
+    QString m_settingsPath;
+    bool m_privateMode = false;
+    QString m_activeProvider;
+    bool m_configured = false;
+    QVariantList m_cachedProviders;
+};

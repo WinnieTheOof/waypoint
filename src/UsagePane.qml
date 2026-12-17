@@ -171,5 +171,29 @@ ScrollView {
                 }
             }
         }
+
+        Label {
+            visible: pane.hasCalls && (pane.usage.providers || []).length > 0
+            text: qsTr("By provider")
+            font.weight: Font.DemiBold
+        }
+
+        Repeater {
+            model: pane.usage.providers || []
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    text: modelData.label || modelData.provider
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                }
+                Label {
+                    text: qsTr("%1 tokens · %2 calls").arg(pane.count(modelData.input + modelData.output))
+                        .arg(pane.count(modelData.calls))
+                }
+            }
+        }
     }
 }

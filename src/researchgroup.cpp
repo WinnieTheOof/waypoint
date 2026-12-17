@@ -1,4 +1,5 @@
 #include "researchgroup.h"
+#include "agentprovider.h"
 #include "codexcatalog.h"
 
 #include <QJsonArray>
@@ -27,6 +28,7 @@ void ResearchGroup::start(const QString &question, const QString &previousTurns,
     primaryDone = independentDone = false;
     emit changed();
     const auto normalized = normalizeModelOptions(modelOptions);
+    const QString provider = modelOptions.value(QStringLiteral("provider")).toString().trimmed();
     const auto buildRequest = [&](const QString &prompt) {
         QJsonObject request{
             {"question", prompt},
@@ -35,6 +37,8 @@ void ResearchGroup::start(const QString &question, const QString &previousTurns,
             {"usage_chat", chatId},
             {"research", true}
         };
+        if (!provider.isEmpty())
+            request["provider"] = provider;
         if (normalized.contains("model"))
             request["model"] = normalized.value("model").toString();
         if (normalized.contains("effort"))

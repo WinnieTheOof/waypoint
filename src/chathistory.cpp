@@ -1,4 +1,5 @@
 #include "chathistory.h"
+#include "agentprovider.h"
 #include "workspace.h"
 #include "resulttable.h"
 
@@ -22,6 +23,10 @@ QVariantMap withMetadataDefaults(QVariantMap entry) {
     if (entry.isEmpty())
         return entry;
     entry["companion"] = entry.value("companion").toString();
+    QString provider = entry.value("provider").toString().trimmed();
+    if (provider.isEmpty() && !entry.value("turns").toList().isEmpty())
+        provider = AgentProvider::defaultProviderId();
+    entry["provider"] = provider;
     entry["unread"] = entry.value("unread").toBool();
     entry["routine"] = entry.value("routine").toBool();
     entry["routineId"] = entry.value("routineId").toString();
@@ -102,9 +107,13 @@ QVariantList ChatHistory::searchFiltered(const QString &query, bool archived, bo
                 }))
                 continue;
         }
+        QString provider = entry.value("provider").toString().trimmed();
+        if (provider.isEmpty() && !entry.value("turns").toList().isEmpty())
+            provider = AgentProvider::defaultProviderId();
         matches.append(QVariantMap{
             {"id", entry.value("id")}, {"title", title}, {"pinned", entry.value("pinned").toBool()},
-            {"updated", entry.value("updated")}, {"companion", companion}, {"unread", unread},
+            {"updated", entry.value("updated")}, {"companion", companion},
+            {"provider", provider}, {"unread", unread},
             {"routine", routine}, {"routineId", routineId}
         });
     }
@@ -275,6 +284,22 @@ bool ChatHistory::setCompanion(const QString &id, const QString &companion) {
     if (entry.value("companion").toString() == normalized)
         return true;
     entry["companion"] = normalized;
+    settings.setValue(threadKey(id), entry);
+    return sync();
+}
+
+bool ChatHistory::setProvider(const QString &id, const QString &provider) {
+    auto entry = chat(id);
+    if (entry.isEmpty())
+        return false;
+    const auto normalized = provider.trimmed().isEmpty()
+        ? QString()
+        : AgentProvider::normalizeProviderId(provider);
+    if (!provider.trimmed().isEmpty() && normalized.isEmpty())
+        return false;
+    if (entry.value("provider").toString() == normalized)
+        return true;
+    entry["provider"] = normalized;
     settings.setValue(threadKey(id), entry);
     return sync();
 }

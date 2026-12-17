@@ -32,6 +32,7 @@ public:
     Q_INVOKABLE bool setArchived(const QString &id, bool archived);
     Q_INVOKABLE bool setPinned(const QString &id, bool pinned);
     Q_INVOKABLE bool setCompanion(const QString &id, const QString &companion);
+    Q_INVOKABLE bool setProvider(const QString &id, const QString &provider);
     Q_INVOKABLE bool setUnread(const QString &id, bool unread);
     Q_INVOKABLE bool markRoutine(const QString &id, const QString &routineId = {});
     Q_INVOKABLE QStringList companions() const;

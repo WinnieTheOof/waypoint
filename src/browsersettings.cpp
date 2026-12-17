@@ -575,12 +575,15 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
         },
         {
             QStringLiteral("models"),
-            tr("Models & reasoning effort"),
-            tr("Choose the default Codex model and reasoning effort for new conversations."),
+            tr("AI providers & models"),
+            tr("Choose your active CLI provider (OpenAI Codex, Claude Code, or Gemini CLI), default model, and reasoning effort."),
             tr("Companion"),
             QStringLiteral("waypoint://settings/models"),
             {QStringLiteral("models"), QStringLiteral("model"), QStringLiteral("effort"),
-             QStringLiteral("reasoning"), QStringLiteral("codex"), QStringLiteral("ai")},
+             QStringLiteral("reasoning"), QStringLiteral("codex"), QStringLiteral("claude"),
+             QStringLiteral("gemini"), QStringLiteral("openai"), QStringLiteral("anthropic"),
+             QStringLiteral("google"), QStringLiteral("provider"), QStringLiteral("providers"),
+             QStringLiteral("cli"), QStringLiteral("ai")},
         },
         {
             QStringLiteral("memory"),

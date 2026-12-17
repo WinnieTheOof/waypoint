@@ -53,6 +53,11 @@ target_link_libraries(chat_knowledge_tests PRIVATE waypoint_core Qt6::Test)
 add_test(NAME chat_knowledge_tests COMMAND chat_knowledge_tests)
 set_tests_properties(chat_knowledge_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+add_executable(multi_provider_tests tests/multi_provider_tests.cpp)
+target_link_libraries(multi_provider_tests PRIVATE waypoint_core Qt6::Test)
+add_test(NAME multi_provider_tests COMMAND multi_provider_tests)
+set_tests_properties(multi_provider_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
 add_executable(agentic_workflows_tests tests/agentic_workflows_tests.cpp)
 target_link_libraries(agentic_workflows_tests PRIVATE waypoint_core Qt6::Test)
 add_test(NAME agentic_workflows_tests COMMAND agentic_workflows_tests)

@@ -21,6 +21,7 @@ class Backend : public QObject {
     Q_PROPERTY(QJsonObject action READ action NOTIFY changed)
     Q_PROPERTY(QVariantMap resultTable READ resultTable NOTIFY changed)
     Q_PROPERTY(bool succeeded READ succeeded NOTIFY changed)
+    Q_PROPERTY(QString provider READ provider NOTIFY changed)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -33,6 +34,7 @@ public:
     bool succeeded() const { return validReply; }
     QString answer() const { return response; }
     QUrl proposal() const { return nextPage; }
+    QString provider() const { return activeProviderId; }
 
     Q_INVOKABLE static QUrl address(const QString &input);
     Q_INVOKABLE void ask(const QString &question, const QUrl &page, const QString &content);
@@ -64,8 +66,13 @@ private:
     bool cancelled = false;
     QString usageCategory;
     QString usageChat;
+    QString activeProviderId;
+    QString replyFilePath;
+    QByteArray stdoutBuffer;
+    bool stdoutTruncated = false;
     QByteArray eventLine;
     QJsonObject reportedUsage;
     bool discardEventLine = false;
     void readEvents();
+    void applyStructuredReply(const QJsonObject &reply);
 };

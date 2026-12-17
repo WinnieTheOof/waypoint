@@ -1,4 +1,5 @@
 #include "routinescheduler.h"
+#include "agentprovider.h"
 #include "chathistory.h"
 #include "modelprefs.h"
 #include "workspace.h"
@@ -32,12 +33,14 @@ RoutineScheduler::RoutineScheduler(Workspace &store, const QString &path, bool a
             return;
         const auto row = entries[index].toMap();
         const auto question = row.value("question").toString();
-        const auto modelOpts = modelPrefs ? modelPrefs->defaults() : QVariantMap{};
+        const auto providerId = providerRegistry ? providerRegistry->activeProvider() : AgentProvider::defaultProviderId();
+        const auto modelOpts = modelPrefs ? modelPrefs->defaultsForProvider(providerId) : QVariantMap{};
         QJsonObject request{
             {"question", "Write a concise routine report from this supplied research. Cite sources, "
                          "mention uncertainty, and distinguish confirmed facts.\n\n" + question},
             {"sources", reports},
-            {"user_instructions", row.value("instructions").toString()}
+            {"user_instructions", row.value("instructions").toString()},
+            {"provider", providerId}
         };
         if (const auto model = modelOpts.value("model").toString(); !model.isEmpty())
             request["model"] = model;
@@ -141,6 +144,10 @@ void RoutineScheduler::setModelPrefs(ModelPrefs *prefs) {
     modelPrefs = prefs;
 }
 
+void RoutineScheduler::setProviderRegistry(AgentProviderRegistry *registry) {
+    providerRegistry = registry;
+}
+
 bool RoutineScheduler::persist() {
     settings.setValue("routines", entries);
     settings.sync();
@@ -206,7 +213,9 @@ void RoutineScheduler::start(qsizetype index, bool scheduled) {
         emit changed();
         return;
     }
-    const auto modelOpts = modelPrefs ? modelPrefs->defaults() : QVariantMap{};
+    const auto providerId = providerRegistry ? providerRegistry->activeProvider() : AgentProvider::defaultProviderId();
+    auto modelOpts = modelPrefs ? modelPrefs->defaultsForProvider(providerId) : QVariantMap{};
+    modelOpts.insert(QStringLiteral("provider"), providerId);
     research.start(row.value("question").toString(), {}, row.value("instructions").toString(), {}, modelOpts);
 }
 

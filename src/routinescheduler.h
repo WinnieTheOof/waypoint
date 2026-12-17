@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QTimer>
 
+class AgentProviderRegistry;
 class ChatHistory;
 class ModelPrefs;
 class Workspace;
@@ -30,6 +31,7 @@ public:
     Q_INVOKABLE void reset();
     void setChatHistory(ChatHistory *history);
     void setModelPrefs(ModelPrefs *prefs);
+    void setProviderRegistry(AgentProviderRegistry *registry);
 
 signals:
     void changed();
@@ -38,6 +40,7 @@ private:
     Workspace &workspace;
     QPointer<ChatHistory> chatHistory;
     QPointer<ModelPrefs> modelPrefs;
+    QPointer<AgentProviderRegistry> providerRegistry;
     QSettings settings;
     QTimer timer;
     ResearchGroup research;

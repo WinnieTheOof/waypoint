@@ -269,6 +269,7 @@ Item {
                 question: assignment.objective,
                 browser_role: "worker",
                 usage_chat: chatId,
+                provider: modelOptions?.provider || "",
                 model: modelOptions?.model || "",
                 effort: modelOptions?.effort || "",
                 browser_state: {
