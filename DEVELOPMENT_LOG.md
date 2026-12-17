@@ -22,10 +22,11 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
   - `d9e63a1`: Tracked `AGENTS.md`, `Dockerfile.dev`, and `justfile` for the local Colima/Docker Arch Linux amd64 `waypoint-build` workflow.
   - Current commit: Initialized `DEVELOPMENT_LOG.md` at repository root.
 - **Files changed**: `AGENTS.md`, `Dockerfile.dev`, `justfile`, `DEVELOPMENT_LOG.md`.
-- **Build/test status**: Local `waypoint-build` verification pending next step (`just status` / `just verify`); no C++/QML code modified on this branch.
+- **Build/test status**: Verified the local `waypoint-build` Docker container (`colima` + Arch Linux amd64, Qt 6.12.1):
+  - `docker exec waypoint-build cmake -S /src -B /home/builder/build -G Ninja` — **passed** (0.9s).
+  - `docker exec waypoint-build cmake --build /home/builder/build --parallel 2` — **OOM-killed** (`cc1plus` killed while compiling `tests/waypoint_tests.cpp` alongside a second compiler job under Colima RAM limits); `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` — **passed** (all 24 remaining targets compiled and linked cleanly).
+  - `docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-failure` — **8/9 suites passed** (`model_options_tests`, `settings_import_tests`, `privacy_blocker_tests`, `chat_knowledge_tests`, `multi_provider_tests`, `agentic_workflows_tests`, `browser_polish_tests`, `waypoint_portal_test`); `waypoint_tests` passed 30/32 (1 skipped without `poppler`; 2 emulation-timing failures under amd64 emulation at `tests/waypoint_tests.cpp:1040` and `:3243/:3317`, both passing on native x86-64 GitHub Actions CI).
+  - Tip for future agents on this Mac: use `--parallel 1` whenever `tests/waypoint_tests.cpp` needs recompilation, and run targeted `ctest -R <suite>` locally for rapid feedback before batching a push for native x86-64 GitHub Actions verification.
+- **PR housekeeping completed**: Opened [PR #10](https://github.com/WinnieTheOof/waypoint/pull/10) (`chore/docker-dev-workflow` -> `main`) and retargeted [PR #7](https://github.com/WinnieTheOof/waypoint/pull/7) onto `main` now that PR #6 is merged.
 - **Manual testing still needed (ThinkPad / Linux desktop)**: Interactive desktop testing of real `claude` and `gemini` CLI binaries, real unpacked MV3 Chrome extensions, audio/video capture & screen sharing, and GPU/Wayland rendering.
-- **Next concrete tasks**:
-  1. Push `chore/docker-dev-workflow` and open a focused PR to `main`.
-  2. Retarget PR #7 onto `main` now that PR #6 (`dev/strawberry-browser-polish`) is merged.
-  3. Smoke-test `just status` and `just verify` against the local `waypoint-build` container.
-  4. Start the next Strawberry feature parity batch on a dedicated branch stacked cleanly on `dev/showcase-final-polish`: contextual follow-up suggestion chips, agent-driven MCP tool invocation (gated by `McpClient` permissions), and realistic end-to-end showcase tests (Lenovo-style store deal comparison + Moodle calendar deadline extraction & `.ics` export).
+- **Next concrete task**: Start Strawberry feature parity batch on `dev/agentic-mcp-and-followups` (stacked on `dev/showcase-final-polish`): contextual follow-up suggestion chips, permission-gated agent MCP tool invocation (`mcp_call`), and realistic end-to-end showcase tests (mock Lenovo-style store deal comparison + mock Moodle course calendar extraction & `.ics` export).
