@@ -661,6 +661,15 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
             {QStringLiteral("projects"), QStringLiteral("collections"), QStringLiteral("workspace"),
              QStringLiteral("folders"), QStringLiteral("organize")},
         },
+        {
+            QStringLiteral("extensions"),
+            tr("Extensions"),
+            tr("Load unpacked Chromium extensions and inspect their requested permissions."),
+            tr("General"),
+            QStringLiteral("waypoint://settings/extensions"),
+            {QStringLiteral("extensions"), QStringLiteral("addons"), QStringLiteral("plugins"),
+             QStringLiteral("manifest"), QStringLiteral("chrome"), QStringLiteral("unpacked")},
+        },
     };
 
     const auto toVariant = [](const SettingsCatalogEntry &entry) {

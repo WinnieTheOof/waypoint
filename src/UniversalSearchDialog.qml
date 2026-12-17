@@ -38,7 +38,10 @@ Dialog {
         { id: "usage", title: qsTr("Codex usage"), section: qsTr("Settings"), route: "waypoint://settings/usage", keywords: "tokens usage", privateAllowed: false },
         { id: "skills", title: qsTr("Skills"), section: qsTr("Skills"), route: "waypoint://skills", keywords: "workflows templates", privateAllowed: false },
         { id: "memory", title: qsTr("Memory"), section: qsTr("Memory"), route: "waypoint://settings/memory", keywords: "notes facts preferences", privateAllowed: false },
-        { id: "chats", title: qsTr("Chats"), section: qsTr("Chats"), route: "waypoint://chats", keywords: "conversations history", privateAllowed: false }
+        { id: "chats", title: qsTr("Chats"), section: qsTr("Chats"), route: "waypoint://chats", keywords: "conversations history", privateAllowed: false },
+        { id: "projects", title: qsTr("Projects"), section: qsTr("Workspace"), route: "waypoint://projects", keywords: "projects collections links notes", privateAllowed: true },
+        { id: "mcp", title: qsTr("MCP integrations"), section: qsTr("Settings"), route: "waypoint://settings/mcp", keywords: "mcp servers tools jsonrpc api", privateAllowed: true },
+        { id: "extensions", title: qsTr("Extensions"), section: qsTr("Settings"), route: "waypoint://settings/extensions", keywords: "extensions addons unpacked manifest", privateAllowed: false }
     ]
 
     signal activateResult(string kind, var payload)
@@ -240,6 +243,32 @@ Dialog {
                     score: score + 12,
                     priority: 5,
                     payload: entry
+                })
+                added++
+            }
+        }
+
+        // 5b. Workspace Projects
+        if (typeof libraryProjects !== "undefined" && libraryProjects && libraryProjects.projects) {
+            const projList = libraryProjects.projects
+            let added = 0
+            for (let i = 0; i < projList.length && added < perCategoryLimit; i++) {
+                const entry = projList[i]
+                if (!entry || !entry.id)
+                    continue
+                const title = String(entry.name || qsTr("Project"))
+                const desc = String(entry.description || "")
+                const score = matchScore(tokens, title, desc)
+                if (score <= 0)
+                    continue
+                items.push({
+                    kind: "project",
+                    badge: qsTr("Project"),
+                    title,
+                    subtitle: desc || qsTr("%1 items").arg(entry.itemCount || 0),
+                    score: score + 16,
+                    priority: 5,
+                    payload: { id: entry.id, name: title }
                 })
                 added++
             }

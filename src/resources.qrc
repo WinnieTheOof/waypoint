@@ -14,6 +14,7 @@
         <file alias="PrivacyPane.qml">PrivacyPane.qml</file>
         <file alias="McpSettingsPane.qml">McpSettingsPane.qml</file>
         <file alias="ProjectsPane.qml">ProjectsPane.qml</file>
+        <file alias="ExtensionsPane.qml">ExtensionsPane.qml</file>
         <file alias="UniversalSearchDialog.qml">UniversalSearchDialog.qml</file>
         <file alias="DelegatedRuns.qml">DelegatedRuns.qml</file>
         <file alias="BrowseWorker.qml">BrowseWorker.qml</file>

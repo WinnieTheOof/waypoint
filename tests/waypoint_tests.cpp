@@ -33,6 +33,7 @@
 #include "companionextras.h"
 #include "contentblocker.h"
 #include "documentattachments.h"
+#include "extensionregistry.h"
 #include "filepicker.h"
 #include "libraryprojects.h"
 #include "mcpclient.h"
@@ -1188,6 +1189,7 @@ private slots:
         SiteDataManager siteDataManager(dir.path(), false);
         McpClient mcpClient(dir.path(), false);
         LibraryProjects libraryProjects(dir.path(), false);
+        ExtensionRegistry extensionRegistry(dir.path(), false);
         TabLifecycle tabLifecycle;
         TaskScratchpad taskScratchpad(dir.path(), false);
         CompanionExtras companionExtras(dir.path(), false);
@@ -1246,6 +1248,7 @@ private slots:
             context->setContextProperty("siteDataManager", &siteDataManager);
             context->setContextProperty("mcpClient", &mcpClient);
             context->setContextProperty("libraryProjects", &libraryProjects);
+            context->setContextProperty("extensionRegistry", &extensionRegistry);
             context->setContextProperty("tabLifecycle", &tabLifecycle);
             context->setContextProperty("taskScratchpad", &taskScratchpad);
             context->setContextProperty("companionExtras", &companionExtras);
@@ -3157,7 +3160,10 @@ private slots:
         QVERIFY(clearBrowsingDataButton);
 
         auto *liveProfile = restoredWindow->findChild<QQuickWebEngineProfile *>(QStringLiteral("regularProfile"));
+        if (!liveProfile)
+            liveProfile = qobject_cast<QQuickWebEngineProfile *>(restoredWindow->property("regularProfile").value<QObject *>());
         QVERIFY(liveProfile);
+        QVERIFY(!liveProfile->isOffTheRecord());
         auto *cookieStore = liveProfile->cookieStore();
         QVERIFY(cookieStore);
         const auto hasTestCookie = [](const QSignalSpy &spy) {
@@ -3407,6 +3413,38 @@ private slots:
         QVERIFY(confirmDelBtn);
         QVERIFY(QMetaObject::invokeMethod(confirmDelBtn, "click"));
         QTRY_COMPARE(libraryProjects.projects().size(), 0);
+
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://settings/extensions"))));
+        auto *extensionsPane = item(restoredWindow->contentItem(), "extensionsPane");
+        QTRY_VERIFY(extensionsPane && extensionsPane->isVisible());
+
+        // Verify ExtensionRegistry never falsely claims Loaded in WebEngine before loadFinished,
+        // and accurately reports real Qt WebEngine loadFinished status (success or error).
+        const QString liveExtDir = dir.filePath(QStringLiteral("live-mv3-ext"));
+        QVERIFY(QDir().mkpath(liveExtDir));
+        {
+            QFile mf(liveExtDir + QStringLiteral("/manifest.json"));
+            QVERIFY(mf.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            mf.write("{\"manifest_version\":3,\"name\":\"Live Test Ext\",\"version\":\"1.0.0\"}");
+        }
+        const QVariantMap liveInst = extensionRegistry.installUnpacked(liveExtDir);
+        QVERIFY(liveInst.value(QStringLiteral("ok")).toBool());
+        const QString liveExtId = liveInst.value(QStringLiteral("id")).toString();
+        const QVariantMap immediateState = extensionRegistry.extensions().first().toMap();
+        QCOMPARE(immediateState.value(QStringLiteral("loadedInEngine")).toBool(), false);
+        QVERIFY(immediateState.value(QStringLiteral("status")).toString() != QStringLiteral("Loaded in WebEngine"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !extensionRegistry.extensions().first().toMap().value(QStringLiteral("loadRequested")).toBool(),
+            5000);
+        const QVariantMap finalState = extensionRegistry.extensions().first().toMap();
+        if (finalState.value(QStringLiteral("loadedInEngine")).toBool()) {
+            QCOMPARE(finalState.value(QStringLiteral("status")).toString(), QStringLiteral("Loaded in WebEngine"));
+        } else {
+            QVERIFY(finalState.value(QStringLiteral("status")).toString() != QStringLiteral("Loaded in WebEngine"));
+            QVERIFY(!finalState.value(QStringLiteral("status")).toString().isEmpty());
+        }
+        QVERIFY(extensionRegistry.removeExtension(liveExtId));
+        QTRY_COMPARE_WITH_TIMEOUT(extensionRegistry.pendingEngineOperations(), 0, 5000);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
