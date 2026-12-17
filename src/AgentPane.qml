@@ -63,6 +63,7 @@ Rectangle {
     property string runProvider: "codex"
     property int scratchpadRevision: 0
     property var pendingUserPrompt: null
+    property var pendingAgentMcpCall: null
     property var operateFeedback: []
     property bool collectedItemsExpanded: true
     property string lastFailedGoal: ""
@@ -116,6 +117,45 @@ Rectangle {
             goal: qsTr("Research the best current options for my topic from primary sources, compare trade-offs in a table, and highlight the top pick.")
         }
     ]
+    readonly property var suggestedFollowups: {
+        if (pane.running || pane.conversation.length === 0)
+            return []
+        const items = []
+        const pushUnique = entry => {
+            if (items.length < 3 && !items.some(existing => existing.label === entry.label))
+                items.push(entry)
+        }
+        if (pane.collectedEventCount > 0) {
+            pushUnique({
+                label: qsTr("Draft study timeline"),
+                mode: "ask",
+                prompt: qsTr("Summarize the collected calendar events chronologically with preparation reminders and study milestones.")
+            })
+        }
+        if ((pane.replyTable && pane.replyTable.rows && pane.replyTable.rows.length > 0) || pane.conversationTables.length > 0) {
+            pushUnique({
+                label: qsTr("Highlight top pick"),
+                mode: "ask",
+                prompt: qsTr("Rank the options in the comparison table by overall value, call out the top pick, and list any missing specs or caveats.")
+            })
+            pushUnique({
+                label: qsTr("Check newer deals"),
+                mode: "research",
+                prompt: qsTr("Verify whether better current prices or newer models exist for the top options in our comparison table.")
+            })
+        }
+        pushUnique({
+            label: qsTr("Action checklist"),
+            mode: "ask",
+            prompt: qsTr("Turn this answer into a concise, prioritized action checklist with next steps.")
+        })
+        pushUnique({
+            label: qsTr("Cross-check sources"),
+            mode: "research",
+            prompt: qsTr("Cross-check the key claims from our last answer against primary independent sources.")
+        })
+        return items
+    }
     readonly property var matchingSkills: {
         const text = prompt.text.trim()
         if (shell.privateWindow || running || !text.startsWith("/") || text.includes("\n"))
@@ -711,6 +751,7 @@ Rectangle {
         trace = []
         nextAction = null
         pendingUserPrompt = null
+        pendingAgentMcpCall = null
         operateFeedback = []
         resultText = ""
         suggestedUrl = ""
@@ -904,6 +945,7 @@ Rectangle {
         responseDeadline.stop()
         nextAction = null
         pendingUserPrompt = null
+        pendingAgentMcpCall = null
         phase = "idle"
         backend.stop()
         researchGroup.stop()
@@ -917,6 +959,7 @@ Rectangle {
         responseDeadline.stop()
         nextAction = null
         pendingUserPrompt = null
+        pendingAgentMcpCall = null
         phase = "idle"
         status = message
         if (message) {
@@ -1004,6 +1047,8 @@ Rectangle {
                 permissions: runPermissions,
                 collected_items: typeof taskScratchpad !== "undefined" && taskScratchpad
                     ? taskScratchpad.contextPayload(chatId || "active") : [],
+                mcp_tools: !shell.privateWindow && typeof mcpClient !== "undefined" && mcpClient
+                    ? mcpClient.allTools() : [],
                 user_feedback: operateFeedback,
                 steps: trace, remaining: actionLimit - trace.length
             } : "",
@@ -1089,6 +1134,55 @@ Rectangle {
     }
 
     function propose(action) {
+        if (action.kind === "mcp_call") {
+            if (shell.privateWindow || typeof mcpClient === "undefined" || !mcpClient) {
+                stopWith(qsTr("MCP tools are unavailable in this window."))
+                return
+            }
+            let payload = null
+            try {
+                payload = JSON.parse(String(action.value || ""))
+            } catch (e) {
+                payload = null
+            }
+            const serverId = payload && typeof payload.serverId === "string" ? payload.serverId.trim() : ""
+            const toolName = payload && typeof payload.tool === "string" ? payload.tool.trim() : ""
+            const args = payload && payload.arguments && typeof payload.arguments === "object" && !Array.isArray(payload.arguments)
+                ? payload.arguments : {}
+            if (!serverId || !toolName) {
+                stopWith(qsTr("The companion proposed an invalid MCP tool call."))
+                return
+            }
+            const perm = mcpClient.toolPermission(serverId, toolName)
+            if (perm === "block") {
+                stopWith(qsTr("MCP permissions block “%1”.").arg(toolName))
+                return
+            }
+            const toolEntry = mcpClient.allTools().find(item => item.serverId === serverId && item.name === toolName)
+            if (!toolEntry) {
+                stopWith(qsTr("The companion proposed an unknown or disabled MCP tool."))
+                return
+            }
+            const description = qsTr("Run MCP tool “%1” on %2").arg(toolEntry.name).arg(toolEntry.serverName)
+            nextAction = {
+                action,
+                description,
+                address: "",
+                mcp: {
+                    serverId: toolEntry.serverId,
+                    serverName: toolEntry.serverName,
+                    toolName: toolEntry.name,
+                    arguments: args
+                }
+            }
+            phase = "approval"
+            if (perm === "allow") {
+                performApprovedStep(true)
+            } else {
+                status = qsTr("Review the next MCP tool call.")
+            }
+            return
+        }
         let description = snapshot?.id ? workspace.pageControlDescription(action, snapshot.controls) : ""
         let address = ""
         if (action.kind === "navigate" && workspace.isWebUrl(action.value)) {
@@ -1129,6 +1223,27 @@ Rectangle {
             return
         const step = nextAction
         nextAction = null
+        if (step.action.kind === "mcp_call" && step.mcp) {
+            if (shell.privateWindow || typeof mcpClient === "undefined" || !mcpClient) {
+                stopWith(qsTr("MCP tools are unavailable in this window."))
+                return
+            }
+            if (mcpClient.toolPermission(step.mcp.serverId, step.mcp.toolName) === "block") {
+                stopWith(qsTr("MCP permissions block “%1”.").arg(step.mcp.toolName))
+                return
+            }
+            phase = "acting"
+            status = automatic ? qsTr("Running an automatic MCP tool…") : qsTr("Running the approved MCP tool…")
+            pendingAgentMcpCall = {
+                generation: generation,
+                serverId: step.mcp.serverId,
+                toolName: step.mcp.toolName,
+                description: step.description,
+                automatic: automatic
+            }
+            mcpClient.callTool(step.mcp.serverId, step.mcp.toolName, step.mcp.arguments || {}, true)
+            return
+        }
         if (workspace.browserActionDecision(runPermissions, step.action, snapshot?.controls || []) === "block") {
             stopWith(qsTr("Browser permissions block this step. %1").arg(step.description))
             return
@@ -1646,6 +1761,27 @@ Rectangle {
             }
         }
 
+        Flow {
+            objectName: "followupSuggestionsRow"
+            Layout.fillWidth: true
+            spacing: 6
+            visible: !pane.running && pane.suggestedFollowups.length > 0
+            Repeater {
+                model: pane.suggestedFollowups
+                delegate: Button {
+                    required property int index
+                    required property var modelData
+                    objectName: "followupChip-" + index
+                    text: modelData.label
+                    onClicked: {
+                        prompt.text = modelData.prompt
+                        pane.workflowMode = modelData.mode || "ask"
+                        prompt.forceActiveFocus()
+                    }
+                }
+            }
+        }
+
         RowLayout {
             visible: !pane.running && Boolean(pane.suggestedUrl || pane.suggestedFind)
             Button {
@@ -2159,6 +2295,25 @@ Rectangle {
     Connections {
         target: typeof mcpClient !== "undefined" ? mcpClient : null
         function onToolCallFinished(serverId, toolName, ok, output) {
+            if (pane.pendingAgentMcpCall
+                    && pane.pendingAgentMcpCall.serverId === serverId
+                    && pane.pendingAgentMcpCall.toolName === toolName) {
+                const active = pane.pendingAgentMcpCall
+                pane.pendingAgentMcpCall = null
+                if (active.generation !== pane.generation || pane.phase !== "acting")
+                    return
+                pane.operateFeedback = [...pane.operateFeedback.slice(-5), {
+                    request: "mcp_call:" + toolName,
+                    reply: String(output || "").slice(0, 4000),
+                    ok: Boolean(ok),
+                    continued: true
+                }]
+                pane.trace = [...pane.trace, ok
+                    ? (active.automatic ? qsTr("Automatic · %1").arg(active.description) : active.description)
+                    : qsTr("MCP tool failed · %1").arg(toolName)]
+                pane.askModel(pane.snapshot || { url: "", text: "", controls: [] })
+                return
+            }
             if (!pane.pendingMcpAttach)
                 return
             pane.pendingMcpAttach = false

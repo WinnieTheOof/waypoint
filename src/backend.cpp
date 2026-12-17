@@ -236,7 +236,7 @@ void Backend::askWithContext(const QJsonObject &request) {
     const bool automatic = browserRole == "auto";
     QFile schema(directory.filePath("schema.json"));
     const QByteArray planSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"assignments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"objective":{"type":"string"},"url":{"type":"string"}},"required":["name","objective","url"],"additionalProperties":false}}},"required":["answer","assignments"],"additionalProperties":false})";
-    const QByteArray actionSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","click","type","select","scroll","navigate","switch_tab","press_key","go_back","manual_step","ask_user","save_item"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
+    const QByteArray actionSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","click","type","select","scroll","navigate","switch_tab","press_key","go_back","manual_step","ask_user","save_item","mcp_call"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
     const QByteArray workerSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"open_url":{"type":"string"},"find_text":{"type":"string"},"action":{"type":"object","properties":{"kind":{"type":"string","enum":["done","navigate","click","type","select","scroll","press_key","go_back","save_item","ask_user","manual_step"]},"target":{"type":"integer"},"value":{"type":"string"}},"required":["kind","target","value"],"additionalProperties":false}},"required":["answer","open_url","find_text","action"],"additionalProperties":false})";
     auto outputSchema = browserRole == "plan" ? planSchema : browserRole == "worker" ? workerSchema : actionSchema;
     expectsTable = (automatic || browserRole.isEmpty()) && request.value("result_table").toBool();
@@ -378,6 +378,9 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "For multi-page deal comparisons or cross-site calendar transfers, use save_item (target 0) with action.value set to a "
                   "compact JSON object {\"title\":\"...\",\"category\":\"deal\"|\"event\"|\"item\",\"url\":\"https://...\",\"fields\":{...}} "
                   "(for events include ISO date YYYY-MM-DD, startTime HH:MM, endTime HH:MM, course, location; for deals include price and specs). "
+                  "If browser_state.mcp_tools lists configured MCP tools, you may invoke one with action.kind mcp_call (target 0) "
+                  "and action.value set to a compact JSON object {\"serverId\":\"...\",\"tool\":\"...\",\"arguments\":{...}}. "
+                  "Tools marked ask require user approval before running; never invoke blocked tools. "
                   "For type give exactly the requested text. Never enter passwords, verification codes, payment details, or secrets. "
                   "If finished or blocked set action.kind to done, explain the result, and include result_table when comparing multiple items. "
                   "Leave open_url and find_text empty in this mode. ";

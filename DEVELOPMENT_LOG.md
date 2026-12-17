@@ -16,6 +16,25 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-17 14:43 UTC+2 — Antigravity (Gemini) — Permission-gated agent MCP tool calls, follow-up chips, and showcase E2E tests
+- **Branch**: `dev/agentic-mcp-and-followups` (stacked on `dev/showcase-final-polish` + `chore/docker-dev-workflow`).
+- **Files changed**:
+  - `src/backend.cpp`: Added `mcp_call` to `actionSchema` and documented `browser_state.mcp_tools` + permission-aware `mcp_call` invocation in the `operate_tab` prompt.
+  - `src/AgentPane.qml`: Passed enabled, non-blocked `mcpClient.allTools()` in `browser_state.mcp_tools`; implemented permission-gated `mcp_call` handling in `propose()` and `performApprovedStep()` (`allow` auto-runs, `ask` pauses for explicit approval in the step approval card, `block`/unknown/private-window rejects cleanly); fed MCP tool results back into `operateFeedback` and `trace` and resumed the agent loop; added contextual `suggestedFollowups` chips (`followupSuggestionsRow` / `followupChip-*`) below completed run actions (prefilling `prompt` and `workflowMode` without unsolicited runs).
+  - `src/i18n/en.json`: Added 19 new UI strings (`1043` total keys, pluralized `Finished · %n page(s)` preserved, `da.json` parity verified).
+  - `docs/feature-matrix.md`: Updated MCP custom integrations and recommended follow-up suggestions status.
+  - `tests/agentic_workflows_tests.cpp`: Added `STEP_MCP_CALL` backend schema test, `showcaseLenovoStoreDealComparisonPipeline()`, and `showcaseMoodleCalendarDeadlineExtractionPipeline()`.
+  - `tests/waypoint_tests.cpp`: Added live QML tests for contextual follow-up chips and live `QTcpServer` JSON-RPC 2.0 `mcp_call` approval, execution, feedback loop, and `block` enforcement.
+- **Build/test status (local `waypoint-build` Docker Arch Linux amd64, Qt 6.12.1)**:
+  - `docker exec waypoint-build cmake -S /src -B /home/builder/build -G Ninja` — **passed**.
+  - `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` (plus incremental `--parallel 2` after fixing two `TaskScratchpad` helper calls in `agentic_workflows_tests.cpp`) — **passed** (all 11 executables built and linked cleanly).
+  - `docker exec waypoint-build ctest --test-dir /home/builder/build -E '^waypoint_tests$' --output-on-failure` — **passed 10/10** (10.63s, including `agentic_workflows_tests`, `mcp_projects_tests`, `browser_polish_tests`, `extensions_tests`, `multi_provider_tests`, `waypoint_portal_test`).
+  - `docker exec -e QT_QPA_PLATFORM=offscreen waypoint-build /home/builder/build/waypoint_tests englishCatalogListsEveryString catalogsMatchTheEnglishOne` — **passed 4/4** (77ms).
+  - Full `windowLoadsAndAnswersTheKeyboard` live WebEngine verification: queued next on native x86-64 GitHub Actions CI.
+- **Next concrete tasks**:
+  1. Verify full 11/11 native x86-64 GitHub Actions CI green on the new PR for `dev/agentic-mcp-and-followups`.
+  2. Next Strawberry parity batch (`dev/browser-polish-phase2`): live mic/camera/screen-share capture indicators on tabs and toolbar, tab hover preview cards, and Linux default-browser `.desktop` registration in Settings.
+
 ### 2026-12-17 14:26 UTC+2 — Antigravity (Gemini) — Housekeeping: Docker workflow files & `DEVELOPMENT_LOG.md`
 - **Branch**: `chore/docker-dev-workflow` (branched off `origin/main` `9edb8d2`).
 - **Commits**:
