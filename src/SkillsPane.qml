@@ -10,6 +10,10 @@ ColumnLayout {
     property string notice: ""
     readonly property var modes: ["ask", "research", "delegate", "operate", "auto"]
     readonly property var starters: [
+        { title: qsTr("Compare education store deals"), category: qsTr("Shopping"), mode: "operate",
+            goal: qsTr("Open the store I name (pause with a manual step if I need to sign in first), apply my budget and spec filters, save each matching deal with price, CPU, RAM, storage, and display details, and finish with a ranked comparison table.") },
+        { title: qsTr("Sync course deadlines to calendar"), category: qsTr("Productivity"), mode: "operate",
+            goal: qsTr("Open my Moodle or course calendar page (pause for login if needed), save every upcoming exam, quiz, and assignment deadline as a structured calendar event with ISO date, time, course, and link, and prepare them for .ics export or Google Calendar.") },
         { title: qsTr("Compare products"), category: qsTr("Shopping"), mode: "delegate",
             goal: qsTr("Ask what I am buying, where I can buy it, and which constraints matter. Compare exact models and availability across the sites I approve. Show price, shipping, relevant specifications, and direct source links in a table. Mark unknown costs and explain which option best fits the constraints.") },
         { title: qsTr("Research a decision"), category: qsTr("Research"), mode: "research",

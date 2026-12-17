@@ -250,6 +250,26 @@ private slots:
         runStep(QStringLiteral("STEP_DONE"), &action, &table);
         QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("done"));
         QCOMPARE(table.value(QStringLiteral("rows")).toList().size(), 1);
+
+        // Verify delegated worker role also supports save_item, press_key, and go_back.
+        auto runWorkerStep = [](const QString &marker, QJsonObject *outAction) {
+            Backend backend;
+            QSignalSpy done(&backend, &Backend::completed);
+            backend.askWithContext({
+                {"question", marker},
+                {"browser_role", "worker"},
+                {"browser_state", QJsonObject{{"page", "https://lenovo.example/edu"}}}
+            });
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+            QVERIFY(backend.succeeded());
+            *outAction = backend.action();
+        };
+        runWorkerStep(QStringLiteral("STEP_SAVE_ITEM"), &action);
+        QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("save_item"));
+        runWorkerStep(QStringLiteral("STEP_PRESS_KEY"), &action);
+        QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("press_key"));
+        runWorkerStep(QStringLiteral("STEP_GO_BACK"), &action);
+        QCOMPARE(action.value(QStringLiteral("kind")).toString(), QStringLiteral("go_back"));
     }
 };
 

@@ -22,7 +22,7 @@ Item {
     property int requestSerial: 0
     property var userFeedback: []
     property var controlSteps: []
-    readonly property int controlLimit: 6
+    readonly property int controlLimit: 12
     property string expectedUrl: ""
     property string report: ""
     readonly property var page: tabId < 0 ? null : shell.tabPage(tabId)
@@ -136,6 +136,12 @@ Item {
             controlSteps = [...controlSteps, request.label + " · " + qsTr("Approved and applied")]
             observations = [...observations, request.observation]
             followLink(request.link)
+            return
+        }
+        if (request.action.kind === "go_back") {
+            const applied = automatic ? qsTr("Applied automatically") : qsTr("Approved and applied")
+            page.goBack()
+            recordControl(request, applied)
             return
         }
         phase = "acting"
@@ -283,6 +289,8 @@ Item {
                     control_steps: controlSteps,
                     control_steps_remaining: controlLimit - controlSteps.length,
                     observations: observations,
+                    collected_items: typeof taskScratchpad !== "undefined" && taskScratchpad
+                        ? taskScratchpad.contextPayload(chatId || "active") : [],
                     user_feedback: userFeedback,
                     pages_remaining: 3 - observations.length
                 }
@@ -323,7 +331,19 @@ Item {
                 return
             }
             const action = model.action.kind
-            if (["click", "type", "select", "scroll"].includes(action)) {
+            if (action === "save_item") {
+                if (typeof taskScratchpad !== "undefined" && taskScratchpad) {
+                    const saved = taskScratchpad.addItemFromJson(worker.chatId || "active", model.action.value || "")
+                    if (saved.ok) {
+                        worker.controlSteps = [...worker.controlSteps, qsTr("Saved “%1”").arg(saved.title)]
+                        worker.recheckPage()
+                        return
+                    }
+                }
+                worker.recordControl({ label: qsTr("Save item") }, qsTr("Could not parse item"))
+                return
+            }
+            if (["click", "type", "select", "scroll", "press_key", "go_back"].includes(action)) {
                 worker.proposeControl(model.action)
                 return
             }

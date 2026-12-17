@@ -272,7 +272,9 @@ Item {
             model: modelOptions?.model || "",
             effort: modelOptions?.effort || "",
             browser_state: { reviewed_plan: summary,
-                assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective })) },
+                assignments: assignments.map(entry => ({ name: entry.name, objective: entry.objective })),
+                collected_items: typeof taskScratchpad !== "undefined" && taskScratchpad
+                    ? taskScratchpad.contextPayload(chatId || "active") : [] },
             user_instructions: instructions,
             user_memory: memoryContext,
             previous_turns: previousTurns,

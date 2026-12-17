@@ -872,7 +872,7 @@ QString Workspace::workerScript() const {
         if (!evidence)
             return null;
         const actions = %2;
-        const controls = actions.controls.filter(control => !control.link).slice(0, 20)
+        const controls = actions.controls.filter(control => !control.link).slice(0, 35)
             .map(control => control.options ? {...control, options: control.options.slice(0, 8)} : control);
         return {...evidence, controls, actionSnapshot: actions.id};
     })())").arg(researchScript(), pageScript());
