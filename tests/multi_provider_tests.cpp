@@ -1,6 +1,7 @@
 #include "agentprovider.h"
 #include "backend.h"
 #include "chathistory.h"
+#include "meetings.h"
 #include "modelprefs.h"
 #include "researchgroup.h"
 #include "workspace.h"
@@ -15,9 +16,11 @@
 #include <QList>
 #include <QMap>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtTest>
@@ -47,7 +50,7 @@ QByteArray fakeCodexScript(const QString &logPath) {
         "#!/usr/bin/env python3\n"
         "import json, os, sys\n"
         "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
-        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','ANTHROPIC_API_KEY','CLAUDE_API_KEY','GEMINI_API_KEY','GOOGLE_API_KEY']\n"
+        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','OPENAI_ORG_ID','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_API_KEY','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','AWS_PROFILE','GEMINI_API_KEY','GOOGLE_API_KEY','GOOGLE_APPLICATION_CREDENTIALS','GOOGLE_CLOUD_PROJECT','CLOUDSDK_AUTH_ACCESS_TOKEN','GITHUB_TOKEN']\n"
         "leaked = [k for k in ISOLATED if k in os.environ]\n"
         "prompt = sys.stdin.read()\n"
         "argv = sys.argv[1:]\n"
@@ -85,7 +88,7 @@ QByteArray fakeClaudeScript(const QString &logPath) {
         "#!/usr/bin/env python3\n"
         "import json, os, sys\n"
         "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
-        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','ANTHROPIC_API_KEY','CLAUDE_API_KEY','GEMINI_API_KEY','GOOGLE_API_KEY']\n"
+        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','OPENAI_ORG_ID','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_API_KEY','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','AWS_PROFILE','GEMINI_API_KEY','GOOGLE_API_KEY','GOOGLE_APPLICATION_CREDENTIALS','GOOGLE_CLOUD_PROJECT','CLOUDSDK_AUTH_ACCESS_TOKEN','GITHUB_TOKEN']\n"
         "leaked = [k for k in ISOLATED if k in os.environ]\n"
         "prompt = sys.stdin.read()\n"
         "argv = sys.argv[1:]\n"
@@ -124,7 +127,7 @@ QByteArray fakeGeminiScript(const QString &logPath) {
         "#!/usr/bin/env python3\n"
         "import json, os, sys\n"
         "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
-        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','ANTHROPIC_API_KEY','CLAUDE_API_KEY','GEMINI_API_KEY','GOOGLE_API_KEY']\n"
+        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','OPENAI_ORG_ID','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_API_KEY','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','AWS_PROFILE','GEMINI_API_KEY','GOOGLE_API_KEY','GOOGLE_APPLICATION_CREDENTIALS','GOOGLE_CLOUD_PROJECT','CLOUDSDK_AUTH_ACCESS_TOKEN','GITHUB_TOKEN']\n"
         "leaked = [k for k in ISOLATED if k in os.environ]\n"
         "prompt = sys.stdin.read()\n"
         "argv = sys.argv[1:]\n"
@@ -314,9 +317,13 @@ private slots:
         const QByteArray oldPath = qgetenv("PATH");
         qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
         const QStringList isolatedVars{
-            QStringLiteral("OPENAI_API_KEY"), QStringLiteral("CODEX_API_KEY"),
-            QStringLiteral("ANTHROPIC_API_KEY"), QStringLiteral("CLAUDE_API_KEY"),
-            QStringLiteral("GEMINI_API_KEY"), QStringLiteral("GOOGLE_API_KEY")
+            QStringLiteral("OPENAI_API_KEY"), QStringLiteral("CODEX_API_KEY"), QStringLiteral("OPENAI_ORG_ID"),
+            QStringLiteral("ANTHROPIC_API_KEY"), QStringLiteral("ANTHROPIC_AUTH_TOKEN"), QStringLiteral("CLAUDE_API_KEY"),
+            QStringLiteral("AWS_ACCESS_KEY_ID"), QStringLiteral("AWS_SECRET_ACCESS_KEY"),
+            QStringLiteral("AWS_SESSION_TOKEN"), QStringLiteral("AWS_PROFILE"),
+            QStringLiteral("GEMINI_API_KEY"), QStringLiteral("GOOGLE_API_KEY"),
+            QStringLiteral("GOOGLE_APPLICATION_CREDENTIALS"), QStringLiteral("GOOGLE_CLOUD_PROJECT"),
+            QStringLiteral("CLOUDSDK_AUTH_ACCESS_TOKEN"), QStringLiteral("GITHUB_TOKEN")
         };
         QMap<QString, QByteArray> savedVars;
         for (const QString &name : isolatedVars) {
@@ -424,6 +431,12 @@ private slots:
             }
         }
 
+        // Direct sanitizedEnvironment check: keeps baseline keys while stripping provider/cloud auth.
+        const QProcessEnvironment cleanEnv = AgentProvider::sanitizedEnvironment();
+        QVERIFY(cleanEnv.contains(QStringLiteral("PATH")));
+        for (const QString &name : isolatedVars)
+            QVERIFY2(!cleanEnv.contains(name), qPrintable(QStringLiteral("Env leaked: ") + name));
+
         // Verify zero API keys leaked to ANY child process and verify provider-specific flags.
         const QList<QJsonObject> logs = readLogLines(logPath);
         QCOMPARE(logs.size(), 15); // 5 calls x 3 providers (Ask, Operate, Delegate, 2x Research)
@@ -510,6 +523,113 @@ private slots:
             QVERIFY(backend.answer().contains(QStringLiteral("Claude Code")));
             QVERIFY(!QFileInfo::exists(codexCalledFlag));
         }
+    }
+
+    void legacyChatsDefaultToCodexProvider() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString chatsPath = dir.filePath(QStringLiteral("chats.ini"));
+        const QString legacyId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString emptyDraftId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+
+        // Write a pre-multi-provider chat entry with turns and NO provider key, plus an empty draft.
+        {
+            QSettings raw(chatsPath, QSettings::IniFormat);
+            raw.setValue(QStringLiteral("threads/") + legacyId, QVariantMap{
+                {QStringLiteral("id"), legacyId},
+                {QStringLiteral("title"), QStringLiteral("Legacy Codex conversation")},
+                {QStringLiteral("turns"), QVariantList{
+                    QVariantMap{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("text"), QStringLiteral("Hi")}},
+                    QVariantMap{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("text"), QStringLiteral("Hello")}},
+                }},
+                {QStringLiteral("archived"), false},
+                {QStringLiteral("updated"), qint64(1000)}
+            });
+            raw.setValue(QStringLiteral("threads/") + emptyDraftId, QVariantMap{
+                {QStringLiteral("id"), emptyDraftId},
+                {QStringLiteral("title"), QStringLiteral("Fresh draft")},
+                {QStringLiteral("turns"), QVariantList{}},
+                {QStringLiteral("draft"), QStringLiteral("unsent")},
+                {QStringLiteral("archived"), false},
+                {QStringLiteral("updated"), qint64(2000)}
+            });
+            raw.sync();
+        }
+
+        ChatHistory history(chatsPath, true);
+        QCOMPARE(history.chat(legacyId).value(QStringLiteral("provider")).toString(), QStringLiteral("codex"));
+        QCOMPARE(history.chat(emptyDraftId).value(QStringLiteral("provider")).toString(), QString());
+
+        const QVariantList listed = history.searchFiltered(QString(), false, false, QString(), false, false);
+        bool sawLegacy = false;
+        bool sawEmpty = false;
+        for (const QVariant &entry : listed) {
+            const QVariantMap map = entry.toMap();
+            if (map.value(QStringLiteral("id")).toString() == legacyId) {
+                QCOMPARE(map.value(QStringLiteral("provider")).toString(), QStringLiteral("codex"));
+                sawLegacy = true;
+            }
+            if (map.value(QStringLiteral("id")).toString() == emptyDraftId) {
+                QCOMPARE(map.value(QStringLiteral("provider")).toString(), QString());
+                sawEmpty = true;
+            }
+        }
+        QVERIFY(sawLegacy);
+        QVERIFY(sawEmpty);
+    }
+
+    void meetingsSummarizeUsesSelectedProviderAndModel() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.filePath(QStringLiteral("bin"));
+        const QString logPath = dir.filePath(QStringLiteral("meetings-invocations.jsonl"));
+        QVERIFY(QDir().mkpath(binDir));
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/codex"), fakeCodexScript(logPath)));
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/claude"), fakeClaudeScript(logPath)));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
+        const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+
+        const QString meetingsDir = dir.filePath(QStringLiteral("meetings"));
+        const QString meetingId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString recordDir = QDir(meetingsDir).filePath(meetingId);
+        QVERIFY(QDir().mkpath(recordDir));
+        {
+            QFile tf(QDir(recordDir).filePath(QStringLiteral("transcript.txt")));
+            QVERIFY(tf.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            tf.write("Alice: Let's ship Monday.\nBob: Agreed, I will verify Linux build.\n");
+        }
+        {
+            QSettings ms(QDir(meetingsDir).filePath(QStringLiteral("meetings.ini")), QSettings::IniFormat);
+            ms.setValue(QStringLiteral("records"), QVariantList{QVariantMap{
+                {QStringLiteral("id"), meetingId},
+                {QStringLiteral("title"), QStringLiteral("Release Sync")},
+                {QStringLiteral("state"), QStringLiteral("transcribed")}
+            }});
+            ms.sync();
+        }
+
+        Workspace workspace(dir.filePath(QStringLiteral("workspace.ini")));
+        AgentProviderRegistry providers(dir.path(), false);
+        QVERIFY(providers.setActiveProvider(QStringLiteral("claude")));
+        ModelPrefs prefs(dir.path(), false);
+        QVERIFY(prefs.saveDefaultsForProvider(QStringLiteral("claude"), {
+            {QStringLiteral("model"), QStringLiteral("sonnet")},
+            {QStringLiteral("effort"), QStringLiteral("high")}
+        }));
+
+        Meetings meetings(workspace, meetingsDir, true);
+        meetings.setProviderRegistry(&providers);
+        meetings.setModelPrefs(&prefs);
+        meetings.summarize(meetingId);
+
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QStringLiteral("idle"), 10000);
+        const QList<QJsonObject> logs = readLogLines(logPath);
+        QCOMPARE(logs.size(), 1);
+        QCOMPARE(logs.first().value(QStringLiteral("bin")).toString(), QStringLiteral("claude"));
+        QVERIFY(logs.first().value(QStringLiteral("argv")).toArray().toVariantList().contains(QStringLiteral("sonnet")));
+        QVERIFY(!workspace.reports().isEmpty());
     }
 };
 

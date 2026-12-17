@@ -1,5 +1,7 @@
 #include "meetings.h"
 
+#include "agentprovider.h"
+#include "modelprefs.h"
 #include "workspace.h"
 #include <QDateTime>
 #include <QDesktopServices>
@@ -486,6 +488,22 @@ void Meetings::play(const QString &id) const {
     }
 }
 
+QJsonObject Meetings::buildSummaryRequest(const QString &question, const QString &content, const QJsonArray &sources) const {
+    const QString providerId = m_providers ? m_providers->activeProvider() : AgentProvider::defaultProviderId();
+    const QVariantMap prefs = m_modelPrefs ? m_modelPrefs->defaultsForProvider(providerId) : QVariantMap{};
+    QJsonObject req{
+        {QStringLiteral("question"), question},
+        {QStringLiteral("provider"), providerId},
+        {QStringLiteral("model"), prefs.value(QStringLiteral("model")).toString()},
+        {QStringLiteral("effort"), prefs.value(QStringLiteral("effort")).toString()},
+    };
+    if (!content.isEmpty())
+        req.insert(QStringLiteral("content"), content);
+    if (!sources.isEmpty())
+        req.insert(QStringLiteral("sources"), sources);
+    return req;
+}
+
 void Meetings::summarize(const QString &id) {
     if (!enabled || phase != "idle" || summaryBackend.busy())
         return;
@@ -500,13 +518,13 @@ void Meetings::summarize(const QString &id) {
     summaryParts.clear();
     summaryNotes = {};
     mergingSummary = false;
-    setPhase("summarizing", tr("Preparing meeting notes with Codex…"));
+    const QString providerId = m_providers ? m_providers->activeProvider() : AgentProvider::defaultProviderId();
+    setPhase("summarizing", tr("Preparing meeting notes with %1…").arg(AgentProvider::displayName(providerId)));
     if (text.size() <= 12000) {
-        summaryBackend.askWithContext({
-            {"question", "Write meeting notes with a short summary, decisions, open questions and action items. "
-                         "Include owners or deadlines only if stated. Use only the transcript."},
-            {"content", text}
-        });
+        summaryBackend.askWithContext(buildSummaryRequest(
+            QStringLiteral("Write meeting notes with a short summary, decisions, open questions and action items. "
+                           "Include owners or deadlines only if stated. Use only the transcript."),
+            text));
         return;
     }
     qsizetype offset = 0;
@@ -525,19 +543,17 @@ void Meetings::summarize(const QString &id) {
 
 void Meetings::continueSummary() {
     if (!summaryParts.isEmpty()) {
-        summaryBackend.askWithContext({
-            {"question", "Extract key decisions, action items, explicitly stated owners and dates, and open "
-                         "questions from this part of a meeting transcript. Keep under 250 words."},
-            {"content", summaryParts.takeFirst()}
-        });
+        summaryBackend.askWithContext(buildSummaryRequest(
+            QStringLiteral("Extract key decisions, action items, explicitly stated owners and dates, and open "
+                           "questions from this part of a meeting transcript. Keep under 250 words."),
+            summaryParts.takeFirst()));
         return;
     }
     mergingSummary = true;
-    summaryBackend.askWithContext({
-        {"question", "Combine these ordered notes from one meeting into a summary, decisions, "
-                     "open questions and action items. Do not invent owners or deadlines."},
-        {"sources", summaryNotes}
-    });
+    summaryBackend.askWithContext(buildSummaryRequest(
+        QStringLiteral("Combine these ordered notes from one meeting into a summary, decisions, "
+                       "open questions and action items. Do not invent owners or deadlines."),
+        {}, summaryNotes));
 }
 
 void Meetings::cancelWork() {
