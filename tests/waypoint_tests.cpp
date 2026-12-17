@@ -3160,7 +3160,10 @@ private slots:
         QVERIFY(clearBrowsingDataButton);
 
         auto *liveProfile = restoredWindow->findChild<QQuickWebEngineProfile *>(QStringLiteral("regularProfile"));
+        if (!liveProfile)
+            liveProfile = qobject_cast<QQuickWebEngineProfile *>(restoredWindow->property("regularProfile").value<QObject *>());
         QVERIFY(liveProfile);
+        QVERIFY(!liveProfile->isOffTheRecord());
         auto *cookieStore = liveProfile->cookieStore();
         QVERIFY(cookieStore);
         const auto hasTestCookie = [](const QSignalSpy &spy) {

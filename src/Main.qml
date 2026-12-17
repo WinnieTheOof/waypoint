@@ -492,23 +492,35 @@ ApplicationWindow {
     }
 
     ListModel { id: tabs }
-    WebEngineProfile {
-        id: regularProfile
-        objectName: "regularProfile"
-        offTheRecord: win.privateWindow
-        storageName: "Waypoint-" + profileName
-        persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
+    property var regularProfile: null
+    property var workerProfile: null
+
+    WebEngineProfilePrototype {
+        id: regularProfilePrototype
+        storageName: win.privateWindow ? "" : ("Waypoint-" + profileName)
+        persistentCookiesPolicy: win.privateWindow
+            ? WebEngineProfile.NoPersistentCookies
+            : WebEngineProfile.AllowPersistentCookies
         // A signed-in worker shares this profile. Route every permission through the view's policy.
         persistentPermissionsPolicy: WebEngineProfile.AskEveryTime
-        onDownloadRequested: function(download) { downloadsPane.request(download) }
-        onDownloadFinished: function(download) { downloadsPane.finish(download) }
     }
 
-    WebEngineProfile {
-        id: workerProfile
-        offTheRecord: true
+    WebEngineProfilePrototype {
+        id: workerProfilePrototype
         persistentPermissionsPolicy: WebEngineProfile.AskEveryTime
-        onDownloadRequested: function(download) { download.cancel() }
+    }
+
+    Connections {
+        target: win.regularProfile
+        enabled: Boolean(win.regularProfile)
+        function onDownloadRequested(download) { downloadsPane.request(download) }
+        function onDownloadFinished(download) { downloadsPane.finish(download) }
+    }
+
+    Connections {
+        target: win.workerProfile
+        enabled: Boolean(win.workerProfile)
+        function onDownloadRequested(download) { download.cancel() }
     }
 
     function tabIndex(id) {
@@ -929,6 +941,10 @@ ApplicationWindow {
         }
     }
     Component.onCompleted: {
+        regularProfile = regularProfilePrototype.instance()
+        if (regularProfile)
+            regularProfile.objectName = "regularProfile"
+        workerProfile = workerProfilePrototype.instance()
         if (typeof contentBlocker !== "undefined" && contentBlocker) {
             contentBlocker.attachToProfile(regularProfile)
             contentBlocker.attachToProfile(workerProfile)
