@@ -643,6 +643,24 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
             {QStringLiteral("usage"), QStringLiteral("tokens"), QStringLiteral("codex"),
              QStringLiteral("calls"), QStringLiteral("stats"), QStringLiteral("input"), QStringLiteral("output")},
         },
+        {
+            QStringLiteral("mcp"),
+            tr("MCP integrations"),
+            tr("Connect opt-in remote HTTP MCP servers and control per-tool permissions."),
+            tr("Companion"),
+            QStringLiteral("waypoint://settings/mcp"),
+            {QStringLiteral("mcp"), QStringLiteral("tools"), QStringLiteral("integrations"),
+             QStringLiteral("servers"), QStringLiteral("jsonrpc"), QStringLiteral("api")},
+        },
+        {
+            QStringLiteral("projects"),
+            tr("Workspace projects"),
+            tr("Organize links, chats, and notes into dedicated workflow projects."),
+            tr("General"),
+            QStringLiteral("waypoint://projects"),
+            {QStringLiteral("projects"), QStringLiteral("collections"), QStringLiteral("workspace"),
+             QStringLiteral("folders"), QStringLiteral("organize")},
+        },
     };
 
     const auto toVariant = [](const SettingsCatalogEntry &entry) {

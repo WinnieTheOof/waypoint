@@ -25,6 +25,8 @@
 #include "companionextras.h"
 #include "contentblocker.h"
 #include "documentattachments.h"
+#include "libraryprojects.h"
+#include "mcpclient.h"
 #include "modelprefs.h"
 #include "portalfilepicker.h"
 #include "researchgroup.h"
@@ -94,6 +96,8 @@ int main(int argc, char *argv[]) {
     BrowserImport browserImport;
     ContentBlocker contentBlocker(profileDirectory, privateWindow);
     SiteDataManager siteDataManager(profileDirectory, privateWindow);
+    McpClient mcpClient(profileDirectory, privateWindow);
+    LibraryProjects libraryProjects(profileDirectory, privateWindow);
     TabLifecycle tabLifecycle;
     tabLifecycle.setIdleTimeoutMinutes(browserSettings.idleTabSuspendMinutes());
     QObject::connect(&browserSettings, &BrowserSettings::changed, &tabLifecycle, [&browserSettings, &tabLifecycle] {
@@ -126,12 +130,14 @@ int main(int argc, char *argv[]) {
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("settings"), [&mcpClient] { mcpClient.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&agentProviders] { agentProviders.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("companions"), [&companionExtras] { companionExtras.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&workspace] { workspace.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&routines] { routines.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("workspace"), [&libraryProjects] { libraryProjects.reset(); });
     }
 
     QQmlApplicationEngine engine;
@@ -146,6 +152,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("browserImport", &browserImport);
     engine.rootContext()->setContextProperty("contentBlocker", &contentBlocker);
     engine.rootContext()->setContextProperty("siteDataManager", &siteDataManager);
+    engine.rootContext()->setContextProperty("mcpClient", &mcpClient);
+    engine.rootContext()->setContextProperty("libraryProjects", &libraryProjects);
     engine.rootContext()->setContextProperty("tabLifecycle", &tabLifecycle);
     engine.rootContext()->setContextProperty("taskScratchpad", &taskScratchpad);
     engine.rootContext()->setContextProperty("companionExtras", &companionExtras);

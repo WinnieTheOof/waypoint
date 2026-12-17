@@ -34,6 +34,8 @@
 #include "contentblocker.h"
 #include "documentattachments.h"
 #include "filepicker.h"
+#include "libraryprojects.h"
+#include "mcpclient.h"
 #include "meetings.h"
 #include "modelprefs.h"
 #include "reportexport.h"
@@ -1184,6 +1186,8 @@ private slots:
         BrowserImport browserImport;
         ContentBlocker contentBlocker(dir.path(), false);
         SiteDataManager siteDataManager(dir.path(), false);
+        McpClient mcpClient(dir.path(), false);
+        LibraryProjects libraryProjects(dir.path(), false);
         TabLifecycle tabLifecycle;
         TaskScratchpad taskScratchpad(dir.path(), false);
         CompanionExtras companionExtras(dir.path(), false);
@@ -1240,6 +1244,8 @@ private slots:
             context->setContextProperty("browserImport", &browserImport);
             context->setContextProperty("contentBlocker", &contentBlocker);
             context->setContextProperty("siteDataManager", &siteDataManager);
+            context->setContextProperty("mcpClient", &mcpClient);
+            context->setContextProperty("libraryProjects", &libraryProjects);
             context->setContextProperty("tabLifecycle", &tabLifecycle);
             context->setContextProperty("taskScratchpad", &taskScratchpad);
             context->setContextProperty("companionExtras", &companionExtras);
@@ -3372,6 +3378,35 @@ private slots:
         QVERIFY(quickPrompt);
         QVERIFY(quickPrompt->property("text").toString().contains(QStringLiteral("laptop deals")));
         QCOMPARE(restoredCompanion->property("workflowMode").toString(), QStringLiteral("operate"));
+
+        // Verify waypoint://settings/mcp and waypoint://projects routes render cleanly with zero QML warnings.
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://settings/mcp"))));
+        auto *mcpPane = item(restoredWindow->contentItem(), "mcpPane");
+        QTRY_VERIFY(mcpPane && mcpPane->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://projects"))));
+        auto *projectsPane = item(restoredWindow->contentItem(), "projectsPane");
+        QTRY_VERIFY(projectsPane && projectsPane->isVisible());
+
+        // Verify project delete requires confirmation dialog before removing the project.
+        QVERIFY(libraryProjects.createProject(QStringLiteral("Keep Or Delete"), QStringLiteral("Desc")).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        auto *delProjBtn = item(projectsPane, "deleteProjectButton");
+        QTRY_VERIFY(delProjBtn && delProjBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
+        auto *delProjDialog = restoredWindow->findChild<QObject *>(QStringLiteral("deleteProjectDialog"));
+        QVERIFY(delProjDialog);
+        QTRY_VERIFY(delProjDialog->property("visible").toBool());
+        // Project must still exist until explicitly confirmed.
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(delProjDialog, "reject"));
+        QTRY_VERIFY(!delProjDialog->property("visible").toBool());
+        QCOMPARE(libraryProjects.projects().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(delProjBtn, "click"));
+        QTRY_VERIFY(delProjDialog->property("visible").toBool());
+        auto *confirmDelBtn = restoredWindow->findChild<QObject *>(QStringLiteral("confirmDeleteProjectButton"));
+        QVERIFY(confirmDelBtn);
+        QVERIFY(QMetaObject::invokeMethod(confirmDelBtn, "click"));
+        QTRY_COMPARE(libraryProjects.projects().size(), 0);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
