@@ -3373,8 +3373,12 @@ private slots:
         sortedCell01->setProperty("text", QStringLiteral("105"));
         QVERIFY(QMetaObject::invokeMethod(sortedCell01, "editingFinished"));
         // Verify Beta (source row 1) updated to 105 while Alpha (source row 0) stayed 79, and persisted in ChatHistory.
-        const auto persistedRows = restoredChats.chat(comparisonChat).value("turns").toList().last().toMap()
-                                       .value("table").toMap().value("rows").toList();
+        QVariantList persistedRows;
+        for (const QVariant &turnVar : restoredChats.chat(comparisonChat).value("turns").toList()) {
+            const auto rows = turnVar.toMap().value("table").toMap().value("rows").toList();
+            if (!rows.isEmpty())
+                persistedRows = rows;
+        }
         QCOMPARE(persistedRows.size(), 2);
         QCOMPARE(persistedRows.at(0).toMap().value("cells").toStringList(), (QStringList{"Alpha", "79"}));
         QCOMPARE(persistedRows.at(1).toMap().value("cells").toStringList(), (QStringList{"Beta", "105"}));
