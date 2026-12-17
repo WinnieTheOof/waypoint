@@ -7,6 +7,8 @@
 #include <QTimer>
 #include <QUrl>
 
+class AgentProviderRegistry;
+class ModelPrefs;
 class Workspace;
 
 class Meetings : public QObject {
@@ -22,6 +24,8 @@ class Meetings : public QObject {
 
 public:
     Meetings(Workspace &workspace, const QString &directory, bool enabled, QObject *parent = nullptr);
+    void setProviderRegistry(AgentProviderRegistry *registry) { m_providers = registry; }
+    void setModelPrefs(ModelPrefs *prefs) { m_modelPrefs = prefs; }
     QVariantList entries() const { return records; }
     QVariantList devices() const { return audioDevices; }
     QString state() const { return phase; }
@@ -57,6 +61,8 @@ signals:
 
 private:
     Workspace &workspace;
+    AgentProviderRegistry *m_providers = nullptr;
+    ModelPrefs *m_modelPrefs = nullptr;
     QString root;
     QSettings settings;
     QProcess process;
@@ -94,4 +100,5 @@ private:
     void mediaFinished(int code, QProcess::ExitStatus exit);
     void startMedia(const QString &program, const QStringList &arguments);
     void continueSummary();
+    QJsonObject buildSummaryRequest(const QString &question, const QString &content, const QJsonArray &sources = {}) const;
 };

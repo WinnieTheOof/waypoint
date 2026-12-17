@@ -118,6 +118,8 @@ int main(int argc, char *argv[]) {
     routines.setModelPrefs(&modelPrefs);
     routines.setProviderRegistry(&agentProviders);
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
+    meetings.setProviderRegistry(&agentProviders);
+    meetings.setModelPrefs(&modelPrefs);
     if (!privateWindow) {
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
