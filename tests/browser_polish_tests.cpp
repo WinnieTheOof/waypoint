@@ -8,6 +8,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJSValue>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QVariantList>
@@ -18,6 +22,123 @@ class BrowserPolishTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void universalSearchOnlyOffersSelectableTabs() {
+        QQmlEngine engine;
+        const auto source = QFINDTESTDATA("../src/UniversalSearchDialog.qml");
+        QVERIFY(!source.isEmpty());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(source));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const auto shell = engine.evaluate("({canUseTab: id => id !== 3})");
+        const QVariantList tabs{
+            QVariantMap{{"tabId", 1}, {"heading", "Catalog overview"}},
+            QVariantMap{{"tabId", 2}, {"heading", "Catalog here"}, {"ownerChat", "current"}},
+            QVariantMap{{"tabId", 3}, {"heading", "Catalog elsewhere"}, {"ownerChat", "other"}},
+            QVariantMap{{"tabId", 4}, {"heading", "Catalog worker"}, {"workerOrigin", "https://example.org"}}
+        };
+        const QScopedPointer<QObject> dialog(component.createWithInitialProperties({
+            {"shell", QVariant::fromValue(shell)}, {"tabsModel", tabs}
+        }));
+        QVERIFY2(dialog, qPrintable(component.errorString()));
+        auto *input = dialog->findChild<QObject *>("universalSearchInput");
+        QVERIFY(input);
+        input->setProperty("text", "catalog");
+        const auto results = dialog->property("results").value<QJSValue>().toVariant().toList();
+        QCOMPARE(results.size(), 2);
+        for (const auto &result : results) {
+            const auto id = result.toMap().value("payload").toMap().value("tabId").toInt();
+            QVERIFY(id == 1 || id == 2);
+        }
+    }
+
+    void settingsKeepRejectedUrlsAvailableForCorrection() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        BrowserSettings settings(dir.path(), true);
+        settings.setSearchEngine("custom");
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("browserSettings", &settings);
+        const auto source = QFINDTESTDATA("../src/SettingsPane.qml");
+        QVERIFY(!source.isEmpty());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(source));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QScopedPointer<QObject> pane(component.createWithInitialProperties({
+            {"width", 660}, {"height", 500}, {"privateWindow", true}
+        }));
+        QVERIFY2(pane, qPrintable(component.errorString()));
+        auto *search = pane->findChild<QObject *>("customSearchUrlField");
+        auto *home = pane->findChild<QObject *>("homepageField");
+        auto *saveSearch = pane->findChild<QObject *>("saveCustomSearchUrl");
+        auto *saveHome = pane->findChild<QObject *>("saveHomepage");
+        QVERIFY(search && home && saveSearch && saveHome);
+        search->setProperty("text", "https://example.org/search?q=");
+        QVERIFY(QMetaObject::invokeMethod(saveSearch, "click"));
+        QVERIFY(!settings.customSearchUrlError().isEmpty());
+        home->setProperty("text", "example.org");
+        QVERIFY(QMetaObject::invokeMethod(saveHome, "click"));
+        QVERIFY(!settings.homepageError().isEmpty());
+        QCOMPARE(home->property("text").toString(), QString("example.org"));
+        QCOMPARE(search->property("text").toString(), QString("https://example.org/search?q="));
+        search->setProperty("text", " https://example.org/search?q=%s ");
+        home->setProperty("text", " https://example.org ");
+        QVERIFY(QMetaObject::invokeMethod(saveHome, "click"));
+        QVERIFY(QMetaObject::invokeMethod(saveSearch, "click"));
+        QVERIFY(settings.homepageError().isEmpty() && settings.customSearchUrlError().isEmpty());
+        QCOMPARE(search->property("text").toString(), QString("https://example.org/search?q=%s"));
+        QCOMPARE(home->property("text").toString(), QString("https://example.org"));
+    }
+
+    void silentCaptureProtectsTabAndDisablingSuspensionWakesIt() {
+        TabLifecycle lifecycle;
+        lifecycle.setIdleTimeoutMinutes(1);
+        lifecycle.touchTab(1, 0);
+        const QVariantList idle{QVariantMap{{"tabId", 1}}};
+        const QVariantList capturing{QVariantMap{{"tabId", 1}, {"capturingMedia", true}}};
+        QVERIFY(lifecycle.evaluateTabs(capturing, 90000).isEmpty());
+        QVERIFY(lifecycle.evaluateTabs(idle, 100000).isEmpty());
+        QCOMPARE(lifecycle.evaluateTabs(idle, 150000), QVariantList{1});
+        QCOMPARE(lifecycle.suspendedCount(), 1);
+        lifecycle.setIdleTimeoutMinutes(0);
+        QCOMPARE(lifecycle.suspendedCount(), 0);
+        QCOMPARE(lifecycle.tabState(1), QStringLiteral("active"));
+    }
+
+    void comparisonSortKeepsNumericOrderAndExportsTheDisplayedRows() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace workspace(dir.filePath("workspace.ini"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("workspace", &workspace);
+        engine.rootContext()->setContextProperty("theme", QVariantMap{{"accent", "#2563eb"}});
+        const auto row = [](const QString &name, const QString &price) {
+            return QVariantMap{{"cells", QStringList{name, price}}};
+        };
+        const QVariantMap table = ResultTable::normalize({
+            {"columns", QStringList{"Model", "Price"}},
+            {"rows", QVariantList{row("A", "10 EUR"), row("B", "1 sold"),
+                                  row("C", "2 EUR"), row("D", ""), row("E", "2 EUR")}}
+        });
+        const auto source = QFINDTESTDATA("../src/ResultTableCard.qml");
+        QVERIFY(!source.isEmpty());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(source));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QScopedPointer<QObject> card(component.createWithInitialProperties({
+            {"width", 500}, {"table", table}, {"shell", QVariantMap{{"edge", "#888888"}}}
+        }));
+        QVERIFY2(card, qPrintable(component.errorString()));
+
+        const auto csv = [&] {
+            const auto view = card->property("csvTable").value<QJSValue>().toVariant().toMap();
+            return workspace.tableCsv(view);
+        };
+        const QString header = "\"Model\",\"Price\"\r\n";
+        QVERIFY(card->setProperty("sortColumn", 1));
+        QCOMPARE(csv(), header + "\"C\",\"2 EUR\"\r\n\"E\",\"2 EUR\"\r\n\"A\",\"10 EUR\"\r\n\"B\",\"1 sold\"\r\n\"D\",\"\"\r\n");
+        QVERIFY(card->setProperty("sortDescending", true));
+        QCOMPARE(csv(), header + "\"B\",\"1 sold\"\r\n\"A\",\"10 EUR\"\r\n\"C\",\"2 EUR\"\r\n\"E\",\"2 EUR\"\r\n\"D\",\"\"\r\n");
+        QVERIFY(card->setProperty("sortColumn", -1));
+        QCOMPARE(csv(), workspace.tableCsv(table));
+    }
+
     void tabLifecycleSuspendsIdleAndProtectsActivePinnedAudibleSplitWorker() {
         TabLifecycle lc;
         QCOMPARE(lc.idleTimeoutMinutes(), 30);
@@ -238,5 +359,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(BrowserPolishTests)
+QTEST_MAIN(BrowserPolishTests)
 #include "browser_polish_tests.moc"

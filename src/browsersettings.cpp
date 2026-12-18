@@ -281,7 +281,8 @@ QString BrowserSettings::normalizeShortcut(const QString &sequence) {
     const QString trimmed = sequence.trimmed();
     if (trimmed.isEmpty() || trimmed.size() > 64)
         return {};
-    if (trimmed.endsWith(QLatin1Char('+')) && !trimmed.endsWith(QStringLiteral("++")))
+    if (trimmed.size() > 1 && trimmed.endsWith(QLatin1Char('+'))
+        && !trimmed.endsWith(QStringLiteral("++")))
         return {};
 
     const QKeySequence parsed = QKeySequence::fromString(trimmed, QKeySequence::PortableText);
@@ -675,11 +676,12 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
         },
         {
             QStringLiteral("usage"),
-            tr("Codex token usage"),
+            tr("Token usage"),
             tr("Inspect input, cached, and output token counts and model calls by category."),
             tr("Companion"),
             QStringLiteral("waypoint://settings/usage"),
             {QStringLiteral("usage"), QStringLiteral("tokens"), QStringLiteral("codex"),
+             QStringLiteral("claude"), QStringLiteral("gemini"), QStringLiteral("antigravity"), QStringLiteral("agy"),
              QStringLiteral("calls"), QStringLiteral("stats"), QStringLiteral("input"), QStringLiteral("output")},
         },
         {

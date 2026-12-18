@@ -185,7 +185,6 @@ WebEngineView {
                         text: qsTr("Reload tab")
                         highlighted: true
                         onClicked: {
-                            view.desiredLifecycle = "active"
                             view.crashed = false
                             view.crashStatus = ""
                             view.failure = ""

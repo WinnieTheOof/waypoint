@@ -55,10 +55,10 @@ ScrollView {
         { title: qsTr("Privacy"), description: qsTr("Content blocking and site data"), route: "waypoint://settings/privacy", profileOnly: false },
         { title: qsTr("Site permissions"), description: qsTr("Camera, mic, and notifications"), route: "waypoint://settings/site-permissions", profileOnly: true },
         { title: qsTr("Browser permissions"), description: qsTr("Automatic companion actions"), route: "waypoint://settings/ai-permissions", profileOnly: false },
-        { title: qsTr("Models & effort"), description: qsTr("Default Codex model settings"), route: "waypoint://settings/models", profileOnly: false },
+        { title: qsTr("Models & effort"), description: qsTr("Default model settings"), route: "waypoint://settings/models", profileOnly: false },
         { title: qsTr("Memory"), description: qsTr("Saved profile and companion facts"), route: "waypoint://settings/memory", profileOnly: true },
         { title: qsTr("Skills"), description: qsTr("Reusable companion workflows"), route: "waypoint://skills", profileOnly: true },
-        { title: qsTr("Codex usage"), description: qsTr("Token counts and model calls"), route: "waypoint://settings/usage", profileOnly: true }
+        { title: qsTr("Token usage"), description: qsTr("Token counts and model calls"), route: "waypoint://settings/usage", profileOnly: true }
     ]
 
     signal importRequested(var bookmarks, var history)
@@ -71,23 +71,39 @@ ScrollView {
     function refreshSettings() {
         if (!settingsModel)
             return
-        shortcutRows = settingsModel.shortcutEntries()
+        // Replacing the repeater while reporting an error discards the edited key.
+        if (!shortcutRows.length || !settingsModel.shortcutError)
+            shortcutRows = settingsModel.shortcutEntries()
         const engineIndex = searchEngineCombo.indexOfValue(settingsModel.searchEngine)
         if (engineIndex >= 0 && searchEngineCombo.currentIndex !== engineIndex)
             searchEngineCombo.currentIndex = engineIndex
-        if (!customSearchUrlField.activeFocus)
+        if (!customSearchUrlField.activeFocus && !settingsModel.customSearchUrlError)
             customSearchUrlField.text = settingsModel.customSearchUrl || ""
         const startupIndex = startupBehaviorCombo.indexOfValue(settingsModel.startupBehavior)
         if (startupIndex >= 0 && startupBehaviorCombo.currentIndex !== startupIndex)
             startupBehaviorCombo.currentIndex = startupIndex
-        if (!homepageField.activeFocus)
+        if (!homepageField.activeFocus && !settingsModel.homepageError)
             homepageField.text = settingsModel.homepage || ""
         const suspendIdx = idleSuspendCombo.indexOfValue(settingsModel.idleTabSuspendMinutes)
         if (suspendIdx >= 0 && idleSuspendCombo.currentIndex !== suspendIdx)
             idleSuspendCombo.currentIndex = suspendIdx
-        if (!privateWindow && typeof settingsModel.defaultBrowserStatus === "function")
-            defaultBrowserState = settingsModel.defaultBrowserStatus()
         updateSearchResults()
+    }
+
+    function saveHomepageUrl() {
+        if (!settingsModel)
+            return
+        settingsModel.homepage = homepageField.text
+        if (!settingsModel.homepageError)
+            homepageField.text = settingsModel.homepage
+    }
+
+    function saveCustomSearchUrl() {
+        if (!settingsModel)
+            return
+        settingsModel.customSearchUrl = customSearchUrlField.text
+        if (!settingsModel.customSearchUrlError)
+            customSearchUrlField.text = settingsModel.customSearchUrl
     }
 
     function updateSearchResults() {
@@ -176,6 +192,8 @@ ScrollView {
     onVisibleChanged: {
         if (visible) {
             refreshSettings()
+            if (!privateWindow && settingsModel && typeof settingsModel.defaultBrowserStatus === "function")
+                defaultBrowserState = settingsModel.defaultBrowserStatus()
             if (initialSection)
                 Qt.callLater(function() { pane.openSection(pane.initialSection) })
         }
@@ -403,18 +421,12 @@ ScrollView {
                             objectName: "customSearchUrlField"
                             Layout.fillWidth: true
                             placeholderText: "https://example.com/search?q=%s"
-                            onAccepted: {
-                                if (pane.settingsModel)
-                                    pane.settingsModel.customSearchUrl = text
-                            }
+                            onAccepted: pane.saveCustomSearchUrl()
                         }
                         Button {
                             objectName: "saveCustomSearchUrl"
                             text: qsTr("Save")
-                            onClicked: {
-                                if (pane.settingsModel)
-                                    pane.settingsModel.customSearchUrl = customSearchUrlField.text
-                            }
+                            onClicked: pane.saveCustomSearchUrl()
                         }
                     }
 
@@ -459,18 +471,12 @@ ScrollView {
                         objectName: "homepageField"
                         Layout.fillWidth: true
                         placeholderText: "https://example.com"
-                        onAccepted: {
-                            if (pane.settingsModel)
-                                pane.settingsModel.homepage = text
-                        }
+                        onAccepted: pane.saveHomepageUrl()
                     }
                     Button {
                         objectName: "saveHomepage"
                         text: qsTr("Save")
-                        onClicked: {
-                            if (pane.settingsModel)
-                                pane.settingsModel.homepage = homepageField.text
-                        }
+                        onClicked: pane.saveHomepageUrl()
                     }
                 }
 

@@ -80,8 +80,9 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
 // A hyprctl that answers with response.json beside it and counts its calls.
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
-    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
-                       + "/response.json'\n");
+    // Count a query only after it has captured the response for that invocation.
+    write(command, "#!/bin/bash\nresponse=$(<'" + directory.toUtf8() + "/response.json')\necho >> '"
+                       + directory.toUtf8() + "/calls'\necho \"$response\"\n");
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
 }
@@ -1306,7 +1307,8 @@ private slots:
                                      "<p id='result'>Nothing saved</p></form>")
                         : QByteArray("<title>Start</title><p>Workflow start</p>");
                     if (request.startsWith("GET /catalog "))
-                        body = QByteArray("<title>Catalog</title><main><a href='/alpha'>Alpha item</a>"
+                        body = QByteArray("<title>Catalog</title><main><a href='https://'>Broken listing</a>"
+                               "<a href='/alpha'>Alpha item</a>"
                                "<a href='/beta'>Beta item</a><a href='/logout'>Log out</a>"
                                "<a href='https://invalid.example/'>Outside</a>")
                             + (signedIn ? "Account session</main>" : "Guest session</main>");
@@ -1497,7 +1499,8 @@ private slots:
             "        answer = 'New chat is separate.'\n"
             "    output.write_text(json.dumps(dict(answer=answer)))\n"
             "    sys.exit(0)\n"
-            "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
+            "live_search = any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv)\n"
+            "if live_search and 'assignments' not in schema['properties']:\n"
             "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
             "    sys.exit(0)\n"
             "if question.startswith(('Recover the catalog comparison at ', 'Compare independent fixture at ')):\n"
@@ -1588,6 +1591,7 @@ private slots:
             "    sys.exit(0)\n"
             "if input['question'] in ('Delegate a catalog comparison', 'Compare member prices'):\n"
             "    assert input['question'] != 'Delegate a catalog comparison', 'Auto already provided a plan'\n"
+            "    assert live_search and 'assignments' in schema['properties']\n"
             "    signed_in = input['question'] == 'Compare member prices'\n"
             "    home = input['page_url'].rsplit('/', 1)[0] + ('/member-catalog' if signed_in else '/catalog')\n"
             "    objective = 'Inspect member ' if signed_in else 'Inspect '\n"
@@ -1726,6 +1730,21 @@ private slots:
         QCOMPARE(activePage(), page);
         QTRY_COMPARE(page->property("title").toString(), QString("Start"));
         QTRY_VERIFY(!page->property("loading").toBool());
+        auto *find = item(window->contentItem(), "findField");
+        auto *matches = item(window->contentItem(), "findMatchCount");
+        QVERIFY(find && matches);
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(find->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_O); // Two occurrences in "Workflow start".
+        QTRY_COMPARE(matches->property("text").toString(), QString("1 of 2"));
+        QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+        QTRY_COMPARE(matches->property("text").toString(), QString("2 of 2"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(matches->property("text").toString(), QString("1 of 2"));
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_COMPARE(matches->property("text").toString(), QString("No matches"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find->isVisible());
         auto *companion = item(window->contentItem(), "companion");
         auto *prompt = item(window->contentItem(), "prompt");
         auto *includePage = item(window->contentItem(), "includePageContext");
@@ -1901,12 +1920,18 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Visible pages excluded."), 12000);
         includePage->setProperty("checked", true);
-        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
-        QTRY_VERIFY(!window->property("splitVisible").toBool());
+        const auto survivingTab = window->property("splitTabId").toInt();
+        QVERIFY(survivingTab >= 0);
         QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
         QTRY_COMPARE(window->property("tabCount").toInt(), 1);
+        QCOMPARE(window->property("activeTabId").toInt(), survivingTab);
+        QCOMPARE(window->property("splitTabId").toInt(), -1);
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(window->property("tabCount").toInt(), 2);
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
+        QTRY_VERIFY(window->property("splitVisible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
+        QTRY_VERIFY(!window->property("splitVisible").toBool());
 
         QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool());
         QVERIFY(QMetaObject::invokeMethod(companion, "attachPage", Q_ARG(QVariant, window->property("activeTabId"))));
@@ -1991,6 +2016,9 @@ private slots:
         QVERIFY(csvText.contains("\"Alpha\",\"79\"") && csvText.contains("\"Beta\",\"99\"")
                 && !csvText.contains("invalid.example"));
         QVERIFY(workspace.setDownloadFolder());
+        // Keep the table as the final reply in the chat restored below. The
+        // independent member-price task ends with a plain-text answer.
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
         prompt->setProperty("text", "Compare member prices");
         modePicker->setProperty("currentIndex", 4);
         QCOMPARE(modePicker->property("currentValue").toString(), QString("delegate"));
@@ -2916,6 +2944,10 @@ private slots:
                                                   {"text", "Recorded clearance is 42 mm."}}}}
         });
         QCOMPARE(chatHistory.saveQueue(queueChat, restartQueue, {}), queueChat);
+        // Model a restart without keeping all the old WebEngine renderers alive
+        // alongside their restored copies. Do not trigger another draft save.
+        delete window;
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         ChatHistory restoredChats(chatsPath, true);
         QVERIFY(restoredChats.select(queueChat));
         Workspace restoredWorkspace(dir.filePath("workspace.ini"));
@@ -3059,6 +3091,16 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(savedTableRow, "click"));
         auto *savedTableCard = item(restoredWindow->contentItem(), "libraryResultTable");
         QTRY_VERIFY(savedTableCard && savedTableCard->isVisible());
+        auto *openReportSources = item(savedTableCard, "openTableTabsButton");
+        QTRY_VERIFY(openReportSources && openReportSources->isVisible());
+        const auto beforeReportSources = restoredWindow->property("tabCount").toInt();
+        const auto previousReportTab = restoredWindow->property("activeTabId");
+        QVERIFY(QMetaObject::invokeMethod(openReportSources, "click"));
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), beforeReportSources + 1);
+        QVERIFY(!restoredWindow->property("libraryVisible").toBool());
+        QVERIFY(restoredWindow->property("activeOwner").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "closeTab", Q_ARG(QVariant, restoredWindow->property("activeIndex"))));
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "chooseTab", Q_ARG(QVariant, previousReportTab)));
 
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://skills"))));
         auto *restoredSkills = item(restoredWindow->contentItem(), "skillsPane");
@@ -3159,6 +3201,8 @@ private slots:
         auto *privatePermissions = item(privateWindow->contentItem(), "sitePermissionsList");
         QVERIFY(privatePermissions && !privatePermissions->isVisible());
         QCOMPARE(privatePermissions->property("count").toInt(), 0);
+        delete privateWindow;
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, permissionsAddress)));
         auto *permissionList = item(restoredWindow->contentItem(), "sitePermissionsList");
         QTRY_VERIFY(permissionList && permissionList->isVisible());
@@ -3251,7 +3295,7 @@ private slots:
                         body = "<!doctype html><html><body><p>CS-101 Midterm Exam 2026-05-14 09:00</p>"
                                "<button id='frame-btn' type='button'>View submission</button></body></html>";
                     } else {
-                        body = "<!doctype html><html><body>"
+                        body = "<!doctype html><html><head><title>Rich controls fixture</title></head><body>"
                                "<input id='max-price' type='number' aria-label='Max price'>"
                                "<input id='event-date' type='date' aria-label='Event date'>"
                                "<div id='notes' contenteditable='true' role='textbox' aria-label='Event notes' style='min-height:20px;min-width:80px'></div>"
@@ -3270,11 +3314,16 @@ private slots:
                 });
             }
         });
-        restoredWindow->setProperty("chatLayout", QStringLiteral("side"));
-        restoredWindow->setProperty("libraryVisible", false);
+        // The restored selection can still belong to a worker or another chat.
+        // Give the controls fixture a regular tab with its own navigation.
         const QUrl richUrl(QStringLiteral("http://127.0.0.1:%1/deals").arg(richSite.serverPort()));
-        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate",
-            Q_ARG(QVariant, QVariant(richUrl.toString()))));
+        QVariant richTab;
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openTab", Q_RETURN_ARG(QVariant, richTab),
+            Q_ARG(QVariant, QVariant(richUrl.toString())), Q_ARG(QVariant, QVariant(true)),
+            Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant("")), Q_ARG(QVariant, QVariant(false)),
+            Q_ARG(QVariant, QVariant(false)), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant(""))));
+        QVERIFY(richTab.toInt() > 0);
+        QCOMPARE(restoredWindow->property("activeTabId").toInt(), richTab.toInt());
         auto getRichPage = [restoredWindow]() -> QObject * {
             const QVariant value = restoredWindow->property("page");
             return value.canConvert<QJSValue>() ? value.value<QJSValue>().toQObject() : value.value<QObject *>();
@@ -3283,6 +3332,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             (richView = getRichPage())
                 && richView->property("url").toUrl() == richUrl
+                && richView->property("title").toString() == "Rich controls fixture"
                 && !richView->property("loading").toBool(),
             10000);
 
@@ -3302,11 +3352,11 @@ private slots:
         // Wait briefly for the same-origin iframe to finish loading and appear in pageAgentStep snapshot.
         QVariant snapVar;
         QVariantMap snap;
-        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+        QTRY_VERIFY2_WITH_TIMEOUT(([&]() {
             runRichJs(restoredWorkspace.pageScript(), &snapVar);
             snap = snapVar.toMap();
             return snap.value(QStringLiteral("text")).toString().contains(QStringLiteral("CS-101 Midterm Exam"));
-        })(), 5000);
+        })(), qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(snap).toJson(QJsonDocument::Compact))), 5000);
 
         const QString snapId = snap.value(QStringLiteral("id")).toString();
         const QVariantList richControls = snap.value(QStringLiteral("controls")).toList();
@@ -3399,6 +3449,13 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "resumeChat", Q_ARG(QVariant, QVariant(comparisonChat))));
         auto *companionTable = item(restoredCompanion, "companionResultTable");
         QVERIFY(companionTable);
+        // The two memory requests above have already added non-table replies.
+        // Expand the earlier comparison using the same control as the user.
+        QCOMPARE(restoredCompanion->property("chatId").toString(), comparisonChat);
+        QTRY_VERIFY(!companionTable->isVisible());
+        auto *toggleEarlierTableBtn = item(restoredCompanion, "toggleEarlierTableButton");
+        QTRY_VERIFY(toggleEarlierTableBtn && toggleEarlierTableBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(toggleEarlierTableBtn, "click"));
         QTRY_VERIFY(companionTable->isVisible());
         auto *colHeader = item(companionTable, "resultColumnHeader-1");
         QVERIFY(colHeader);
@@ -3498,19 +3555,15 @@ private slots:
                      .arg(sendBottom.y()).arg(restoredCompanion->height())));
         followupPrompt->setProperty("text", savedDraft);
 
-        // Verify stale comparison table collapses when a subsequent non-table turn arrives, and expands on demand.
-        const QVariantList prevConversation = restoredCompanion->property("conversation").toList();
-        QVariantList extendedConversation = prevConversation;
-        extendedConversation.append(QVariantMap{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("text"), QStringLiteral("Follow-up without table")}});
-        extendedConversation.append(QVariantMap{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("text"), QStringLiteral("Plain answer")}});
-        restoredCompanion->setProperty("conversation", extendedConversation);
+        // A collapsed table can be reopened without losing the saved edit.
+        QVERIFY(QMetaObject::invokeMethod(toggleEarlierTableBtn, "click"));
         QTRY_VERIFY(!companionTable->isVisible());
-        auto *toggleEarlierTableBtn = item(restoredCompanion, "toggleEarlierTableButton");
-        QTRY_VERIFY(toggleEarlierTableBtn && toggleEarlierTableBtn->isVisible());
         QVERIFY(QMetaObject::invokeMethod(toggleEarlierTableBtn, "click"));
         QTRY_VERIFY(companionTable->isVisible());
-        restoredCompanion->setProperty("earlierTableExpanded", false);
-        restoredCompanion->setProperty("conversation", prevConversation);
+        const auto reopenedTable = restoredEngine.newQObject(companionTable).property("table").toVariant().toMap();
+        const auto reopenedRows = reopenedTable.value("rows").toList();
+        QCOMPARE(reopenedRows.size(), 2);
+        QCOMPARE(reopenedRows.at(1).toMap().value("cells").toStringList(), (QStringList{"Beta", "105"}));
 
         // Verify live media capture indicator + one-click Stop button, tab mute toggle, and tab hover preview metadata.
         const int activeRichTabId = restoredWindow->property("activeTabId").toInt();

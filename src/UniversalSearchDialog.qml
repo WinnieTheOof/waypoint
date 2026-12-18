@@ -35,7 +35,7 @@ Dialog {
         { id: "privacy", title: qsTr("Privacy"), section: qsTr("Settings"), route: "waypoint://settings/privacy", keywords: "content blocker trackers cookies cache clear data", privateAllowed: true },
         { id: "downloads", title: qsTr("Downloads"), section: qsTr("Settings"), route: "waypoint://settings/downloads", keywords: "folder save files", privateAllowed: true },
         { id: "permissions", title: qsTr("Site permissions"), section: qsTr("Settings"), route: "waypoint://settings/site-permissions", keywords: "camera microphone location notifications", privateAllowed: false },
-        { id: "usage", title: qsTr("Codex usage"), section: qsTr("Settings"), route: "waypoint://settings/usage", keywords: "tokens usage", privateAllowed: false },
+        { id: "usage", title: qsTr("Token usage"), section: qsTr("Settings"), route: "waypoint://settings/usage", keywords: "tokens usage codex claude gemini antigravity agy", privateAllowed: false },
         { id: "skills", title: qsTr("Skills"), section: qsTr("Skills"), route: "waypoint://skills", keywords: "workflows templates", privateAllowed: false },
         { id: "memory", title: qsTr("Memory"), section: qsTr("Memory"), route: "waypoint://settings/memory", keywords: "notes facts preferences", privateAllowed: false },
         { id: "chats", title: qsTr("Chats"), section: qsTr("Chats"), route: "waypoint://chats", keywords: "conversations history", privateAllowed: false },
@@ -112,13 +112,15 @@ Dialog {
 
         // 1. Open Tabs
         if (tabsModel) {
-            const count = typeof tabsModel.count === "number" ? tabsModel.count : (Array.isArray(tabsModel) ? tabsModel.length : 0)
+            const count = typeof tabsModel.count === "number" ? tabsModel.count : (tabsModel.length || 0)
             let added = 0
             for (let i = 0; i < count && added < perCategoryLimit; i++) {
                 const row = typeof tabsModel.get === "function" ? tabsModel.get(i) : tabsModel[i]
                 if (!row || row.workerOrigin)
                     continue
                 const tabId = row.tabId !== undefined ? row.tabId : (row.id !== undefined ? row.id : i)
+                if (row.ownerChat && shell && !shell.canUseTab(tabId))
+                    continue
                 const liveView = shell && typeof shell.tabPage === "function" ? shell.tabPage(tabId) : null
                 const url = String(liveView?.url || row.url || row.initialUrl || row.page || "")
                 const title = String(liveView?.title || row.heading || row.title || url || qsTr("Tab"))

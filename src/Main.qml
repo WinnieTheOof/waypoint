@@ -313,6 +313,38 @@ ApplicationWindow {
         return openTab(address, true, null, "", false, false, null, owner)
     }
 
+    function openComparisonTabs(urls, owner) {
+        if (!urls || !urls.length)
+            return { opened: 0, message: "" }
+        const unique = []
+        const seen = {}
+        for (let i = 0; i < urls.length; i++) {
+            const raw = String(urls[i] || "").trim()
+            if (!raw || seen[raw] || !workspace.isWebUrl(raw))
+                continue
+            seen[raw] = true
+            unique.push(raw)
+        }
+        if (!unique.length)
+            return { opened: 0, message: "" }
+        let opened = 0
+        for (let i = 0; i < unique.length; i++) {
+            const id = openTab(unique[i], i === 0, null, "", false, false, null, owner)
+            if (id < 0)
+                break
+            opened++
+        }
+        let message
+        if (opened > 0) {
+            message = opened === unique.length
+                ? qsTr("Opened %n tab(s).", "", opened)
+                : qsTr("Opened %1 of %2 tabs (tab limit reached).").arg(opened).arg(unique.length)
+        } else {
+            message = qsTr("Could not open comparison tabs (tab limit reached).")
+        }
+        return { opened, message }
+    }
+
     function toggleWidePages() {
         chatLayout = chatLayout === "wide" ? "pages" : "wide"
     }
@@ -480,6 +512,7 @@ ApplicationWindow {
                 split: splitVisible && row.tabId === splitTabId,
                 pinned: Boolean(row.pinned),
                 audible: Boolean(view?.audible),
+                capturingMedia: Boolean(view?.capturingMedia),
                 worker: Boolean(row.workerOrigin),
                 initialized: Boolean(row.initialized)
             })
@@ -753,6 +786,7 @@ ApplicationWindow {
             const match = rawUrl.match(/^https?:\/\/([^\/?#]+)/i)
             host = match ? match[1] : rawUrl
         }
+        void lifecycleRevision
         const suspended = typeof tabLifecycle !== "undefined" && Boolean(tabLifecycle) && tabLifecycle.isSuspended(tabId)
         const capturingMic = Boolean(view?.capturingMic)
         const capturingCamera = Boolean(view?.capturingCamera)
@@ -890,7 +924,9 @@ ApplicationWindow {
         const row = tabs.get(index)
         if (!row)
             return
-        if (row.tabId === splitTabId)
+        // Preserve the other visible page when closing either side of a split.
+        const partner = row.tabId === activeTabId && splitVisible ? splitTabId : -1
+        if (row.tabId === splitTabId || row.tabId === activeTabId)
             splitTabId = -1
         const view = tabPage(row.tabId)
         if (view && workspace.isWebUrl(view.url))
@@ -907,7 +943,9 @@ ApplicationWindow {
         const previousIndex = activeIndex
         tabs.remove(index)
         activeIndex = Math.max(0, Math.min(tabs.count - 1, previousIndex - (index < previousIndex ? 1 : 0)))
-        if (selected) {
+        if (partner >= 0) {
+            chooseTab(partner)
+        } else if (selected) {
             const remaining = firstTabFor(owner)
             if (tabs.get(activeIndex)?.ownerChat !== owner) {
                 if (remaining >= 0)
@@ -1114,7 +1152,7 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: win.configuredShortcut("reload", "Ctrl+R"); enabled: win.page !== null; onActivated: win.page.reload() }
-    Shortcut { sequence: win.configuredShortcut("find", "Ctrl+F"); enabled: win.page !== null; onActivated: { findBar.visible = true; findField.forceActiveFocus() } }
+    Shortcut { sequence: win.configuredShortcut("find", "Ctrl+F"); enabled: win.page !== null; onActivated: findBar.open() }
     Shortcut { sequence: "Alt+Left"; enabled: win.page?.canGoBack ?? false; onActivated: win.page.goBack() }
     Shortcut { sequence: "Alt+Right"; enabled: win.page?.canGoForward ?? false; onActivated: win.page.goForward() }
     Shortcut { sequence: win.configuredShortcut("bookmark", "Ctrl+D"); enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
@@ -1148,7 +1186,10 @@ ApplicationWindow {
             } else if (kind === "skill") {
                 win.useSkill(payload)
             } else if (kind === "route") {
-                win.navigate(payload.route)
+                if (payload.route === "waypoint://settings")
+                    win.openSettings(payload.id)
+                else
+                    win.navigate(payload.route)
             }
         }
     }
@@ -1495,23 +1536,11 @@ ApplicationWindow {
                 }
             }
 
-            RowLayout {
+            FindBar {
                 id: findBar
-                visible: false
+                page: win.page
                 Layout.fillWidth: true
                 Layout.margins: 7
-                TextField {
-                    id: findField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Find on page")
-                    onTextEdited: win.page?.findText(text)
-                    onAccepted: win.page?.findText(text)
-                }
-                ToolButton {
-                    text: "×"
-                    Accessible.name: qsTr("Close find")
-                    onClicked: { win.page?.findText(""); findBar.visible = false }
-                }
             }
 
             Item {
@@ -1627,7 +1656,7 @@ ApplicationWindow {
                                 { label: qsTr("Chats"), key: "chats" },
                                 { label: qsTr("Site permissions"), key: "permissions" },
                                 { label: qsTr("Memory"), key: "memory" },
-                                { label: qsTr("Codex usage"), key: "usage" }
+                                { label: qsTr("Token usage"), key: "usage" }
                             ])
                             textRole: "label"
                             valueRole: "key"
@@ -1896,6 +1925,7 @@ ApplicationWindow {
                         persistable: !win.privateWindow && win.libraryMode === "reports" && Boolean(win.selectedReport?.date)
                         table: win.selectedReport?.table || null
                         onExportStatus: message => win.browserStatus = message
+                        onOpenUrls: urls => win.browserStatus = win.openComparisonTabs(urls, "").message
                         onTableEdited: updatedTable => {
                             if (!win.selectedReport)
                                 return

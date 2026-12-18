@@ -431,35 +431,10 @@ Rectangle {
     }
 
     function openComparisonTabs(urls) {
-        if (!urls || !urls.length)
-            return 0
-        const unique = []
-        const seen = {}
-        for (let i = 0; i < urls.length; i++) {
-            const raw = String(urls[i] || "").trim()
-            if (!raw || seen[raw] || !workspace.isWebUrl(raw))
-                continue
-            seen[raw] = true
-            unique.push(raw)
-        }
-        if (!unique.length)
-            return 0
-        const owner = shell.chatLayout !== "side" ? chatId : ""
-        let opened = 0
-        for (let i = 0; i < unique.length; i++) {
-            const id = shell.openTab(unique[i], i === 0, null, "", false, false, null, owner)
-            if (id < 0)
-                break
-            opened++
-        }
-        if (opened > 0) {
-            status = opened === unique.length
-                ? qsTr("Opened %n tab(s).", "", opened)
-                : qsTr("Opened %1 of %2 tabs (tab limit reached).").arg(opened).arg(unique.length)
-        } else {
-            status = qsTr("Could not open comparison tabs (tab limit reached).")
-        }
-        return opened
+        const result = shell.openComparisonTabs(urls, shell.chatLayout !== "side" ? chatId : "")
+        if (result.message)
+            status = result.message
+        return result.opened
     }
 
     function previousTurns() {
@@ -1202,7 +1177,7 @@ Rectangle {
             }
             break
         default:
-            stopWith(qsTr("Codex did not choose a workflow. Try again or select a mode."))
+            stopWith(qsTr("The companion could not choose a workflow. Try again or select a mode."))
         }
         return true
     }

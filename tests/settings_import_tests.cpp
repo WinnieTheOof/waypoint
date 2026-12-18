@@ -232,6 +232,11 @@ private slots:
         QVERIFY(!settings.setShortcut(QStringLiteral("reload"), QStringLiteral("Ctrl+")));
         QVERIFY(!settings.shortcutError().isEmpty());
 
+        QVERIFY(settings.setShortcut(QStringLiteral("reload"), QStringLiteral("+")));
+        QCOMPARE(settings.shortcut(QStringLiteral("reload")), QStringLiteral("+"));
+        BrowserSettings withPlusShortcut(dir.path(), false);
+        QCOMPARE(withPlusShortcut.shortcut(QStringLiteral("reload")), QStringLiteral("+"));
+
         QVERIFY(!settings.setShortcut(QStringLiteral("nonexistentAction"), QStringLiteral("Ctrl+P")));
         QVERIFY(!settings.shortcutError().isEmpty());
 
@@ -323,9 +328,12 @@ private slots:
         QVERIFY(!privacyHits.isEmpty());
         QCOMPARE(privacyHits.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("privacy"));
 
-        const QVariantList usageHits = settings.searchSettings(QStringLiteral("codex token"));
-        QVERIFY(!usageHits.isEmpty());
-        QCOMPARE(usageHits.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("usage"));
+        for (const QString &provider : QStringList{"codex", "claude", "gemini", "antigravity", "agy"}) {
+            const QVariantList usageHits = settings.searchSettings(provider + QStringLiteral(" token"));
+            QVERIFY2(!usageHits.isEmpty(), qPrintable(provider));
+            QCOMPARE(usageHits.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("usage"));
+            QCOMPARE(usageHits.first().toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Token usage"));
+        }
 
         QVERIFY(settings.searchSettings(QStringLiteral("zzzz-no-match-999")).isEmpty());
     }

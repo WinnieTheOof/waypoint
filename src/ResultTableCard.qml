@@ -24,19 +24,25 @@ ColumnLayout {
         const indexed = rawRows.map((row, idx) => ({ row: row, sourceIndex: idx }))
         if (sortColumn < 0 || sortColumn >= columns.length)
             return indexed
-        const col = sortColumn
+        const keys = indexed.map(entry => {
+            const text = String(entry.row?.cells?.[sortColumn] ?? "").trim()
+            return { text, metric: parseMetric(text) }
+        })
         const dir = sortDescending ? -1 : 1
-        return indexed.slice().sort((a, b) => {
-            const av = String(a?.row?.cells?.[col] ?? "").trim()
-            const bv = String(b?.row?.cells?.[col] ?? "").trim()
-            const an = parseMetric(av)
-            const bn = parseMetric(bv)
-            if (an !== null && bn !== null)
-                return (an - bn) * dir
-            return av.localeCompare(bv) * dir
+        return indexed.sort((a, b) => {
+            const left = keys[a.sourceIndex]
+            const right = keys[b.sourceIndex]
+            if (!left.text || !right.text)
+                return Number(!left.text) - Number(!right.text)
+            if (left.metric !== null && right.metric !== null)
+                return (left.metric - right.metric) * dir
+            if (left.metric !== null || right.metric !== null)
+                return (Number(left.metric === null) - Number(right.metric === null)) * dir
+            return left.text.localeCompare(right.text) * dir
         })
     }
     readonly property var rows: sortedEntries.map(entry => entry.row)
+    readonly property var csvTable: Object.assign({}, activeTable, { rows })
     readonly property bool hasSources: activeTable?.hasSources ?? false
     readonly property var sourceUrls: {
         const urls = []
@@ -212,13 +218,13 @@ ColumnLayout {
                 }
                 MenuItem {
                     text: qsTr("Copy CSV")
-                    onTriggered: workspace.copy(workspace.tableCsv(card.activeTable))
+                    onTriggered: workspace.copy(workspace.tableCsv(card.csvTable))
                 }
                 MenuItem {
                     objectName: "exportResultCsv"
                     text: qsTr("Export CSV")
                     onTriggered: {
-                        const path = workspace.exportTable(card.activeTable)
+                        const path = workspace.exportTable(card.csvTable)
                         card.exportStatus(path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the table."))
                     }
                 }
@@ -398,7 +404,7 @@ ColumnLayout {
                                         ToolTip.visible: hovered
                                         ToolTip.delay: 250
                                         ToolTip.text: tableRow.rowUrl
-                                        onClicked: card.shell.openCompanionPage(tableRow.rowUrl)
+                                        onClicked: card.openUrls([tableRow.rowUrl])
                                     }
                                 }
                                 TextField {
@@ -425,7 +431,7 @@ ColumnLayout {
                             ToolTip.visible: hovered && enabled
                             ToolTip.delay: 250
                             ToolTip.text: tableRow.rowUrl
-                            onClicked: card.shell.openCompanionPage(tableRow.rowUrl)
+                            onClicked: card.openUrls([tableRow.rowUrl])
                         }
                     }
                     Rectangle {

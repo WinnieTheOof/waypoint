@@ -1,4 +1,4 @@
-// Waypoint browser and Codex companion.
+// Waypoint browser and AI companion.
 
 #include <QGuiApplication>
 #include <QCommandLineParser>
@@ -48,7 +48,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationVersion("0.11.2");
 
     QCommandLineParser arguments;
-    arguments.setApplicationDescription("Waypoint web browser and Codex companion");
+    arguments.setApplicationDescription("Waypoint web browser and AI companion");
     arguments.addHelpOption();
     arguments.addVersionOption();
     const QCommandLineOption privateOption("private", "Open without saving browser history or session.");
