@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import vm from "node:vm";
+import "./page_links.mjs";
 
 class Element {
     events = {};

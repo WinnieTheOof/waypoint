@@ -135,7 +135,12 @@ function pageAgentStep(action, snapshotId) {
             if (element.matches("a[href]") && !/^https?:/.test(element.href))
                 return null;
             if (element.matches("a[href]")) {
-                const url = new URL(element.href);
+                let url;
+                try {
+                    url = new URL(element.href);
+                } catch {
+                    return null;
+                }
                 url.username = url.password = url.search = url.hash = "";
                 return { kind: "click", label, link: url.href.slice(0, 300), reviewRequired };
             }
