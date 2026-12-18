@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-18 — Codex — macOS planning on `dev/browser-usability-fixes`
+
+- `d16e9f0` added the [macOS roadmap](docs/macos-roadmap.md) and linked it from the README and feature matrix. Proposed Apple silicon first, a shared Qt UI, Finder launch as the first milestone and direct distribution. No platform support has shipped.
+- `git diff --cached --check` passed. A Python link check verified all 20 local links across those three files. Documentation only, so no build or runtime tests were run. Live AI checks and security review are deferred at the owner's request.
+- Keep Linux as the focus. When porting starts, separate both file pickers from the Linux portal and make DBus Linux-specific in CMake. Preserve the existing Linux portal and WebEngine tests.
+
 ### 2026-12-18 — Codex — Browser usability and comparison results
 
 - Fast-forwarded the previous feature branch and local main. Created `dev/browser-usability-fixes` from `origin/main` at `da7c1b1`. Kept the existing stash.
