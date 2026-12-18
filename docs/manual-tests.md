@@ -119,6 +119,21 @@ A living manual test suite and pass tracker for verifying Waypoint end-to-end on
 
 ---
 
+### 8. Everyday browser controls
+
+1. Open a page with several occurrences of the same word. Press **Ctrl+F**, enter that word, and verify that **Enter** and **Shift+Enter** cycle in opposite directions and update the match count. Search for a missing word and check for **No matches**. Press **Esc** and verify that the page receives keyboard input.
+2. Open two more tabs and split the view. Close the active side. The other page should fill the window. Reopen the closed tab with **Ctrl+Shift+T** and confirm that one press of **Ctrl+Shift+S** splits the view again.
+3. Press **Ctrl+K**, search for keyboard shortcuts and select the result. Enter a shortcut that is already assigned, select **Apply**, and check that the rejected entry remains available for correction. Repeat with an invalid homepage and a custom search URL missing `%s`.
+4. During a silent screen share, switch tabs and wait past the configured idle timeout. Verify that sharing continues. Set **Never suspend background tabs** and confirm that previously suspended tabs wake up.
+
+### 9. Saved comparison results
+
+1. Save a comparison with several source links, including a repeated link, then open it in **Library → Reports**.
+2. Sort a column in each direction and check that copied and exported CSV rows follow the order on screen. Check that empty cells sort last. Select the heading a third time to restore the original order.
+3. Open an individual source, then return to the report and choose **Open tabs**. Verify that each distinct source opens once in regular tabs and the first one gets focus.
+
+---
+
 ## Test Run Log
 
 | Date | Branch / Commit | Machine / OS | Provider / Model | Test | Result | Notes |
@@ -130,3 +145,4 @@ A living manual test suite and pass tracker for verifying Waypoint end-to-end on
 | 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 5. Headphones 3-tab parallel delegation | **Partial (1/3 workers succeeded)** | Spawned all 3 tabs cleanly; Apple AirPods Max (USB-C) succeeded (`386.2 g`, `20 h`, USB-C lossless audio from `apple.com/airpods-max/specs/`); Sony WH-1000XM5 and Bose QuietComfort Ultra workers failed with `"The worker's page did not respond."` (follow-up needed: worker resilience/fallback on heavy or bot-gated OEM product pages + richer comparison/review write-up). |
 | 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 6. Citation / fact verification on live source | **Passed** | Opened Wikipedia and caught all 3 deliberate inaccuracies (`2017` not `2018`, `Google` not `OpenAI`, no recurrence / self-attention instead of recurrent attention). |
 | 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 7. Meetings audio capture & offline transcription | **Passed** | Captured audio from phone and transcribed locally with `whisper.cpp`. |
+| 2026-12-18 | `dev/browser-usability-fixes` | Linux desktop | Any | 8–9. Browser controls and saved comparisons | Pending | Added for the next desktop pass. Check live sharing and narrow-window layouts. |

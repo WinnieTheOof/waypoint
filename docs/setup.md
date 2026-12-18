@@ -1,32 +1,31 @@
 # Waypoint on Linux
 
-You need a C++17 compiler, CMake, Qt 6.9 or newer with Qt Quick and Qt WebEngine, and the Codex CLI. On Arch and Omarchy the Qt packages are `qt6-base`, `qt6-declarative`, `qt6-svg`, and `qt6-webengine`.
+Build Waypoint on Linux with a C++17 compiler, CMake, and Qt 6.9 or newer. On Arch and Omarchy, install `base-devel`, `cmake`, `qt6-base`, `qt6-declarative`, `qt6-svg`, and `qt6-webengine`. From the repository root, run the following commands to install the browser for your user account.
 
 ```sh
-cd ~/Work/waypoint
 bin/build
 cmake --install build --prefix ~/.local
-codex login status
+~/.local/bin/waypoint
 ```
 
-Open **Waypoint** from the app launcher, or run `~/.local/bin/waypoint`. Use `codex login` if you need to sign in with ChatGPT. Waypoint invokes the installed CLI for model requests. The browser has its own profile, so sign into sites inside Waypoint if needed.
+You can also open **Waypoint** from the app launcher. On first launch, dismiss the provider picker to browse, or select a CLI for the companion. Install and sign in to that CLI separately and make sure it is on your desktop session’s `PATH`. **Re-check CLIs** checks which programs are installed. For Codex, run `codex login` and verify with `codex login status`. Waypoint has its own browser profile, so sign into websites inside Waypoint as needed.
 
-Use `waypoint --profile work` for a separate local profile, or `waypoint --private` for an off-the-record browser window. Private sessions keep web cookies and site data in memory and skip local browsing history and session restore. Sending a task still shares the chosen context with Codex.
+Use `waypoint --profile work` for a separate local profile, or `waypoint --private` for an off-the-record browser window. Private sessions keep web cookies and site data in memory and skip local browsing history and session restore. Sending a task still shares the chosen context with your selected provider.
 
 When a page asks for a permission, Waypoint shows the site and the capability. For permissions that support saved decisions, select **Remember for this site** before allowing or blocking. Open **Library → Site permissions** and choose **Ask again** to clear a decision for future requests. Private windows ask without saving decisions, and delegated workers are denied site permission requests.
 
 ## Work with the companion
 
-Describe the outcome and press **Enter** or **Send**. In the default **Auto** mode, Codex can answer from your context, propose a page action, research the public web, or draft a plan for parallel workers. Review browser actions and worker plans before they start. Use the mode picker to choose a workflow yourself. **Shift+Enter** adds a new line in the composer.
+Describe the outcome and press **Enter** or **Send**. In the default **Auto** mode, the companion can answer from your context, propose a page action, research the public web, or draft a plan for parallel workers. Review browser actions and worker plans before they start. Use the mode picker to choose a workflow yourself. **Shift+Enter** adds a new line in the composer.
 
 - **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.
 - Use **Companion menu → Switch companion** to create or choose a named set of instructions, set a custom badge/color avatar, and attach local reference files or folders for that companion. **Attach sources** adds page excerpts from open tabs to a question or research synthesis. The delegated workers read their assigned pages separately.
-- Choose **Model** next to **Permissions** in the composer (or visit `waypoint://settings/models`) to pick a Codex model and reasoning effort for the current chat or as the profile default. Private windows keep model choices only for that session.
+- Choose **Model** next to **Permissions** in the composer (or visit `waypoint://settings/models`) to pick a model and, where supported, reasoning effort for the current chat or as the profile default. Private windows keep model choices only for that session.
 - Type `@` and part of a tab or saved chat title in the companion composer. Use **↑** and **↓** to select a result, then **Enter** to attach an excerpt. **Esc** dismisses the picker. Tab mentions leave your current page open, and chat mentions use recent exchanges from the selected chat.
 - **Auto**, **Ask**, **Research**, and **Delegate across tabs** include an excerpt of the visible browser page by default in regular profiles. In split view the same control includes both visible pages. Clear **Include the visible page** or **Include both visible pages** to send only the sources you attach. Private windows start with this control cleared. Choosing **Operate** explicitly gives the companion access to its starting page. It can inspect additional tabs you approve.
 - To send a passage, select it in the page, open **Attach sources**, choose the tab, and click **Attach selected text**. Clear the visible-page control to use the selected passage as its page context.
 - In **Attach sources**, choose **Choose files…** or drop UTF-8 text, HTML, RTF, code/config files, and PDFs onto the drop area. The chooser uses the Linux desktop portal. Waypoint includes the filename and up to 4,000 characters from each document when you send the message. PDF extraction uses `pdftotext` from Poppler (`poppler` on Arch and `poppler-utils` on Debian). It reads the first 12 pages of PDFs up to 32 MB. Attach text-based PDFs for this workflow. Local folders can also be attached as per-companion reference files (up to 12 readable text/code files and 12,000 characters).
-- **Delegate across tabs** asks Codex to split a goal into two or three assignments. Review the starting addresses and select **Start workers**. Each worker opens a separate tab, reads up to three live pages on its approved site, and sends findings to a final comparison turn. Workers can request approval to use a search field, dropdown, button, or scroll. They use a temporary guest profile by default. Choose **Use this profile’s site sign-ins** in the plan review to let this run read pages using your existing browser session. Select a worker in the companion to see its tab. This runs multiple Codex turns and uses the signed-in account’s allowance.
+- **Delegate across tabs** asks the companion to split a goal into two or three assignments. Review the starting addresses and select **Start workers**. Each worker opens a separate tab, reads up to three live pages on its approved site, and sends findings to a final comparison turn. Workers can request approval to use a search field, dropdown, button, or scroll. They use a temporary guest profile by default. Choose **Use this profile’s site sign-ins** in the plan review to let this run read pages using your existing browser session. Select a worker in the companion to see its tab. This makes multiple requests against the signed-in provider account’s allowance.
 - **Research** searches for first-party and independent sources in parallel, then combines what they found. It uses live public search. Visible-page text is included during final synthesis with the research reports.
 - **Save report** adds the result to **Library → Reports**. Use **Export result to Downloads** in the companion menu for a Markdown file. The library also holds local bookmarks, browsing history, and recent tasks. In **Task history**, open a run to review the request and outcome or load its instructions to run again. Private windows skip task recording.
 
@@ -38,11 +37,11 @@ Open **Permissions** next to **Attach sources**. Choose **Ask**, **Allow**, or *
 
 To let workers use a catalog’s search and filters, choose **Allow** for typing, dropdowns, and clicking before selecting **Start workers**. Workers follow links on their reviewed starting sites by default. Automatic page opens and tab switches use sites you named or already approved. Cross-site links, recognized sensitive controls, and POST form submissions require review. The trace labels steps that ran automatically.
 
-## See Codex token usage
+## See token usage
 
-Open **Library → Codex usage** or visit `waypoint://settings/usage`. The view shows input, cached input, output, and model calls for the last 7 or 30 days. It groups calls by chat, page actions, delegated browsing, public research, routines, and meeting notes.
+Open **Library → Token usage** or visit `waypoint://settings/usage`. The view shows input, cached input, output, and model calls for the last 7 or 30 days. It groups calls by provider and by activity, including chat, page actions, delegated browsing, public research, routines, and meeting notes.
 
-Choose **This chat’s usage** in the companion menu to see the selected conversation’s counts. A delegated plan, its workers, and its final report can each contribute calls. Waypoint reads the counts reported by Codex and stores them locally. Logging starts with this version, and private windows skip it. The provider’s account view manages plan balances and rate limits. [Codex usage events](https://learn.chatgpt.com/docs/non-interactive-mode#make-output-machine-readable)
+Choose **This chat’s usage** in the companion menu to see the selected conversation’s counts. A delegated plan, its workers, and its final report can each contribute calls. Waypoint stores the counts reported by each provider locally. Private windows skip usage logging. The provider’s account view manages plan balances and rate limits. [Codex usage events](https://learn.chatgpt.com/docs/non-interactive-mode#make-output-machine-readable)
 
 ## Save memory and skills
 
@@ -56,13 +55,13 @@ Open **Library → Skills** or go to `waypoint://skills` to write a reusable pro
 
 Ask for a table when you want to compare items, prices, or specifications. A structured result appears below the reply. Choose **Chart** for columns with numeric values and **Table** to return to the exact values. If a conversation has several tables, use the result selector to reopen an earlier one.
 
-Use **Open** on a row to visit its source. In delegated results, row links are limited to pages the workers actually visited. Open the table’s **⋯** menu for **Copy CSV** or **Export CSV**. **Save report** keeps the table with the reply in **Library → Reports**, and the existing Markdown and PDF exports include it.
+Use **Open** on a row to visit its source, or **Open tabs** to open each distinct source once. In Library reports these links open in regular tabs. In delegated results, row links are limited to pages the workers actually visited. Select a column heading to sort, reverse the order, or restore the original order. **Copy CSV** and **Export CSV** in the **⋯** menu use the displayed order. **Save report** keeps the table with the reply in **Library → Reports**, and the existing Markdown and PDF exports include it.
 
 ## Pause and resume delegated work
 
 Once Waypoint returns a delegated plan, **Tasks** in the toolbar shows its assignments and saved findings. Use **Pause workers** in the companion to stop the run and keep its progress. After reopening Waypoint, choose the saved plan under **Tasks**, then **Review saved plan** and **Start workers**. You can also review a saved plan directly from the conversation.
 
-Before starting or resuming workers, use **Edit plan** to change the overview, starting pages, or objectives. You can also choose **Revise with Codex**, describe the change, and review the revised assignments before selecting **Start workers**. Changing an objective or starting page restarts that worker. Renaming a worker keeps its existing findings. If you want workers to use your site sign-ins, enable that option again after revising the plan.
+Before starting or resuming workers, use **Edit plan** to change the overview, starting pages, or objectives. You can also choose **Revise plan with AI**, describe the change, and review the revised assignments before selecting **Start workers**. Changing an objective or starting page restarts that worker. Renaming a worker keeps its existing findings. If you want workers to use your site sign-ins, enable that option again after revising the plan.
 
 Use **New chat** while a delegated job is active to start a separate job. Each chat can have one active delegated run. **Tasks** shows all active runs and marks plans that need review. Use **Open run** to return to its conversation or **Pause run** to pause just that job. Results appear in the chats that started them. Closing Waypoint pauses active jobs and keeps the progress saved so far.
 
@@ -88,7 +87,7 @@ Open **Library → Chats** or press **Ctrl+Shift+J**. Search titles, messages an
 
 Open **Settings** in the toolbar, press **Ctrl+,**, or visit `waypoint://settings` to search across all settings, choose a search engine (DuckDuckGo, Google, Kagi, Bing, Startpage, or a custom `%s` URL template), configure startup behavior and homepage, customize keyboard shortcuts, or import bookmarks and history from Chrome, Chromium, Brave, Vivaldi, Edge, Firefox, Netscape HTML, or JSON files (`waypoint://settings/import`).
 
-Open **waypoint://settings/providers** (shown automatically on first launch of a fresh regular profile) or click the provider/model button in the companion composer (`waypoint://settings/models`) to choose between **OpenAI Codex** (`codex`), **Claude Code** (`claude`), and **Gemini CLI** (`gemini`), select profile-default or per-chat models, and set reasoning effort where supported. Each provider keeps separate model defaults, token usage attribution, and chat tags, strips cross-provider API key environment variables, never falls back silently to another provider, and asks before sharing an earlier chat’s context with a different provider. Direct HTTP API adapters remain on the roadmap.
+Open **waypoint://settings/providers** (shown automatically on first launch of a fresh regular profile) or click the provider/model button in the companion composer (`waypoint://settings/models`) to choose between **OpenAI Codex** (`codex`), **Claude Code** (`claude`), **Gemini CLI** (`gemini`), and **Google Antigravity CLI** (`agy`), select profile-default or per-chat models, and set reasoning effort where supported. Each provider keeps separate model defaults, token usage attribution, and chat tags, strips cross-provider API key environment variables, never falls back silently to another provider, and asks before sharing an earlier chat’s context with a different provider. Direct HTTP API adapters remain on the roadmap.
 
 Open **Library → Privacy** or visit `waypoint://settings/privacy` to toggle built-in ad/tracker request blocking and cosmetic element hiding, manage allowlisted hosts, add custom rules, import local EasyList filter lists, inspect profile storage usage, clear browsing data (HTTP cache, cookies, history, site permissions, and download history), run an allowlisted local profile reset, or export a redacted support log (automatically stripping URL queries, user info, home paths, tokens, cookies, messages, and memories).
 
@@ -112,11 +111,13 @@ Open **Library → Routines → New routine**, or choose **Schedule as research*
 
 Open **Library → Meetings** to record or import audio. Choose the microphone, desktop output, or both, and start recording. Waypoint places a recording indicator in the tab strip while capture is active. You can pause, resume, stop and save, or discard the recording. Recognized Meet, Zoom and Teams pages offer a recording setup button.
 
-Use **Transcribe** to convert the recording locally with whisper.cpp. Choose automatic language detection or Finnish, English, or Swedish, and enter names or technical terms if helpful. For recordings with both microphone and desktop audio, the transcript can label utterances by source. **Make notes** sends transcript text to Codex for a summary, decisions, and action items. The raw audio remains local. The **Attach transcript** button makes an excerpt available in a companion request, and the companion menu’s **Dictate** action puts locally transcribed microphone speech into the draft.
+Use **Transcribe** to convert the recording locally with whisper.cpp. Choose automatic language detection or Finnish, English, or Swedish, and enter names or technical terms if helpful. For recordings with both microphone and desktop audio, the transcript can label utterances by source. **Make notes** sends transcript text to the selected provider for a summary, decisions, and action items. The raw audio remains local. The **Attach transcript** button makes an excerpt available in a companion request, and the companion menu’s **Dictate** action puts locally transcribed microphone speech into the draft.
 
 **Speech settings** accepts the path to a whisper.cpp GGML model. Waypoint checks for `whisper-cli` on PATH and also recognizes an app-local engine and model at `${XDG_DATA_HOME:-~/.local/share}/waypoint/speech/whisper-cli` and `${XDG_DATA_HOME:-~/.local/share}/waypoint/speech/model.bin`. Audio capture uses FFmpeg and the PipeWire PulseAudio interface, with `pactl` for source selection. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [FFmpeg input devices](https://ffmpeg.org/ffmpeg-devices.html)
 
 Meeting audio, transcripts, and notes are stored in the Waypoint profile. Use **Meeting options → Delete meeting** to remove those files and the meeting’s linked report. Separately copied or exported material is independent of the meeting entry.
+
+## Keyboard shortcuts and tabs
 
 | Shortcut | Action |
 | --- | --- |
@@ -125,7 +126,9 @@ Meeting audio, transcripts, and notes are stored in the Waypoint profile. Use **
 | Ctrl+Shift+T | Reopen closed tab |
 | Ctrl+Tab | Next tab |
 | Ctrl+R | Reload |
-| Ctrl+F | Find in page |
+| Ctrl+F | Find in page and show match count |
+| Enter / Shift+Enter in Find | Next or previous match |
+| Esc in Find | Close Find and return focus to the page |
 | Ctrl+D | Toggle bookmark |
 | Ctrl+J | Show or hide companion |
 | Ctrl+K | Universal search |
@@ -137,7 +140,7 @@ Meeting audio, transcripts, and notes are stored in the Waypoint profile. Use **
 | Ctrl+E | Show or hide the current chat’s pages |
 | Ctrl+Shift+E | Widen the current chat’s pages |
 
-Delegated workers follow links on the approved origin. Both **Operate** and delegated workers can use standard browser controls according to **Permissions**. Embedded frames, some custom widgets, and protected inputs may require manual interaction. Operate supports up to 12 steps per task.
+Delegated workers follow links on the approved origin. Both **Operate** and delegated workers can use standard browser controls according to **Permissions**. Embedded frames, some custom widgets, and protected inputs may require manual interaction. Operate supports up to 30 steps per task.
 
 Right-click a tab or open **Tab options** to pin, unpin, or move a tab. Pinned pages stay at the start of the strip. Waypoint saves the order and pins in the profile and restores them on launch. **Ctrl+Shift+T** restores the last closed tab with its pin.
 

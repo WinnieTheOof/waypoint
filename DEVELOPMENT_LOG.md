@@ -2,15 +2,26 @@
 
 This log tracks recent handoffs, verification results, open PR state, and the next concrete tasks so another agent (Codex, Antigravity, or a human contributor) can pick up seamlessly. See `docs/feature-matrix.md` for the full Strawberry parity checklist and `AGENTS.md` for build, test, and coordination rules.
 
-## Current Repository Baseline (2026-12-17)
+## Current Repository Baseline (2026-12-18)
 
-- **Default branch (`origin/main`)**: `aaa4bb6` (includes merged PRs `#1`, `#3`, `#4`, `#5`, `#6`, `#7`, `#8`, `#9`, `#10`, `#11`, and `#12`).
+- **Default branch (`origin/main`)**: `da7c1b1` (includes PR #13 and the delegated worker update).
 - **Open docs PR**: **PR #2** (`docs/provider-neutral-agent-roadmap`, `e27b840`, superseded by PR #3).
 - **Preserved local stash**: `stash@{0}` exists locally — do not drop it.
 
 ---
 
 ## Handoff Entries
+
+### 2026-12-18 — Codex — Browser usability and comparison results
+
+- Fast-forwarded the previous feature branch and local main. Created `dev/browser-usability-fixes` from `origin/main` at `da7c1b1`. Kept the existing stash.
+- `41c95b9` fixed malformed links aborting both page readers in `src/research-page.js` and `chromium/page-agent.js`. Reproduced both failures with `node tests/page_links.mjs`, which now passes. `node --check tests/chromium_workflow.mjs` passed. The full legacy bridge workflow was not run because the build container lacks Node.
+- `b2bb6cc` added `FindBar.qml`, fixed split closure and media suspension in `Main.qml`, `BrowserTab.qml` and `tablifecycle.cpp`, and updated shared source opening, mixed sorting and displayed-order CSV in `AgentPane.qml` and `ResultTableCard.qml`. Improved settings validation, provider labels and Ctrl+K results. Added offscreen UI and Linux WebEngine regression tests.
+- Configured with `docker exec waypoint-build cmake -S /src -B /home/builder/build -G Ninja`. Built with `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` to fit the 2 GB Linux VM. `docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-failure -R 'browser_polish_tests|settings_import_tests'` passed 2/2. A later Qt list handling failure in the new search test was fixed and verified with `docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-failure -R '^browser_polish_tests$'`.
+- Initial full runs passed 10/11 suites. Corrected the Hyprland mock race, search-enabled planning responses and earlier-table expectations in `tests/waypoint_tests.cpp`. Gave the iframe fixture a fresh regular tab and released obsolete windows during simulated restarts after intermittent renderer timeouts and evidence of memory pressure.
+- The first complete run passed 11/11 suites in 71.94 seconds. A repeat exposed a delayed scroll callback accessing a closed companion. `ac61ccd` guards the scroll target and coalesces queued updates in `src/AgentPane.qml`.
+- Rebuilt with `docker exec waypoint-build cmake --build /home/builder/build --parallel 1`. Then `docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-failure` passed 11/11 suites in 71.48 seconds and `docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-failure -R '^waypoint_tests$'` passed again in 57.68 seconds. The container OOM kill count held steady. Two individual tests skipped PDF extraction (Poppler missing) and opt-in live Antigravity requests.
+- Updated the README, setup instructions, feature matrix and manual tests. Next run desktop cases 8–9 in `docs/manual-tests.md`, especially live screen sharing and narrow-window layouts. Native desktop rendering and live provider calls remain unverified.
 
 ### 2026-12-18 13:30 UTC+2 — Antigravity (Gemini) — Live progress UX, comparison table polish, pinned composer, autonomous browsing, Wikipedia load-timeout fix, and fast `agy` teardown
 - **Branch**: `dev/antigravity-cli-provider` (uncommitted local edits on top of `39e4192`, pending user confirmation to commit & push).
