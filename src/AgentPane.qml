@@ -2383,11 +2383,12 @@ Rectangle {
                     }
                 }
             }
-            onContentHeightChanged: Qt.callLater(() => {
-                const flickable = transcriptScroll.contentItem
+            function scrollToLatestReply() {
+                const flickable = transcriptScroll?.contentItem
                 if (flickable)
                     flickable.contentY = Math.max(0, transcriptScroll.contentHeight - transcriptScroll.availableHeight)
-            })
+            }
+            onContentHeightChanged: Qt.callLater(transcriptScroll.scrollToLatestReply)
         }
 
         Rectangle {
