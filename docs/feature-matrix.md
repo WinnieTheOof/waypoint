@@ -6,6 +6,8 @@ Survey date: December 10, 2026. See the [official source register](official-sour
 
 Waypoint is now a standalone Linux app that embeds Chromium through Qt WebEngine. The older extension descriptions below record the prior prototype and research decisions. This table describes the native application.
 
+The [macOS roadmap](macos-roadmap.md) tracks the proposed port and its release checks. The implementation status below applies to Linux. No macOS build has been verified.
+
 | Surface | Native status |
 | --- | --- |
 | Browser | **Implemented**. Tab strip, two-tab split view, navigation and in-page find with match counts and forward/backward controls, HTTP(S) URL/search bar, bookmark and history library, closed-tab reopening, session restore, named local profiles, off-the-record window, download confirmation and basic site permission prompts. |

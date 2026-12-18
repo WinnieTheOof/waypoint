@@ -2,6 +2,8 @@
 
 Waypoint is a Linux browser built with Qt Quick and Qt WebEngine. Group and pin tabs, compare pages side by side, and keep work and personal browsing in separate profiles.
 
+macOS support is [planned](docs/macos-roadmap.md). Linux is the current supported platform.
+
 An optional AI companion can answer questions about a page, compare sources across tabs, and propose browser actions. It uses a command-line provider you sign into locally. Waypoint supports OpenAI Codex, Claude Code, Gemini CLI, and Google Antigravity CLI.
 
 ## Run on Linux
