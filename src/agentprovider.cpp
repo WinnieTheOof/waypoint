@@ -102,6 +102,33 @@ QJsonObject extractGeminiUsage(const QJsonObject &root) {
     };
 }
 
+QJsonObject parseAntigravityEnvelope(const QByteArray &raw) {
+    const QByteArray trimmed = raw.trimmed();
+    if (trimmed.isEmpty())
+        return {};
+    const QList<QByteArray> lines = trimmed.split('\n');
+    for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+        const QByteArray line = lines.at(i).trimmed();
+        if (!line.startsWith('{'))
+            continue;
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(line, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject())
+            continue;
+        const QJsonObject obj = doc.object();
+        if (obj.value(QStringLiteral("event")).toString() == QStringLiteral("result")
+                && obj.value(QStringLiteral("result")).isObject()) {
+            return obj.value(QStringLiteral("result")).toObject();
+        }
+    }
+    const QJsonObject fallback = parseLastJsonObject(trimmed);
+    if (fallback.value(QStringLiteral("event")).toString() == QStringLiteral("result")
+            && fallback.value(QStringLiteral("result")).isObject()) {
+        return fallback.value(QStringLiteral("result")).toObject();
+    }
+    return fallback;
+}
+
 QJsonObject extractAntigravityUsage(const QJsonObject &root) {
     const QJsonObject usage = root.value(QStringLiteral("usage")).toObject();
     if (usage.isEmpty())
@@ -502,10 +529,18 @@ AgentProvider::Invocation AgentProvider::prepareInvocation(const QString &provid
     }
 
     if (id == QLatin1String(kAntigravityId)) {
-        inv.stdinPayload = prompt.toUtf8();
+        const QJsonObject userEvent{
+            {QStringLiteral("event"), QStringLiteral("user")},
+            {QStringLiteral("message"), QJsonObject{
+                {QStringLiteral("content"), prompt},
+            }},
+        };
+        inv.stdinPayload = QJsonDocument(userEvent).toJson(QJsonDocument::Compact) + '\n';
         inv.arguments = {
+            QStringLiteral("--input-format"),
+            QStringLiteral("stream-json"),
             QStringLiteral("--output-format"),
-            QStringLiteral("json"),
+            QStringLiteral("stream-json"),
             QStringLiteral("--disable-slash-commands"),
             QStringLiteral("--sandbox"),
             QStringLiteral("--json-schema"),
@@ -516,7 +551,6 @@ AgentProvider::Invocation AgentProvider::prepareInvocation(const QString &provid
         if (effort == QStringLiteral("low") || effort == QStringLiteral("medium")
                 || effort == QStringLiteral("high") || effort == QStringLiteral("xhigh"))
             inv.arguments << QStringLiteral("--effort") << effort;
-        inv.arguments << QStringLiteral("-p") << QStringLiteral("-");
         inv.valid = true;
         return inv;
     }
@@ -620,25 +654,30 @@ AgentProvider::ParsedReply AgentProvider::parseStdoutReply(const QString &provid
     }
 
     if (id == QLatin1String(kAntigravityId)) {
-        parsed.usage = extractAntigravityUsage(root);
-        const QString statusStr = root.value(QStringLiteral("status")).toString().trimmed();
-        const QString errStr = root.value(QStringLiteral("error")).toString().trimmed();
+        const QJsonObject envelope = parseAntigravityEnvelope(stdoutData);
+        if (envelope.isEmpty()) {
+            parsed.error = unreadableReplyMessage(id);
+            return parsed;
+        }
+        parsed.usage = extractAntigravityUsage(envelope);
+        const QString statusStr = envelope.value(QStringLiteral("status")).toString().trimmed();
+        const QString errStr = envelope.value(QStringLiteral("error")).toString().trimmed();
         if (statusStr.compare(QStringLiteral("ERROR"), Qt::CaseInsensitive) == 0 || !errStr.isEmpty()) {
             parsed.error = errStr.isEmpty() ? failureErrorMessage(id) : errStr.left(400);
             return parsed;
         }
-        if (root.value(QStringLiteral("structured_output")).isObject()) {
-            parsed.reply = root.value(QStringLiteral("structured_output")).toObject();
-        } else if (root.value(QStringLiteral("response")).isObject()) {
-            parsed.reply = root.value(QStringLiteral("response")).toObject();
-        } else if (root.value(QStringLiteral("response")).isString()) {
-            parsed.reply = extractJsonObjectFromText(root.value(QStringLiteral("response")).toString());
-        } else if (root.value(QStringLiteral("result")).isObject()) {
-            parsed.reply = root.value(QStringLiteral("result")).toObject();
-        } else if (root.value(QStringLiteral("result")).isString()) {
-            parsed.reply = extractJsonObjectFromText(root.value(QStringLiteral("result")).toString());
-        } else if (root.value(QStringLiteral("answer")).isString()) {
-            parsed.reply = root;
+        if (envelope.value(QStringLiteral("structured_output")).isObject()) {
+            parsed.reply = envelope.value(QStringLiteral("structured_output")).toObject();
+        } else if (envelope.value(QStringLiteral("response")).isObject()) {
+            parsed.reply = envelope.value(QStringLiteral("response")).toObject();
+        } else if (envelope.value(QStringLiteral("response")).isString()) {
+            parsed.reply = extractJsonObjectFromText(envelope.value(QStringLiteral("response")).toString());
+        } else if (envelope.value(QStringLiteral("result")).isObject()) {
+            parsed.reply = envelope.value(QStringLiteral("result")).toObject();
+        } else if (envelope.value(QStringLiteral("result")).isString()) {
+            parsed.reply = extractJsonObjectFromText(envelope.value(QStringLiteral("result")).toString());
+        } else if (envelope.value(QStringLiteral("answer")).isString()) {
+            parsed.reply = envelope;
         }
         parsed.ok = !parsed.reply.isEmpty();
         if (!parsed.ok)

@@ -57,9 +57,10 @@ Dialog {
         }
 
         ScrollView {
+            id: providerScroll
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(providerColumn.implicitHeight + 6,
-                Math.max(240, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 640)) - 210))
+            Layout.preferredHeight: Math.min(providerColumn.implicitHeight + 8,
+                Math.max(260, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 640)) - 220))
             contentWidth: availableWidth
             contentHeight: providerColumn.implicitHeight
             ScrollBar.vertical.policy: ScrollBar.AsNeeded
@@ -67,58 +68,60 @@ Dialog {
 
             ColumnLayout {
                 id: providerColumn
-                width: parent.width
-                spacing: 6
+                width: providerScroll.availableWidth
+                spacing: 8
 
                 Repeater {
                     model: dialog.registry ? dialog.registry.providers : []
                     delegate: Frame {
+                        id: card
                         required property var modelData
                         objectName: "providerCard-" + modelData.id
                         Layout.fillWidth: true
-                        padding: 8
+                        padding: 10
                         background: Rectangle {
-                            radius: 6
-                            color: dialog.selectedProvider === modelData.id
+                            radius: 8
+                            color: dialog.selectedProvider === card.modelData.id
                                 ? Qt.alpha(typeof theme !== "undefined" ? theme.accent : palette.highlight, 0.14)
                                 : "transparent"
-                            border.width: dialog.selectedProvider === modelData.id ? 2 : 1
-                            border.color: dialog.selectedProvider === modelData.id
+                            border.width: dialog.selectedProvider === card.modelData.id ? 2 : 1
+                            border.color: dialog.selectedProvider === card.modelData.id
                                 ? (typeof theme !== "undefined" ? theme.accent : palette.highlight)
                                 : Qt.alpha(typeof theme !== "undefined" ? theme.foreground : palette.text, 0.2)
                         }
 
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: dialog.selectedProvider = modelData.id
+                        TapHandler {
+                            onTapped: dialog.selectedProvider = card.modelData.id
                         }
 
-                        ColumnLayout {
-                            width: parent.width
-                            spacing: 2
+                        contentItem: ColumnLayout {
+                            spacing: 4
 
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 RadioButton {
-                                    objectName: "selectProvider-" + modelData.id
-                                    text: modelData.name
-                                    checked: dialog.selectedProvider === modelData.id
-                                    onClicked: dialog.selectedProvider = modelData.id
+                                    objectName: "selectProvider-" + card.modelData.id
+                                    text: card.modelData.name
+                                    topPadding: 0
+                                    bottomPadding: 0
+                                    checked: dialog.selectedProvider === card.modelData.id
+                                    onClicked: dialog.selectedProvider = card.modelData.id
                                 }
                                 Item { Layout.fillWidth: true }
                                 Label {
-                                    text: modelData.installed ? qsTr("Installed") : qsTr("Not found on PATH")
-                                    color: modelData.installed
+                                    text: card.modelData.installed ? qsTr("Installed") : qsTr("Not found on PATH")
+                                    color: card.modelData.installed
                                         ? (typeof theme !== "undefined" ? theme.accent : palette.highlight)
                                         : Qt.alpha(typeof theme !== "undefined" ? theme.foreground : palette.text, 0.65)
-                                    font.weight: modelData.installed ? Font.DemiBold : Font.Normal
+                                    font.weight: card.modelData.installed ? Font.DemiBold : Font.Normal
                                 }
                             }
 
                             Label {
                                 Layout.fillWidth: true
-                                text: modelData.loginHint || ""
+                                Layout.leftMargin: 28
+                                text: card.modelData.loginHint || ""
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 opacity: 0.85
@@ -126,7 +129,8 @@ Dialog {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: dialog.capabilitySummary(modelData)
+                                Layout.leftMargin: 28
+                                text: dialog.capabilitySummary(card.modelData)
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 opacity: 0.7

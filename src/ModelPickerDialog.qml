@@ -204,6 +204,7 @@ Dialog {
         spacing: 10
 
         ScrollView {
+            id: bodyScroll
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(body.implicitHeight + 6,
                 Math.max(200, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 600)) - 185))
@@ -214,7 +215,7 @@ Dialog {
 
             ColumnLayout {
                 id: body
-                width: parent.width
+                width: bodyScroll.availableWidth
                 spacing: 10
 
                 ColumnLayout {

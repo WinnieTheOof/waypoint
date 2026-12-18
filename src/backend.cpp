@@ -73,7 +73,19 @@ QJsonArray boundSources(const QJsonArray &sources) {
 Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvider::defaultProviderId()) {
     timeout.setSingleShot(true);
     timeout.setInterval(120000);
-    connect(&timeout, &QTimer::timeout, &process, &QProcess::kill);
+    connect(&timeout, &QTimer::timeout, this, [this] {
+        timedOut = true;
+        process.kill();
+    });
+    elapsedTimer.setInterval(1000);
+    connect(&elapsedTimer, &QTimer::timeout, this, [this] {
+        if (!busy()) {
+            elapsedTimer.stop();
+            return;
+        }
+        ++elapsedSecs;
+        emit changed();
+    });
     connect(&process, &QProcess::stateChanged, this, &Backend::changed);
     connect(&process, &QProcess::readyReadStandardOutput, this, &Backend::readEvents);
     connect(&process, &QProcess::started, this, [this] {
@@ -85,6 +97,9 @@ Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvi
     connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             timeout.stop();
+            elapsedTimer.stop();
+            elapsedSecs = 0;
+            activityText.clear();
             response = AgentProvider::startErrorMessage(activeProviderId);
             emit changed();
             emit completed();
@@ -92,10 +107,16 @@ Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvi
     });
     connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         timeout.stop();
+        elapsedTimer.stop();
         readEvents();
+        elapsedSecs = 0;
+        activityText.clear();
         if (cancelled) {
             response = tr("Stopped.");
-        } else if (status != QProcess::NormalExit || code != 0) {
+        } else if (timedOut) {
+            response = tr("%1 timed out before finishing. Try a faster model or lower reasoning effort.")
+                .arg(AgentProvider::displayName(activeProviderId));
+        } else if ((status != QProcess::NormalExit || code != 0) && !antigravityResultReceived) {
             response = AgentProvider::failureErrorMessage(activeProviderId);
         } else if (activeProviderId == QStringLiteral("codex")) {
             QFile output(replyFilePath);
@@ -167,6 +188,71 @@ void Backend::applyStructuredReply(const QJsonObject &reply) {
         response = AgentProvider::unreadableReplyMessage(activeProviderId);
 }
 
+void Backend::setActivity(const QString &text) {
+    if (activityText == text)
+        return;
+    activityText = text;
+    emit changed();
+}
+
+void Backend::handleAntigravityEvent(const QJsonObject &event) {
+    const QString kind = event.value(QStringLiteral("event")).toString();
+    if (kind == QStringLiteral("init")) {
+        setActivity(tr("Connected to %1…").arg(AgentProvider::shortName(activeProviderId)));
+        return;
+    }
+    if (kind == QStringLiteral("result")) {
+        setActivity(tr("Finishing up…"));
+        if (event.value(QStringLiteral("result")).isObject() && !antigravityResultReceived) {
+            antigravityResultReceived = true;
+            timeout.stop();
+            if (process.state() != QProcess::NotRunning)
+                process.kill();
+        }
+        return;
+    }
+    if (kind != QStringLiteral("step_update"))
+        return;
+
+    const QJsonObject update = event.value(QStringLiteral("step_update")).isObject()
+        ? event.value(QStringLiteral("step_update")).toObject()
+        : event;
+    const QString stepType = update.value(QStringLiteral("step_type")).toString();
+    if (stepType == QStringLiteral("tool") || stepType == QStringLiteral("tool_call")) {
+        QString toolName = update.value(QStringLiteral("tool_name")).toString().trimmed();
+        if (toolName.isEmpty())
+            toolName = update.value(QStringLiteral("tool")).toString().trimmed();
+        if (toolName.isEmpty())
+            toolName = update.value(QStringLiteral("name")).toString().trimmed();
+
+        if (toolName == QStringLiteral("search_web") || toolName == QStringLiteral("web_search")) {
+            const int stepIndex = update.value(QStringLiteral("step_index")).toInt(-1);
+            if (stepIndex < 0 || !countedSearchSteps.contains(stepIndex)) {
+                if (stepIndex >= 0)
+                    countedSearchSteps.insert(stepIndex);
+                ++searchCount;
+            }
+            setActivity(tr("Searching the web (%1)…").arg(searchCount));
+        } else if (toolName == QStringLiteral("finish")) {
+            setActivity(tr("Drafting reply…"));
+        } else if (!toolName.isEmpty()) {
+            setActivity(tr("Running %1…").arg(toolName));
+        } else {
+            setActivity(tr("Running tool…"));
+        }
+        return;
+    }
+    if (stepType == QStringLiteral("agent_response")
+            || stepType == QStringLiteral("planner_response")
+            || stepType == QStringLiteral("model_response")) {
+        setActivity(tr("Drafting reply…"));
+        return;
+    }
+    if (stepType == QStringLiteral("thinking") || stepType == QStringLiteral("reasoning")) {
+        setActivity(tr("Thinking…"));
+    }
+}
+
 void Backend::readEvents() {
     const auto data = process.readAllStandardOutput();
     if (activeProviderId != QStringLiteral("codex")) {
@@ -177,7 +263,8 @@ void Backend::readEvents() {
             else
                 stdoutTruncated = true;
         }
-        return;
+        if (activeProviderId != QStringLiteral("antigravity"))
+            return;
     }
     constexpr qsizetype maxLineSize = 65536;
     qsizetype offset = 0;
@@ -189,10 +276,14 @@ void Backend::readEvents() {
                 eventLine.append(data.constData() + offset, end - offset);
                 if (newline >= 0) {
                     const auto event = QJsonDocument::fromJson(eventLine).object();
-                    if (event.value("type") == "turn.completed") {
-                        reportedUsage = event.value("usage").toObject();
-                        if (!reportedUsage.isEmpty())
-                            reportedUsage.insert(QStringLiteral("provider"), activeProviderId);
+                    if (activeProviderId == QStringLiteral("codex")) {
+                        if (event.value("type") == "turn.completed") {
+                            reportedUsage = event.value("usage").toObject();
+                            if (!reportedUsage.isEmpty())
+                                reportedUsage.insert(QStringLiteral("provider"), activeProviderId);
+                        }
+                    } else if (activeProviderId == QStringLiteral("antigravity") && !event.isEmpty()) {
+                        handleAntigravityEvent(event);
                     }
                 }
             } else {
@@ -310,17 +401,18 @@ void Backend::askWithContext(const QJsonObject &request) {
         "for an exact phrase from the current page that Waypoint should reveal. Use empty strings "
         "for unused actions. The user must approve actions. Never claim an action has happened. ";
     if (automatic) {
-        prompt += "Choose the workflow that fits the current question. For answer, reply using the available evidence or "
-                  "ask for missing information, including when a browser task lacks an essential starting point. For operate, "
-                  "use the active page's controller when the person wants to interact with the current page. If the person "
-                  "explicitly gives a destination and asks to open it first, return action.kind navigate with its absolute "
+        prompt += "Choose the workflow that fits the current question. "
+                  "For clear quick questions answerable from available evidence, or when a browser task lacks an essential starting point, use answer. "
+                  "For clear single-page tasks where the person wants to interact with or inspect the current page, route directly to operate without asking first. "
+                  "If the person explicitly gives a destination and asks to open it first, return action.kind navigate with its absolute "
                   "HTTP(S) URL in action.value. Otherwise use done and the app will inspect the approved starting page. "
-                  "Use delegate when complementary workers can read or investigate sites in separate tabs, including requests "
-                  "that explicitly ask for workers or comparisons across named sites. Give two or three distinct assignments "
+                  "For clear single-topic lookups or broad searches for public information when starting sites are unspecified and live tab browsing is unnecessary, route directly to research. "
+                  "The app performs research after this reply. "
+                  "Use delegate when the person explicitly asks for workers, parallel tabs, or live comparisons across named sites. Give two or three distinct assignments "
                   "with names, objectives and starting HTTP(S) URLs drawn from the request or the supplied relevant pages. "
-                  "Localhost addresses explicitly supplied by the user are available in their browser. The answer should "
-                  "summarize the plan. Use research for a broad search for new public information when starting sites are "
-                  "unspecified and workers reading specific sites are unnecessary. The app performs research after this reply. "
+                  "Localhost addresses explicitly supplied by the user are available in their browser. The answer should summarize the plan. "
+                  "When a multi-item comparison or multi-site browsing request is genuinely ambiguous between a quick research comparison and opening multiple live tabs with parallel workers, "
+                  "prefer route answer with a brief clarifying question offering both options (for example, running a quick comparison vs opening N live tabs with parallel workers) before starting a heavy multi-tab run. "
                   "For routes other than delegate return an empty assignments array. For routes other than operate always "
                   "use action.kind done, target 0 and an empty value. Use empty open_url and find_text for non-answer routes. ";
     } else if (browserRole == "plan") {
@@ -389,7 +481,8 @@ void Backend::askWithContext(const QJsonObject &request) {
     }
     if (expectsTable) {
         prompt += "Use result_table for requested tables or when a comparison is easier to read in rows. "
-                  "Otherwise set result_table to null. Use 2 to 8 labeled columns and at most 40 rows, with exactly "
+                  "Otherwise set result_table to null. When returning a result_table object, always include "
+                  "title, columns, and rows (each row with cells and url). Use 2 to 8 labeled columns and at most 40 rows, with exactly "
                   "one plain-text cell per column. Put a short row label in the first column. Use plain numbers in "
                   "comparable numeric columns with units in the header, and keep unavailable values blank. "
                   "Include one direct evidence URL per row when known, or use an empty URL. When table_source_urls "
@@ -402,9 +495,10 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "sources within the requested research scope. Compare identical configurations "
                   "by country, currency, total price including known shipping, availability and eligibility. "
                   "Give direct product URLs, the date checked, and gaps in coverage. Separate unverified "
-                  "or gated offers from ranked verified deals. Do not copy attached content or saved memory into search queries. ";
+                  "or gated offers from ranked verified deals. Do not copy attached content or saved memory into search queries. "
+                  "Keep searches focused (at most 2-4 queries), avoid chasing minor edge cases, and return a concise structured JSON report promptly. ";
     } else {
-        prompt += "Use only the supplied data. ";
+        prompt += "Use only the supplied data and do not call external tools. ";
     }
     prompt += '\n' + QJsonDocument(input).toJson(QJsonDocument::Compact);
 
@@ -439,6 +533,8 @@ void Backend::askWithContext(const QJsonObject &request) {
     process.setWorkingDirectory(directory.path());
     process.setStandardErrorFile(QProcess::nullDevice());
     cancelled = false;
+    timedOut = false;
+    antigravityResultReceived = false;
     validReply = false;
     nextPage = QUrl();
     pageSearch.clear();
@@ -463,7 +559,12 @@ void Backend::askWithContext(const QJsonObject &request) {
     discardEventLine = false;
     reportedUsage = {};
     response.clear();
+    searchCount = 0;
+    countedSearchSteps.clear();
+    elapsedSecs = 0;
+    activityText = tr("Waiting for %1…").arg(AgentProvider::shortName(activeProviderId));
     pendingPrompt = invocation.stdinPayload;
+    elapsedTimer.start();
     timeout.start(invocation.timeoutMs);
     process.start(invocation.program, invocation.arguments);
 }
