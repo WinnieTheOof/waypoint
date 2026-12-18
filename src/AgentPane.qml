@@ -36,7 +36,9 @@ Rectangle {
     property int sourceGeneration: 0
     property int sourceTab: -1
     property var conversation: []
+    property bool earlierTableExpanded: false
     readonly property var replyTable: conversation[conversation.length - 1]?.table || {}
+    readonly property bool latestTurnHasTable: Boolean(replyTable?.rows?.length)
     readonly property var conversationTableEntries: {
         const entries = []
         for (let i = conversation.length - 1; i >= 0; --i) {
@@ -46,6 +48,8 @@ Rectangle {
         return entries
     }
     readonly property var conversationTables: conversationTableEntries.map(entry => entry.table)
+    readonly property bool tableCardVisible: !running && conversationTables.length > 0
+        && (latestTurnHasTable || earlierTableExpanded)
     property string chatId: ""
     property string chatTitle: ""
     property bool loadingChat: false
@@ -184,7 +188,7 @@ Rectangle {
                 prompt: qsTr("Summarize the collected calendar events chronologically with preparation reminders and study milestones.")
             })
         }
-        if ((pane.replyTable && pane.replyTable.rows && pane.replyTable.rows.length > 0) || pane.conversationTables.length > 0) {
+        if (pane.latestTurnHasTable || pane.earlierTableExpanded) {
             pushUnique({
                 label: qsTr("Highlight top pick"),
                 mode: "ask",
@@ -333,6 +337,7 @@ Rectangle {
         chatId = id
         chatTitle = entry.title || ""
         conversation = entry.turns || []
+        earlierTableExpanded = false
         phase = run ? "delegated" : "idle"
         mode = run ? "delegate" : "operate"
         requestMode = run?.requestedMode || "auto"
@@ -374,6 +379,7 @@ Rectangle {
         chatId = ""
         chatTitle = ""
         conversation = []
+        earlierTableExpanded = false
         phase = "idle"
         goal = ""
         resultText = ""
@@ -1444,6 +1450,7 @@ Rectangle {
         resultText = answer
         const reply = table?.rows?.length ? { role: "assistant", text: answer, table } : { role: "assistant", text: answer }
         conversation = [...conversation, { role: "user", text: goal }, reply]
+        earlierTableExpanded = false
         draftTimer.stop()
         const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer, prompt.text, table)
         if (id) {
@@ -1471,6 +1478,7 @@ Rectangle {
                     : { role: "assistant", text: message }
                 pane.conversation = saved ? chatHistory.chat(owner).turns : [...pane.conversation,
                     { role: "user", text: pane.goal }, reply]
+                pane.earlierTableExpanded = false
                 pane.stopWith("")
                 if (!saved && !pane.shell.privateWindow)
                     pane.status = qsTr("Could not save this chat to the profile.")
@@ -1839,10 +1847,30 @@ Rectangle {
                     }
                 }
 
+                RowLayout {
+                    objectName: "earlierTableToggleRow"
+                    Layout.fillWidth: true
+                    visible: !pane.running && pane.conversationTables.length > 0 && !pane.latestTurnHasTable
+                    ToolButton {
+                        objectName: "toggleEarlierTableButton"
+                        text: pane.earlierTableExpanded
+                            ? qsTr("Hide earlier table ▴")
+                            : qsTr("Show earlier table (%1) ▾").arg(pane.conversationTables[Math.max(0, tableChoice.currentIndex)]?.title || qsTr("Comparison table"))
+                        font.pixelSize: 12
+                        topPadding: 3
+                        bottomPadding: 3
+                        leftPadding: 8
+                        rightPadding: 8
+                        implicitHeight: 28
+                        onClicked: pane.earlierTableExpanded = !pane.earlierTableExpanded
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
                 ComboBox {
                     id: tableChoice
                     Layout.fillWidth: true
-                    visible: !pane.running && pane.conversationTables.length > 1
+                    visible: pane.tableCardVisible && pane.conversationTables.length > 1
                     model: pane.conversationTables.map(table => table.title || qsTr("Comparison table"))
                 }
 
@@ -1851,7 +1879,7 @@ Rectangle {
                     Layout.fillWidth: true
                     shell: pane.shell
                     persistable: !pane.shell.privateWindow && Boolean(pane.chatId)
-                    table: pane.running ? null : pane.conversationTables[Math.max(0, tableChoice.currentIndex)] || null
+                    table: pane.tableCardVisible ? pane.conversationTables[Math.max(0, tableChoice.currentIndex)] || null : null
                     onExportStatus: message => pane.status = message
                     onOpenUrls: urls => pane.openComparisonTabs(urls)
                     onTableEdited: updatedTable => {
@@ -1868,21 +1896,42 @@ Rectangle {
 
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 4
                     visible: !pane.running && Boolean(pane.resultText)
-                    Button { text: qsTr("Copy result"); onClicked: workspace.copy(pane.resultText + workspace.tableText(pane.replyTable)) }
-                    Button {
+                    ToolButton {
+                        text: qsTr("Copy result")
+                        font.pixelSize: 12
+                        topPadding: 3
+                        bottomPadding: 3
+                        leftPadding: 8
+                        rightPadding: 8
+                        implicitHeight: 28
+                        onClicked: workspace.copy(pane.resultText + workspace.tableText(pane.replyTable))
+                    }
+                    ToolButton {
                         objectName: "saveReport"
                         visible: !shell.privateWindow
                         text: qsTr("Save report")
+                        font.pixelSize: 12
+                        topPadding: 3
+                        bottomPadding: 3
+                        leftPadding: 8
+                        rightPadding: 8
+                        implicitHeight: 28
                         onClicked: {
                             workspace.saveReport(pane.goal, pane.resultText, pane.chatId, pane.replyTable)
                             pane.status = qsTr("Saved to Reports.")
                         }
                     }
-                    Button {
+                    ToolButton {
                         objectName: "exportCompanionSlides"
                         text: qsTr("Export slides")
+                        font.pixelSize: 12
+                        topPadding: 3
+                        bottomPadding: 3
+                        leftPadding: 8
+                        rightPadding: 8
+                        implicitHeight: 28
                         onClicked: {
                             const path = workspace.exportReportSlides(pane.goal, pane.resultText, pane.replyTable)
                             pane.status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
@@ -1893,15 +1942,30 @@ Rectangle {
                 Flow {
                     objectName: "followupSuggestionsRow"
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 4
                     visible: !pane.running && pane.suggestedFollowups.length > 0
                     Repeater {
                         model: pane.suggestedFollowups
-                        delegate: Button {
+                        delegate: ToolButton {
+                            id: chipBtn
                             required property int index
                             required property var modelData
                             objectName: "followupChip-" + index
                             text: modelData.label
+                            font.pixelSize: 12
+                            topPadding: 3
+                            bottomPadding: 3
+                            leftPadding: 10
+                            rightPadding: 10
+                            implicitHeight: 28
+                            background: Rectangle {
+                                radius: 14
+                                color: chipBtn.down
+                                    ? Qt.alpha(theme.accent, 0.16)
+                                    : (chipBtn.hovered ? Qt.alpha(theme.accent, 0.08) : "transparent")
+                                border.color: pane.shell.edge
+                                border.width: 1
+                            }
                             onClicked: {
                                 prompt.text = modelData.prompt
                                 pane.workflowMode = modelData.mode || "ask"
@@ -1913,19 +1977,31 @@ Rectangle {
 
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 4
                     visible: !pane.running && Boolean(pane.suggestedUrl || pane.suggestedFind)
-                    Button {
+                    ToolButton {
                         visible: Boolean(pane.suggestedUrl)
                         text: qsTr("Open suggested page")
+                        font.pixelSize: 12
+                        topPadding: 3
+                        bottomPadding: 3
+                        leftPadding: 8
+                        rightPadding: 8
+                        implicitHeight: 28
                         onClicked: {
                             if (shell.openCompanionPage(pane.suggestedUrl) >= 0)
                                 pane.suggestedUrl = ""
                         }
                     }
-                    Button {
+                    ToolButton {
                         visible: Boolean(pane.suggestedFind)
                         text: qsTr("Find on page")
+                        font.pixelSize: 12
+                        topPadding: 3
+                        bottomPadding: 3
+                        leftPadding: 8
+                        rightPadding: 8
+                        implicitHeight: 28
                         onClicked: {
                             const page = shell.tabPage(pane.taskTab)
                             if (!page || page.revision !== pane.pageRevision) {
@@ -2028,11 +2104,17 @@ Rectangle {
                     wrapMode: Text.Wrap
                 }
 
-                Button {
+                ToolButton {
                     objectName: "reviewSavedDelegation"
                     visible: !pane.running && Boolean(pane.savedPlan)
                     enabled: pane.ready && pane.sourcesReady
                     text: qsTr("Review saved plan")
+                    font.pixelSize: 12
+                    topPadding: 3
+                    bottomPadding: 3
+                    leftPadding: 8
+                    rightPadding: 8
+                    implicitHeight: 28
                     onClicked: pane.reviewSavedPlan(pane.savedPlan.planId)
                 }
 
@@ -2346,40 +2428,55 @@ Rectangle {
             Layout.fillHeight: false
             spacing: 6
 
-            TextArea {
-                id: prompt
-                objectName: "prompt"
+            ScrollView {
+                id: promptScroll
+                objectName: "promptScroll"
                 Layout.fillWidth: true
-                Layout.preferredHeight: pane.running ? 56 : 70
-                placeholderText: pane.running ? qsTr("Write a follow-up") : qsTr("What should the companion do?")
-                wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.PlainText
-                onTextChanged: {
-                    if (length > 4000)
-                        remove(4000, length)
-                    if (!pane.loadingChat && !shell.privateWindow)
-                        draftTimer.restart()
-                }
-                Keys.onReturnPressed: function(event) {
-                    if (event.modifiers === Qt.NoModifier && mentions.select()) {
-                        event.accepted = true
-                    } else if (event.modifiers & Qt.ShiftModifier) {
-                        event.accepted = false
-                    } else if (text.trim()) {
-                        const priority = Boolean(event.modifiers & Qt.ControlModifier)
-                        if (pane.running || (priority && pane.followups.length))
-                            pane.queueFollowup(priority)
-                        else
-                            pane.sendDraft()
-                    } else if (pane.followups.length) {
-                        pane.steer(0)
-                    } else {
-                        event.accepted = false
+                readonly property real minPromptHeight: pane.running ? 48 : 56
+                readonly property real maxPromptHeight: Math.min(160, Math.max(minPromptHeight, Math.floor(pane.height * 0.28)))
+                readonly property real desiredPromptHeight: Math.ceil(prompt.contentHeight + prompt.topPadding + prompt.bottomPadding + 6)
+                Layout.preferredHeight: Math.max(minPromptHeight, Math.min(maxPromptHeight, desiredPromptHeight))
+                Layout.maximumHeight: maxPromptHeight
+                contentWidth: availableWidth
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: desiredPromptHeight > maxPromptHeight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+
+                TextArea {
+                    id: prompt
+                    objectName: "prompt"
+                    width: promptScroll.availableWidth
+                    placeholderText: pane.running ? qsTr("Write a follow-up") : qsTr("What should the companion do?")
+                    wrapMode: TextArea.Wrap
+                    textFormat: TextEdit.PlainText
+                    selectByMouse: true
+                    onTextChanged: {
+                        if (length > 4000)
+                            remove(4000, length)
+                        if (!pane.loadingChat && !shell.privateWindow)
+                            draftTimer.restart()
                     }
+                    Keys.onReturnPressed: function(event) {
+                        if (event.modifiers === Qt.NoModifier && mentions.select()) {
+                            event.accepted = true
+                        } else if (event.modifiers & Qt.ShiftModifier) {
+                            event.accepted = false
+                        } else if (text.trim()) {
+                            const priority = Boolean(event.modifiers & Qt.ControlModifier)
+                            if (pane.running || (priority && pane.followups.length))
+                                pane.queueFollowup(priority)
+                            else
+                                pane.sendDraft()
+                        } else if (pane.followups.length) {
+                            pane.steer(0)
+                        } else {
+                            event.accepted = false
+                        }
+                    }
+                    Keys.onUpPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(-1)
+                    Keys.onDownPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(1)
+                    Keys.onEscapePressed: event => event.accepted = mentions.dismiss()
                 }
-                Keys.onUpPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(-1)
-                Keys.onDownPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(1)
-                Keys.onEscapePressed: event => event.accepted = mentions.dismiss()
             }
 
             MentionPicker {

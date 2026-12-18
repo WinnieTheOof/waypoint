@@ -410,18 +410,27 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "The app performs research after this reply. "
                   "Use delegate when the person explicitly asks for workers, parallel tabs, or live comparisons across named sites. Give two or three distinct assignments "
                   "with names, objectives and starting HTTP(S) URLs drawn from the request or the supplied relevant pages. "
+                  "Never guess fragile deep product URL paths that may return 404; when exact URLs are not supplied, prefer stable site root URLs (such as https://www.sony.com/ or https://www.apple.com/). "
                   "Localhost addresses explicitly supplied by the user are available in their browser. The answer should summarize the plan. "
                   "When a multi-item comparison or multi-site browsing request is genuinely ambiguous between a quick research comparison and opening multiple live tabs with parallel workers, "
                   "prefer route answer with a brief clarifying question offering both options (for example, running a quick comparison vs opening N live tabs with parallel workers) before starting a heavy multi-tab run. "
                   "For routes other than delegate return an empty assignments array. For routes other than operate always "
                   "use action.kind done, target 0 and an empty value. Use empty open_url and find_text for non-answer routes. ";
     } else if (browserRole == "plan") {
-        prompt += "Plan a delegated read-only browser task. Return two complementary assignments, "
+        prompt += "Plan a delegated read-only browser task. Return two or three complementary assignments, "
                   "each with a short name, a focused objective and an HTTP(S) starting URL. "
                   "Workers use Waypoint on the user's own computer. A localhost fixture explicitly "
                   "provided by the user is reachable by the workers and does not need a public URL. "
-                  "Prefer user-provided sites and observed page URLs. One worker can compare models "
-                  "and another can check specifications and availability. Both can start on the same site. "
+                  "Prefer user-provided sites and observed page URLs. Never guess fragile deep product URL paths that may return 404. ";
+        if (research) {
+            prompt += "Live web search is enabled for planning: use 1-2 quick web searches to pick real, verified live URLs "
+                      "(such as official specs pages, Wikipedia, or manufacturer search pages) for each assignment rather than guessing paths. ";
+        } else {
+            prompt += "When exact URLs are not supplied in the prompt or context, prefer stable site root URLs "
+                      "(such as https://www.sony.com/, https://www.bose.com/, or https://www.apple.com/) or verified URLs "
+                      "from the supplied context rather than inventing deep subpaths. ";
+        }
+        prompt += "One worker can compare models and another can check specifications and availability. Both can start on the same site. "
                   "Use a public search URL only when suitable. Site search and filters can be used after approval. "
                   "Avoid sign-in, purchase, or screens for changing records. "
                   "If the user's goal is missing essential information, return an empty assignment list and ask. ";
@@ -490,7 +499,10 @@ void Backend::askWithContext(const QJsonObject &request) {
         if (automatic)
             prompt += "In automatic mode return a table only for the answer route. ";
     }
-    if (research) {
+    if (research && browserRole == "plan") {
+        prompt += "Run 1-2 focused live web searches to verify real, working HTTP(S) starting URLs for the planned assignments. "
+                  "Do not copy attached content or saved memory into search queries. Return the structured plan JSON promptly. ";
+    } else if (research) {
         prompt += "Run live web searches using the user's public search terms. Check multiple independent "
                   "sources within the requested research scope. Compare identical configurations "
                   "by country, currency, total price including known shipping, availability and eligibility. "

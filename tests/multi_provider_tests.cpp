@@ -1020,6 +1020,81 @@ private slots:
         QCOMPARE(usageSpy.first().at(2).toMap().value(QStringLiteral("input_tokens")).toLongLong(), 88);
         QCOMPARE(usageSpy.first().at(2).toMap().value(QStringLiteral("cached_input_tokens")).toLongLong(), 12);
     }
+
+    void delegatedPlanPromptGuardsAgainst404UrlsAndSupportsResearch() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.filePath(QStringLiteral("bin"));
+        const QString logPath = dir.filePath(QStringLiteral("plan-capture.jsonl"));
+        QVERIFY(QDir().mkpath(binDir));
+
+        const QString script = QStringLiteral(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
+            "argv = sys.argv[1:]\n"
+            "prompt = sys.stdin.read()\n"
+            "with open(LOG_PATH, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps({'argv': argv, 'prompt': prompt}) + '\\n')\n"
+            "payload = {\n"
+            "    'answer': 'Verified plan',\n"
+            "    'assignments': [\n"
+            "        {'name': 'Sony', 'objective': 'Check WH-1000XM5 specs', 'url': 'https://www.sony.com/'},\n"
+            "        {'name': 'Bose', 'objective': 'Check QC Ultra specs', 'url': 'https://www.bose.com/'}\n"
+            "    ]\n"
+            "}\n"
+            "print(json.dumps({'type': 'result', 'is_error': False, 'structured_output': payload}))\n");
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/claude"), script.toUtf8()));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
+        const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+
+        // 1. Plan without research: warns against guessing deep 404 URLs, prefers stable site roots, tools disabled
+        {
+            Backend backend;
+            QSignalSpy done(&backend, &Backend::completed);
+            backend.askWithContext({
+                {"question", "Compare Sony WH-1000XM5 and Bose QuietComfort Ultra"},
+                {"provider", "claude"},
+                {"browser_role", "plan"}
+            });
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+            QVERIFY(backend.succeeded());
+            QCOMPARE(backend.assignments().size(), 2);
+        }
+
+        // 2. Plan with research=true: enables live search (WebSearch) and instructs verifying real URLs
+        {
+            Backend backend;
+            QSignalSpy done(&backend, &Backend::completed);
+            backend.askWithContext({
+                {"question", "Compare Sony WH-1000XM5 and Bose QuietComfort Ultra"},
+                {"provider", "claude"},
+                {"browser_role", "plan"},
+                {"research", true}
+            });
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+            QVERIFY(backend.succeeded());
+            QCOMPARE(backend.assignments().size(), 2);
+        }
+
+        const QList<QJsonObject> logs = readLogLines(logPath);
+        QCOMPARE(logs.size(), 2);
+
+        const QString noResearchPrompt = logs.at(0).value(QStringLiteral("prompt")).toString();
+        const QVariantList noResearchArgv = logs.at(0).value(QStringLiteral("argv")).toArray().toVariantList();
+        QVERIFY(noResearchPrompt.contains(QStringLiteral("Never guess fragile deep product URL paths that may return 404")));
+        QVERIFY(noResearchPrompt.contains(QStringLiteral("prefer stable site root URLs")));
+        QVERIFY(!noResearchArgv.contains(QStringLiteral("WebSearch")));
+
+        const QString researchPrompt = logs.at(1).value(QStringLiteral("prompt")).toString();
+        const QVariantList researchArgv = logs.at(1).value(QStringLiteral("argv")).toArray().toVariantList();
+        QVERIFY(researchPrompt.contains(QStringLiteral("Never guess fragile deep product URL paths that may return 404")));
+        QVERIFY(researchPrompt.contains(QStringLiteral("Live web search is enabled for planning")));
+        QVERIFY(researchPrompt.contains(QStringLiteral("verify real, working HTTP(S) starting URLs")));
+        QVERIFY(researchArgv.contains(QStringLiteral("WebSearch")));
+    }
 };
 
 QTEST_GUILESS_MAIN(MultiProviderTests)

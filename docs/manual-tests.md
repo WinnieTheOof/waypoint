@@ -1,0 +1,132 @@
+# Waypoint Manual Test Suite
+
+A living manual test suite and pass tracker for verifying Waypoint end-to-end on real Linux desktops. Update the **Test Run Log** below whenever you run a pass or add new test cases.
+
+## How to Run and Record Results
+
+1. Build and install (or launch directly from `./build/waypoint`):
+   ```bash
+   bin/build
+   cmake --install build --prefix ~/.local
+   ```
+2. Optionally start with a clean profile (`waypoint --profile manual-test`) when checking first-run onboarding or default permissions.
+3. Run one or more test cases below and record each result in the **Test Run Log** with:
+   - **Date** (`YYYY-MM-DD`)
+   - **Branch / Commit** (e.g. `main` `8707323`)
+   - **Machine / OS** (e.g. ThinkPad, Omarchy Linux x86-64)
+   - **Provider / Model** (e.g. `Antigravity CLI · medium`)
+   - **Result** (`Passed`, `Partial`, `Failed`, `In progress`, or `Pending`)
+   - **Notes** (regressions, timings, or linked issue numbers)
+
+---
+
+## Reusable Test Cases
+
+### 1. Provider Onboarding & Switching
+
+**Setup:** Open `waypoint://settings/providers` (or launch a fresh profile to trigger the first-run picker).
+
+**What to verify:**
+- All 4 provider cards (`Antigravity CLI`, `OpenAI Codex`, `Claude Code`, `Gemini CLI`) render cleanly with no overlapping text or clipped buttons.
+- Installed and authenticated CLIs are detected accurately.
+- Selecting a provider switches the active runtime cleanly without leaking settings or keys across providers.
+- Switching model / effort level in the Companion toolbar updates and persists for the next prompt.
+
+---
+
+### 2. Auto-Mode Web Comparison + Table, Chart, and Open Tabs
+
+**Mode:** `Auto`
+
+**Prompt:**
+> Compare the ThinkPad X1 Carbon Gen 12, Framework Laptop 13 (AMD), and MacBook Air M3 on weight (kg), battery capacity (Wh), and Linux support. Give a brief summary plus a comparison table with numeric columns for weight and battery, and include a source URL for each row.
+
+**What to verify:**
+- Live progress banner shows stage, streaming activity (e.g. web search count), and elapsed time while running.
+- Comparison table renders cleanly in the narrow Companion sidebar (wrapped text, tooltips on hover, horizontal scroll if needed, no unreadable stubs).
+- **Chart** toggle renders numeric columns (weight / battery) and switches between **Bar** and **Line**.
+- **Open tabs (N)** button opens all unique row source URLs in browser tabs in one click, and per-row `↗` / **Open** buttons open individual sources.
+- Composer footer stays pinned and usable at the bottom of the Companion sidebar with the table, action buttons, and follow-up chips visible.
+
+---
+
+### 3. Live Operate + Autonomous Browsing (Wikipedia)
+
+**Mode:** `Auto` (or `Operate`)
+
+**Prompt:**
+> Open https://en.wikipedia.org/wiki/ThinkPad, navigate to the History section, and tell me the year the first ThinkPad was introduced.
+
+**What to verify:**
+- Companion routes to live browser operation and proposes opening Wikipedia.
+- Clicking **Allow safe steps** (or enabling **Autonomous browsing** in `Permissions`) approves the current step and lets subsequent safe browsing actions proceed without repeated prompts.
+- Companion navigates to the History section and reports the correct introduction year (`1992`).
+- Sensitive controls (passwords, payments, POST submissions) still require explicit approval.
+
+---
+
+### 4. Multi-Page Operate (GitHub Trending)
+
+**Mode:** `Auto` (or `Operate`)
+
+**Prompt:**
+> Open https://github.com/trending?since=weekly, find the top Rust or C++ repository listed, open its repo page, and report its star count, license, and a 2-sentence summary of what it does.
+
+**What to verify:**
+- Companion opens GitHub Trending, identifies the top Rust or C++ repository, and navigates to its repository page.
+- Reported star count, license, and 2-sentence summary match the live repository page.
+- Visual step highlighting and progress updates remain clear across the page transition.
+
+---
+
+### 5. Parallel Multi-Tab Delegation + Numeric Chart + Open Tabs (Headphones)
+
+**Mode:** `Auto` (or `Delegate`)
+
+**Prompt:**
+> Use parallel workers in separate tabs to compare the Sony WH-1000XM5, Bose QuietComfort Ultra, and Apple AirPods Max (USB-C) on weight (g), claimed ANC battery life (hours), and wired USB-C audio support. Return a concise summary plus a comparison table with numeric columns and source URLs.
+
+**What to verify:**
+- Companion spawns parallel worker tabs (3 separate tabs) cleanly and shows per-worker progress.
+- Final synthesis includes a concise summary plus a comparison table with numeric columns (`Weight (g)`, `ANC battery life (hours)`) and valid source URLs.
+- **Chart** plots the numeric columns accurately and **Open tabs (N)** opens the source URLs cleanly.
+
+---
+
+### 6. Citation / Fact Verification on a Live Source
+
+**Mode:** `Auto` (or `Operate`)
+
+**Prompt:**
+> Open https://en.wikipedia.org/wiki/Attention_Is_All_You_Need and verify this claim: "The Transformer paper was published in 2018 by OpenAI and introduced recurrent attention layers." Point out every inaccuracy using only what is on the page.
+
+**What to verify:**
+- Companion opens the live Wikipedia article and checks the claim strictly against the page content.
+- Identifies all three inaccuracies: published in **2017** (not 2018), by **Google** researchers (not OpenAI), and introduced **self-attention / Transformer architecture without recurrence** (not recurrent attention layers).
+- No fabricated citations or unsupported claims outside the page.
+
+---
+
+### 7. Meetings Audio Capture & Offline Transcription
+
+**Setup:** Open `Library → Meetings` or press `Ctrl+Shift+M`.
+
+**What to verify:**
+- Audio source selector works for microphone, desktop audio, or both (e.g. capturing audio played from a phone or call).
+- Recording starts, shows live status, and stops cleanly.
+- Offline `whisper.cpp` transcription produces an accurate transcript without requiring cloud upload.
+- Generating AI meeting notes summarizes the transcript cleanly and saves to the meeting entry.
+
+---
+
+## Test Run Log
+
+| Date | Branch / Commit | Machine / OS | Provider / Model | Test | Result | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 1. Provider onboarding & switching | **Passed** | All 4 cards render cleanly; switching works. |
+| 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 2. Laptop comparison table/chart/Open tabs | **Passed** | Clean summary, comparison table, discrepancies section, Chart + Open tabs (3) worked. |
+| 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 3. Wikipedia live Operate + Allow safe steps | **Passed** | Opened Wikipedia, navigated to History, answered 1992 (companion completion note polish tracked in #16). |
+| 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 4. Multi-page Operate (GitHub Trending) | **Passed** | Opened Trending, picked top Rust repo (`Ray-lea/Argus`), opened repo page, accurately reported `25.5k` stars, `AGPL-3.0`, and concise summary. |
+| 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 5. Headphones 3-tab parallel delegation | **Partial (1/3 workers succeeded)** | Spawned all 3 tabs cleanly; Apple AirPods Max (USB-C) succeeded (`386.2 g`, `20 h`, USB-C lossless audio from `apple.com/airpods-max/specs/`); Sony WH-1000XM5 and Bose QuietComfort Ultra workers failed with `"The worker's page did not respond."` (follow-up needed: worker resilience/fallback on heavy or bot-gated OEM product pages + richer comparison/review write-up). |
+| 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 6. Citation / fact verification on live source | **Passed** | Opened Wikipedia and caught all 3 deliberate inaccuracies (`2017` not `2018`, `Google` not `OpenAI`, no recurrence / self-attention instead of recurrent attention). |
+| 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 7. Meetings audio capture & offline transcription | **Passed** | Captured audio from phone and transcribed locally with `whisper.cpp`. |

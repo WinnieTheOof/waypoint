@@ -4,4 +4,4 @@ Waypoint is a standalone Linux browser with a built-in Codex companion. It uses 
 
 Open **Waypoint** from the app launcher. Use **Operate** for browser tasks, **Ask** for a question, and **Research** for live web research.
 
-[Setup and verification](docs/setup.md) · [Strawberry workflow inventory](docs/feature-matrix.md)
+[Setup and verification](docs/setup.md) · [Manual test suite](docs/manual-tests.md) · [Strawberry workflow inventory](docs/feature-matrix.md)

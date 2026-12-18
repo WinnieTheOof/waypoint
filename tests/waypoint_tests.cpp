@@ -3472,13 +3472,23 @@ private slots:
         QVERIFY(followupPrompt && !followupPrompt->property("text").toString().trimmed().isEmpty());
         QCOMPARE(restoredCompanion->property("phase").toString(), QStringLiteral("idle"));
 
-        // Verify composer + Send/Run workflow button remain pinned within companion's visible bounds
-        // even when ResultTableCard and follow-up suggestion chips are visible.
+        // Verify composer auto-expands with multi-line text, caps cleanly, and keeps Send/Run workflow
+        // pinned within companion's visible bounds even when ResultTableCard and follow-up chips are visible.
+        auto *promptScroll = item(restoredCompanion, "promptScroll");
+        QVERIFY(promptScroll && promptScroll->isVisible());
         auto *composerSend = item(restoredCompanion, "runLoadedSkill");
         if (!composerSend)
             composerSend = item(restoredCompanion, "sendCompanionMessage");
         QVERIFY(composerSend && composerSend->isVisible());
-        const QPointF promptBottom = followupPrompt->mapToItem(restoredCompanion, QPointF(0, followupPrompt->height()));
+        const QString savedDraft = followupPrompt->property("text").toString();
+        followupPrompt->setProperty("text", QStringLiteral("Short"));
+        QTRY_VERIFY(promptScroll->height() <= 64.0);
+        const qreal shortPromptHeight = promptScroll->height();
+        followupPrompt->setProperty("text", QStringLiteral("Line 1\nLine 2\nLine 3\nLine 4\nLine 5"));
+        QTRY_VERIFY(promptScroll->height() > shortPromptHeight + 10.0);
+        followupPrompt->setProperty("text", QStringLiteral("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15"));
+        QTRY_VERIFY(promptScroll->height() <= 161.0);
+        const QPointF promptBottom = promptScroll->mapToItem(restoredCompanion, QPointF(0, promptScroll->height()));
         const QPointF sendBottom = composerSend->mapToItem(restoredCompanion, QPointF(0, composerSend->height()));
         QVERIFY2(promptBottom.y() <= restoredCompanion->height() + 1.0,
                  qPrintable(QStringLiteral("Composer prompt clipped: bottom=%1 > companion.height=%2")
@@ -3486,6 +3496,21 @@ private slots:
         QVERIFY2(sendBottom.y() <= restoredCompanion->height() + 1.0,
                  qPrintable(QStringLiteral("Composer send button clipped: bottom=%1 > companion.height=%2")
                      .arg(sendBottom.y()).arg(restoredCompanion->height())));
+        followupPrompt->setProperty("text", savedDraft);
+
+        // Verify stale comparison table collapses when a subsequent non-table turn arrives, and expands on demand.
+        const QVariantList prevConversation = restoredCompanion->property("conversation").toList();
+        QVariantList extendedConversation = prevConversation;
+        extendedConversation.append(QVariantMap{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("text"), QStringLiteral("Follow-up without table")}});
+        extendedConversation.append(QVariantMap{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("text"), QStringLiteral("Plain answer")}});
+        restoredCompanion->setProperty("conversation", extendedConversation);
+        QTRY_VERIFY(!companionTable->isVisible());
+        auto *toggleEarlierTableBtn = item(restoredCompanion, "toggleEarlierTableButton");
+        QTRY_VERIFY(toggleEarlierTableBtn && toggleEarlierTableBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(toggleEarlierTableBtn, "click"));
+        QTRY_VERIFY(companionTable->isVisible());
+        restoredCompanion->setProperty("earlierTableExpanded", false);
+        restoredCompanion->setProperty("conversation", prevConversation);
 
         // Verify live media capture indicator + one-click Stop button, tab mute toggle, and tab hover preview metadata.
         const int activeRichTabId = restoredWindow->property("activeTabId").toInt();

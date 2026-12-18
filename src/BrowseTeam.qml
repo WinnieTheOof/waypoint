@@ -54,9 +54,11 @@ Item {
         setContext(question, userInstructions, context, sources, includeMemory, memoryCompanion)
         phase = "planning"
         status = qsTr("Planning the delegated work…")
+        const hasExplicitUrl = /https?:\/\/\S+/i.test(goal)
         coordinator.askWithContext({
             question: goal,
             browser_role: "plan",
+            research: !hasExplicitUrl,
             usage_chat: chatId,
             provider: modelOptions?.provider || "",
             model: modelOptions?.model || "",

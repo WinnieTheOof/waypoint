@@ -25,6 +25,8 @@ Item {
     readonly property int controlLimit: 12
     property string expectedUrl: ""
     property string report: ""
+    property int loadChecks: 0
+    property bool retriedRootOrigin: false
     readonly property var page: tabId < 0 ? null : shell.tabPage(tabId)
     readonly property bool finished: phase === "done" || phase === "failed"
     signal checkpointReady(var checkpoint)
@@ -44,6 +46,8 @@ Item {
             return
         }
         userFeedback = checkpoint?.userFeedback || []
+        loadChecks = 0
+        retriedRootOrigin = false
         phase = "loading"
         expectedUrl = checkpoint?.nextPage || assignment.url
         visitedUrls = observations.map(item => item.page)
@@ -97,6 +101,7 @@ Item {
     function recheckPage() {
         expectedUrl = String(page.url)
         saveCheckpoint(expectedUrl)
+        loadChecks = 0
         phase = "loading"
         status = qsTr("Checking the worker tab again…")
         deadline.restart()
@@ -124,7 +129,9 @@ Item {
     }
 
     function applyControl(request, automatic) {
-        if (page.loading || page.revision !== snapshotRevision || !workspace.sameOrigin(assignment.url, page.url)) {
+        if ((page.loading && Number(page.loadProgress || 0) < 80)
+                || page.revision !== snapshotRevision
+                || !workspace.sameOrigin(assignment.url, page.url)) {
             if (request.link) {
                 recheckPage()
             } else {
@@ -209,6 +216,7 @@ Item {
 
     function followLink(link) {
         saveCheckpoint(link.url === link.citation ? link.url : "")
+        loadChecks = 0
         phase = "loading"
         expectedUrl = link.url
         status = qsTr("Following “%1”").arg(link.label)
@@ -240,14 +248,64 @@ Item {
             page?.stop()
     }
 
+    function sanitizePageError(message) {
+        let text = String(message || "")
+            .replace(/<[^>]+>/g, "")
+            .replace(/\$\d+/g, "")
+            .replace(/\s+/g, " ")
+            .trim()
+        text = text.replace(/:\s*$/, "").trim()
+        return text || qsTr("The page could not be loaded.")
+    }
+
+    function rootOriginUrl(address) {
+        const match = String(address || "").trim().match(/^(https?:\/\/[^\/?#]+)(\/[^?#]*)?/i)
+        if (!match)
+            return ""
+        const path = match[2] || "/"
+        return (path && path !== "/") ? (match[1] + "/") : ""
+    }
+
+    function isNotFoundError(message) {
+        const lower = String(message || "").toLowerCase()
+        return lower.includes("no webpage was found")
+            || lower.includes("404")
+            || lower.includes("not found")
+    }
+
+    function tryRootOriginFallback(reason) {
+        if (retriedRootOrigin || observations.length > 0 || !page || !isNotFoundError(reason))
+            return false
+        const fallback = rootOriginUrl(expectedUrl || assignment.url)
+        if (!fallback || fallback === expectedUrl)
+            return false
+        retriedRootOrigin = true
+        loadChecks = 0
+        phase = "loading"
+        expectedUrl = fallback
+        status = qsTr("Starting page not found — opening site home…")
+        page.url = fallback
+        deadline.restart()
+        navigationSettle.restart()
+        return true
+    }
+
     function readPage() {
         if (phase !== "loading" || !page)
             return
-        if (page.loading)
-            return
         if (page.failure) {
-            fail(page.failure)
+            if (tryRootOriginFallback(page.failure))
+                return
+            fail(sanitizePageError(page.failure))
             return
+        }
+        if (page.loading) {
+            const progress = Number(page.loadProgress || 0)
+            if (!(loadChecks >= 10 && progress >= 80)) {
+                loadChecks++
+                navigationSettle.restart()
+                return
+            }
         }
         if (!workspace.sameOrigin(assignment.url, page.url)) {
             fail(qsTr("The page left the worker’s approved site."))
@@ -266,6 +324,10 @@ Item {
                 fail(qsTr("The page changed while the worker was reading it."))
                 return
             }
+            const titleLower = String(data.title || "").toLowerCase()
+            if ((titleLower.includes("404") || titleLower.includes("page not found") || titleLower.includes("not found"))
+                    && tryRootOriginFallback(data.title))
+                return
             snapshot = data
             snapshotRevision = revision
             visitedUrls = [...visitedUrls, expectedUrl, String(page.url)]
@@ -324,6 +386,7 @@ Item {
                 return
             }
             if (worker.page.revision !== worker.snapshotRevision) {
+                worker.loadChecks = 0
                 worker.phase = "loading"
                 worker.expectedUrl = String(worker.page.url)
                 deadline.restart()
@@ -376,10 +439,13 @@ Item {
         target: worker.page
         function onVisited() { navigationSettle.restart() }
         function onFailureChanged() {
-            if (worker.phase === "loading" && worker.page?.failure)
-                worker.fail(worker.page.failure)
+            if (worker.phase === "loading" && worker.page?.failure) {
+                if (worker.tryRootOriginFallback(worker.page.failure))
+                    return
+                worker.fail(worker.sanitizePageError(worker.page.failure))
+            }
         }
     }
-    Timer { id: navigationSettle; interval: 180; onTriggered: worker.readPage() }
-    Timer { id: deadline; interval: 18000; onTriggered: worker.fail(qsTr("The worker’s page did not respond.")) }
+    Timer { id: navigationSettle; interval: 350; onTriggered: worker.readPage() }
+    Timer { id: deadline; interval: 30000; onTriggered: worker.fail(qsTr("The worker’s page did not respond.")) }
 }
