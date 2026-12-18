@@ -77,6 +77,58 @@ Rectangle {
     }
     readonly property bool running: phase !== "idle"
     readonly property bool ready: !running && !backend.busy && !researchGroup.busy
+    readonly property bool activeProgressVisible: running
+        && phase !== "approval"
+        && phase !== "waiting_user"
+        && phase !== "delegated"
+    readonly property string activeProgressStage: {
+        if (!activeProgressVisible)
+            return ""
+        if (phase === "context")
+            return qsTr("Reading visible pages…")
+        if (phase === "reading")
+            return qsTr("Inspecting the page…")
+        if (phase === "research")
+            return qsTr("Researching primary & independent sources…")
+        if (phase === "acting")
+            return status || qsTr("Running step…")
+        if (phase === "thinking") {
+            if (mode === "auto")
+                return qsTr("Choosing workflow…")
+            if (mode === "research")
+                return qsTr("Synthesizing comparison…")
+            if (mode === "operate")
+                return qsTr("Planning next browser step…")
+            return qsTr("Working with %1…").arg(providerShortName(runProvider || activeProviderId()))
+        }
+        return status
+    }
+    readonly property string activeProgressDetail: {
+        if (!activeProgressVisible)
+            return ""
+        if (phase === "research") {
+            const activity = researchGroup.activity || ""
+            if (activity)
+                return activity
+            return status !== activeProgressStage ? status : ""
+        }
+        if (phase === "thinking") {
+            const activity = backend.activity || ""
+            if (activity)
+                return activity
+            return status !== activeProgressStage ? status : ""
+        }
+        return ""
+    }
+    readonly property int activeElapsedSeconds: {
+        if (!activeProgressVisible)
+            return 0
+        if (phase === "research")
+            return researchGroup.elapsedSeconds || 0
+        if (phase === "thinking")
+            return backend.elapsedSeconds || 0
+        return 0
+    }
     readonly property bool canSwitchChat: !running || (!shell.privateWindow && phase === "delegated")
     readonly property var browserTeam: delegations.forChat(chatId)
     readonly property var taskPermissions: phase === "delegated" ? browserTeam?.browserPermissions || runPermissions : runPermissions
@@ -185,6 +237,8 @@ Rectangle {
             return qsTr("Claude Code")
         if (providerId === "gemini")
             return qsTr("Gemini CLI")
+        if (providerId === "antigravity")
+            return qsTr("Antigravity CLI")
         return qsTr("OpenAI Codex")
     }
 
@@ -198,6 +252,8 @@ Rectangle {
             return "Claude"
         if (providerId === "gemini")
             return "Gemini"
+        if (providerId === "antigravity")
+            return "Antigravity"
         return "Codex"
     }
 
@@ -357,6 +413,47 @@ Rectangle {
     function exportResult(pdf) {
         const path = workspace.exportReport(goal, resultText, pdf, replyTable)
         status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
+    }
+
+    function formatElapsed(seconds) {
+        const total = Math.max(0, Math.floor(Number(seconds) || 0))
+        if (total < 60)
+            return qsTr("%1s").arg(total)
+        const mins = Math.floor(total / 60)
+        const secs = total % 60
+        return qsTr("%1m %2s").arg(mins).arg(secs < 10 ? "0" + secs : String(secs))
+    }
+
+    function openComparisonTabs(urls) {
+        if (!urls || !urls.length)
+            return 0
+        const unique = []
+        const seen = {}
+        for (let i = 0; i < urls.length; i++) {
+            const raw = String(urls[i] || "").trim()
+            if (!raw || seen[raw] || !workspace.isWebUrl(raw))
+                continue
+            seen[raw] = true
+            unique.push(raw)
+        }
+        if (!unique.length)
+            return 0
+        const owner = shell.chatLayout !== "side" ? chatId : ""
+        let opened = 0
+        for (let i = 0; i < unique.length; i++) {
+            const id = shell.openTab(unique[i], i === 0, null, "", false, false, null, owner)
+            if (id < 0)
+                break
+            opened++
+        }
+        if (opened > 0) {
+            status = opened === unique.length
+                ? qsTr("Opened %n tab(s).", "", opened)
+                : qsTr("Opened %1 of %2 tabs (tab limit reached).").arg(opened).arg(unique.length)
+        } else {
+            status = qsTr("Could not open comparison tabs (tab limit reached).")
+        }
+        return opened
     }
 
     function previousTurns() {
@@ -839,6 +936,13 @@ Rectangle {
         return true
     }
 
+    function pageStillBlocking(page) {
+        if (!page || !page.loading)
+            return false
+        const progress = Number(page.loadProgress || 0)
+        return !(loadChecks >= 10 && progress >= 80)
+    }
+
     function inspectVisiblePages() {
         const entries = visiblePagesToRead
         const pages = entries.map(entry => shell.tabPage(entry.id))
@@ -848,8 +952,8 @@ Rectangle {
             return
         }
         status = qsTr("Reading visible pages…")
-        if (pages.some(page => page.loading)) {
-            if (++loadChecks <= 32)
+        if (pages.some(page => pageStillBlocking(page))) {
+            if (++loadChecks <= 85)
                 settle.restart()
             else
                 stopWith(qsTr("The page is taking too long to load."))
@@ -988,8 +1092,8 @@ Rectangle {
         }
         phase = "reading"
         status = qsTr("Inspecting the page…")
-        if (page.loading) {
-            if (++loadChecks <= 32) {
+        if (pageStillBlocking(page)) {
+            if (++loadChecks <= 85) {
                 settle.restart()
                 return
             }
@@ -1215,6 +1319,24 @@ Rectangle {
     }
 
     function approve() {
+        performApprovedStep(false)
+    }
+
+    function approveAndAllowSafeSteps() {
+        if (phase !== "approval" || !nextAction)
+            return
+        if (nextAction.action?.kind !== "mcp_call") {
+            const autonomous = Object.assign({}, runPermissions, {
+                worker_link: "allow",
+                navigate: "allow",
+                switch_tab: "allow",
+                scroll: "allow",
+                select: "allow",
+                type: "allow",
+                click: "allow"
+            })
+            setTaskPermissions(autonomous)
+        }
         performApprovedStep(false)
     }
 
@@ -1642,35 +1764,566 @@ Rectangle {
 
         ScrollView {
             id: transcriptScroll
+            objectName: "companionBodyScroll"
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumHeight: 60
+            Layout.preferredHeight: 200
             contentWidth: availableWidth
             clip: true
-            TextArea {
-                id: transcript
-                objectName: "chatTranscript"
-                readOnly: true
-                selectByMouse: true
-                persistentSelection: true
-                wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.PlainText
-                background: null
-                text: {
-                    const turns = pane.conversation.map(turn =>
-                        (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
-                    if (pane.phase === "delegated" && browserTeam) {
-                        if (browserTeam.phase === "approval" || browserTeam.phase === "revising") {
-                            turns.push(browserTeam.planText())
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            ColumnLayout {
+                width: transcriptScroll.availableWidth
+                spacing: 9
+
+                TextArea {
+                    id: transcript
+                    objectName: "chatTranscript"
+                    Layout.fillWidth: true
+                    readOnly: true
+                    selectByMouse: true
+                    persistentSelection: true
+                    wrapMode: TextEdit.Wrap
+                    textFormat: TextEdit.PlainText
+                    background: null
+                    text: {
+                        const turns = pane.conversation.map(turn =>
+                            (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
+                        if (pane.phase === "delegated" && browserTeam) {
+                            if (browserTeam.phase === "approval" || browserTeam.phase === "revising") {
+                                turns.push(browserTeam.planText())
+                            } else {
+                                turns.push(...browserTeam.progress.map(entry => entry.name + " · " + entry.status))
+                            }
                         } else {
-                            turns.push(...browserTeam.progress.map(entry => entry.name + " · " + entry.status))
+                            turns.push(...pane.trace.map((step, index) => (index + 1) + ". " + step))
+                            if (pane.running && pane.resultText)
+                                turns.push(pane.resultText)
                         }
-                    } else {
-                        turns.push(...pane.trace.map((step, index) => (index + 1) + ". " + step))
-                        if (pane.running && pane.resultText)
-                            turns.push(pane.resultText)
+                        return turns.join("\n\n") || (pane.running ? ""
+                            : qsTr("Ask a question, research a topic, or give the companion a task on the current page."))
                     }
-                    return turns.join("\n\n") || (pane.running ? ""
-                        : qsTr("Ask a question, research a topic, or give the companion a task on the current page."))
+                }
+
+                Frame {
+                    id: starterWorkflowsCard
+                    objectName: "starterWorkflowsCard"
+                    Layout.fillWidth: true
+                    visible: pane.conversation.length === 0 && !pane.running && !pane.resultText
+                    padding: 8
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 6
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Quick workflows")
+                            font.weight: Font.DemiBold
+                            font.pixelSize: 12
+                            opacity: 0.8
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Repeater {
+                                model: pane.quickWorkflows
+                                delegate: ToolButton {
+                                    required property int index
+                                    required property var modelData
+                                    objectName: "quickWorkflow-" + index
+                                    text: modelData.title
+                                    onClicked: pane.loadWorkflow(modelData)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ComboBox {
+                    id: tableChoice
+                    Layout.fillWidth: true
+                    visible: !pane.running && pane.conversationTables.length > 1
+                    model: pane.conversationTables.map(table => table.title || qsTr("Comparison table"))
+                }
+
+                ResultTableCard {
+                    objectName: "companionResultTable"
+                    Layout.fillWidth: true
+                    shell: pane.shell
+                    persistable: !pane.shell.privateWindow && Boolean(pane.chatId)
+                    table: pane.running ? null : pane.conversationTables[Math.max(0, tableChoice.currentIndex)] || null
+                    onExportStatus: message => pane.status = message
+                    onOpenUrls: urls => pane.openComparisonTabs(urls)
+                    onTableEdited: updatedTable => {
+                        const entry = pane.conversationTableEntries[Math.max(0, tableChoice.currentIndex)]
+                        if (!entry || entry.turnIndex < 0 || entry.turnIndex >= pane.conversation.length)
+                            return
+                        const updated = pane.conversation.slice()
+                        updated[entry.turnIndex] = Object.assign({}, updated[entry.turnIndex], { table: updatedTable })
+                        pane.conversation = updated
+                        if (!pane.shell.privateWindow && pane.chatId)
+                            chatHistory.updateTurnTable(pane.chatId, entry.turnIndex, updatedTable)
+                    }
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: !pane.running && Boolean(pane.resultText)
+                    Button { text: qsTr("Copy result"); onClicked: workspace.copy(pane.resultText + workspace.tableText(pane.replyTable)) }
+                    Button {
+                        objectName: "saveReport"
+                        visible: !shell.privateWindow
+                        text: qsTr("Save report")
+                        onClicked: {
+                            workspace.saveReport(pane.goal, pane.resultText, pane.chatId, pane.replyTable)
+                            pane.status = qsTr("Saved to Reports.")
+                        }
+                    }
+                    Button {
+                        objectName: "exportCompanionSlides"
+                        text: qsTr("Export slides")
+                        onClicked: {
+                            const path = workspace.exportReportSlides(pane.goal, pane.resultText, pane.replyTable)
+                            pane.status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
+                        }
+                    }
+                }
+
+                Flow {
+                    objectName: "followupSuggestionsRow"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: !pane.running && pane.suggestedFollowups.length > 0
+                    Repeater {
+                        model: pane.suggestedFollowups
+                        delegate: Button {
+                            required property int index
+                            required property var modelData
+                            objectName: "followupChip-" + index
+                            text: modelData.label
+                            onClicked: {
+                                prompt.text = modelData.prompt
+                                pane.workflowMode = modelData.mode || "ask"
+                                prompt.forceActiveFocus()
+                            }
+                        }
+                    }
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: !pane.running && Boolean(pane.suggestedUrl || pane.suggestedFind)
+                    Button {
+                        visible: Boolean(pane.suggestedUrl)
+                        text: qsTr("Open suggested page")
+                        onClicked: {
+                            if (shell.openCompanionPage(pane.suggestedUrl) >= 0)
+                                pane.suggestedUrl = ""
+                        }
+                    }
+                    Button {
+                        visible: Boolean(pane.suggestedFind)
+                        text: qsTr("Find on page")
+                        onClicked: {
+                            const page = shell.tabPage(pane.taskTab)
+                            if (!page || page.revision !== pane.pageRevision) {
+                                pane.status = qsTr("The page has changed. Ask again for the current page.")
+                                return
+                            }
+                            shell.chooseTab(pane.taskTab)
+                            page.findText(pane.suggestedFind)
+                            pane.suggestedFind = ""
+                        }
+                    }
+                }
+
+                Frame {
+                    id: progressBanner
+                    objectName: "companionProgressBanner"
+                    Layout.fillWidth: true
+                    visible: pane.activeProgressVisible
+                    padding: 10
+                    background: Rectangle {
+                        radius: 8
+                        color: Qt.alpha(theme.accent, 0.08)
+                        border.color: Qt.alpha(theme.accent, 0.35)
+                    }
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            BusyIndicator {
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                running: progressBanner.visible
+                                padding: 0
+                            }
+                            Label {
+                                id: progressStageLabel
+                                objectName: "companionProgressStage"
+                                Layout.fillWidth: true
+                                text: pane.activeProgressStage
+                                textFormat: Text.PlainText
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                id: progressElapsedLabel
+                                objectName: "companionProgressElapsed"
+                                visible: pane.activeElapsedSeconds > 0
+                                text: pane.formatElapsed(pane.activeElapsedSeconds)
+                                textFormat: Text.PlainText
+                                opacity: 0.75
+                                font.pixelSize: 12
+                            }
+                        }
+                        Label {
+                            id: progressDetailLabel
+                            objectName: "companionProgressDetail"
+                            Layout.fillWidth: true
+                            visible: Boolean(text)
+                            text: pane.activeProgressDetail
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            opacity: 0.85
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !pane.activeProgressVisible && Boolean(statusLabel.text)
+                    Label {
+                        id: statusLabel
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: pane.phase === "delegated" ? browserTeam?.status || "" : pane.status
+                    }
+                    Button {
+                        objectName: "retryCompanionButton"
+                        visible: !pane.running && Boolean(pane.lastFailedGoal)
+                        enabled: pane.ready && pane.sourcesReady
+                        text: qsTr("Retry")
+                        onClicked: {
+                            const retryGoal = pane.lastFailedGoal
+                            const retryMode = pane.lastFailedMode || "auto"
+                            pane.lastFailedGoal = ""
+                            pane.lastFailedMode = ""
+                            prompt.text = retryGoal
+                            pane.start(retryMode)
+                        }
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: pane.phase === "delegated" && Boolean(text)
+                    text: browserTeam?.planSaveError || ""
+                    wrapMode: Text.Wrap
+                }
+
+                Button {
+                    objectName: "reviewSavedDelegation"
+                    visible: !pane.running && Boolean(pane.savedPlan)
+                    enabled: pane.ready && pane.sourcesReady
+                    text: qsTr("Review saved plan")
+                    onClicked: pane.reviewSavedPlan(pane.savedPlan.planId)
+                }
+
+                Label {
+                    visible: pane.phase === "approval"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: pane.nextAction?.description ?? ""
+                    font.weight: Font.DemiBold
+                }
+
+                CheckBox {
+                    objectName: "useWorkerSiteSignIns"
+                    visible: !shell.privateWindow && pane.phase === "delegated" && browserTeam?.phase === "approval"
+                    text: qsTr("Use this profile’s site sign-ins")
+                    checked: browserTeam?.useSiteSignIns ?? false
+                    onToggled: if (browserTeam) browserTeam.useSiteSignIns = checked
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Workers can read signed-in pages on the approved sites for this run.")
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    visible: pane.phase === "delegated" && browserTeam?.phase === "approval"
+                    spacing: 4
+                    Button {
+                        objectName: "editDelegatedPlan"
+                        text: qsTr("Edit plan")
+                        onClicked: planReview.showFor(browserTeam, false)
+                    }
+                    Button {
+                        objectName: "requestDelegatedPlanRevision"
+                        text: qsTr("Revise plan with AI")
+                        onClicked: planReview.showFor(browserTeam, true)
+                    }
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: pane.running
+                    Button {
+                        objectName: "approvePageStep"
+                        visible: pane.phase === "approval"
+                        highlighted: true
+                        text: qsTr("Approve step")
+                        onClicked: pane.approve()
+                    }
+                    Button {
+                        objectName: "allowAutonomousStepButton"
+                        visible: pane.phase === "approval" && pane.nextAction?.action?.kind !== "mcp_call"
+                        text: qsTr("Allow safe steps")
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Allow safe browsing steps for this task and run this step now. Sensitive controls still ask for review.")
+                        onClicked: pane.approveAndAllowSafeSteps()
+                    }
+                    Button {
+                        objectName: "startBrowserWorkers"
+                        visible: pane.phase === "delegated" && browserTeam?.phase === "approval"
+                        text: qsTr("Start workers")
+                        onClicked: browserTeam?.acceptPlan()
+                    }
+                    Button {
+                        objectName: "stopCompanionTask"
+                        text: pane.phase === "delegated" && Boolean(browserTeam?.planId) ? qsTr("Pause workers") : qsTr("Stop task")
+                        onClicked: pane.cancel()
+                    }
+                }
+
+                ComboBox {
+                    id: workerTabs
+                    Layout.fillWidth: true
+                    visible: pane.phase === "delegated" && model.length > 0
+                    model: (browserTeam?.progress || []).filter(entry => entry.tabId >= 0)
+                    textRole: "name"
+                    valueRole: "tabId"
+                    onActivated: shell.chooseTab(currentValue)
+                }
+
+                WorkerRequests {
+                    objectName: "chatWorkerRequests"
+                    Layout.fillWidth: true
+                    shell: pane.shell
+                    run: pane.phase === "delegated" ? browserTeam : null
+                }
+
+                Frame {
+                    id: operateUserPromptCard
+                    objectName: "operateUserPromptCard"
+                    Layout.fillWidth: true
+                    visible: pane.phase === "waiting_user" && Boolean(pane.pendingUserPrompt)
+                    padding: 10
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 8
+                        Label {
+                            Layout.fillWidth: true
+                            text: pane.pendingUserPrompt?.kind === "ask_user"
+                                ? qsTr("Question from companion")
+                                : qsTr("Your turn in the browser")
+                            font.weight: Font.DemiBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: pane.pendingUserPrompt?.message || ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                        TextField {
+                            id: operateUserReplyField
+                            objectName: "operateUserReplyField"
+                            Layout.fillWidth: true
+                            visible: pane.pendingUserPrompt?.kind === "ask_user"
+                            placeholderText: qsTr("Type your answer…")
+                            selectByMouse: true
+                            onAccepted: {
+                                const text = operateUserReplyField.text
+                                operateUserReplyField.clear()
+                                pane.continueAfterUserPrompt(text)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "operateContinueButton"
+                                text: pane.pendingUserPrompt?.kind === "ask_user" ? qsTr("Send reply") : qsTr("Continue")
+                                highlighted: true
+                                enabled: pane.pendingUserPrompt?.kind !== "ask_user"
+                                    || operateUserReplyField.text.trim().length > 0
+                                onClicked: {
+                                    const text = operateUserReplyField.text
+                                    operateUserReplyField.clear()
+                                    pane.continueAfterUserPrompt(text)
+                                }
+                            }
+                            Button {
+                                text: qsTr("Stop task")
+                                onClicked: {
+                                    operateUserReplyField.clear()
+                                    pane.cancel()
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                    }
+                }
+
+                Frame {
+                    id: collectedItemsCard
+                    objectName: "collectedItemsCard"
+                    Layout.fillWidth: true
+                    visible: pane.collectedItems.length > 0
+                    padding: 8
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Collected items (%1)").arg(pane.collectedItems.length)
+                                font.weight: Font.DemiBold
+                            }
+                            Button {
+                                objectName: "exportCollectedIcs"
+                                visible: pane.collectedEventCount > 0 && typeof taskScratchpad !== "undefined" && Boolean(taskScratchpad)
+                                text: qsTr("Export .ics")
+                                onClicked: {
+                                    const res = taskScratchpad.exportIcs(pane.chatId || "active", workspace.downloadDirectory, "")
+                                    pane.status = res.ok
+                                        ? qsTr("Exported %1 calendar events to %2").arg(res.eventCount).arg(res.path)
+                                        : (res.error || qsTr("Could not export calendar events."))
+                                }
+                            }
+                            ToolButton {
+                                text: pane.collectedItemsExpanded ? qsTr("Hide") : qsTr("Show")
+                                onClicked: pane.collectedItemsExpanded = !pane.collectedItemsExpanded
+                            }
+                            ToolButton {
+                                text: qsTr("Clear")
+                                onClicked: if (typeof taskScratchpad !== "undefined" && taskScratchpad) taskScratchpad.clearChat(pane.chatId || "active")
+                            }
+                        }
+                        ScrollView {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.min(contentHeight, 140)
+                            contentWidth: availableWidth
+                            clip: true
+                            visible: pane.collectedItemsExpanded
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: 4
+                                Repeater {
+                                    model: pane.collectedItems
+                                    delegate: RowLayout {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.title || ""
+                                                textFormat: Text.PlainText
+                                                font.weight: Font.Medium
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: Boolean(pane.summarizeFields(modelData.fields))
+                                                text: pane.summarizeFields(modelData.fields)
+                                                textFormat: Text.PlainText
+                                                elide: Text.ElideRight
+                                                opacity: 0.75
+                                                font.pixelSize: 12
+                                            }
+                                        }
+                                        ToolButton {
+                                            visible: modelData.category === "event"
+                                                && typeof taskScratchpad !== "undefined" && Boolean(taskScratchpad)
+                                                && String(taskScratchpad.googleCalendarEventUrl(modelData)) !== ""
+                                            text: qsTr("Add to Calendar")
+                                            onClicked: {
+                                                const gcalUrl = taskScratchpad.googleCalendarEventUrl(modelData)
+                                                if (String(gcalUrl))
+                                                    pane.shell.openTab(gcalUrl, true, null)
+                                            }
+                                        }
+                                        ToolButton {
+                                            visible: Boolean(modelData.url)
+                                            text: qsTr("Open")
+                                            onClicked: pane.shell.openTab(modelData.url, true, null)
+                                        }
+                                        ToolButton {
+                                            text: "×"
+                                            Accessible.name: qsTr("Remove collected item")
+                                            onClicked: if (typeof taskScratchpad !== "undefined" && taskScratchpad) taskScratchpad.removeItem(pane.chatId || "active", modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(contentHeight, 82)
+                    contentWidth: availableWidth
+                    clip: true
+                    visible: pane.followups.length > 0
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 0
+                        Repeater {
+                            model: pane.followups
+                            delegate: RowLayout {
+                                required property int index
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelData.text.replace(/\s+/g, " ")
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    ToolTip.visible: mouse.hovered
+                                    ToolTip.text: modelData.text.slice(0, 180)
+                                    HoverHandler { id: mouse }
+                                }
+                                ToolButton {
+                                    objectName: "runQueuedMessage-" + index
+                                    text: pane.running ? qsTr("Steer") : qsTr("Run next")
+                                    onClicked: pane.steer(index)
+                                }
+                                ToolButton {
+                                    objectName: "editFollowup"
+                                    text: qsTr("Edit")
+                                    enabled: !prompt.text.trim()
+                                    onClicked: pane.editFollowup(index)
+                                }
+                                ToolButton {
+                                    text: "×"
+                                    Accessible.name: qsTr("Remove queued message")
+                                    onClicked: pane.replaceFollowups(
+                                        pane.followups.filter((entry, position) => position !== index), prompt.text)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             onContentHeightChanged: Qt.callLater(() => {
@@ -1680,608 +2333,181 @@ Rectangle {
             })
         }
 
-        Frame {
-            id: starterWorkflowsCard
-            objectName: "starterWorkflowsCard"
+        Rectangle {
             Layout.fillWidth: true
-            visible: pane.conversation.length === 0 && !pane.running && !pane.resultText
-            padding: 8
-            ColumnLayout {
-                width: parent.width
-                spacing: 6
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("Quick workflows")
-                    font.weight: Font.DemiBold
-                    font.pixelSize: 12
-                    opacity: 0.8
-                }
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: pane.quickWorkflows
-                        delegate: ToolButton {
-                            required property int index
-                            required property var modelData
-                            objectName: "quickWorkflow-" + index
-                            text: modelData.title
-                            onClicked: pane.loadWorkflow(modelData)
-                        }
-                    }
-                }
-            }
+            implicitHeight: 1
+            color: pane.shell.edge
         }
 
-        ComboBox {
-            id: tableChoice
+        ColumnLayout {
+            id: composerFooter
+            objectName: "companionComposerFooter"
             Layout.fillWidth: true
-            visible: !pane.running && pane.conversationTables.length > 1
-            model: pane.conversationTables.map(table => table.title || qsTr("Comparison table"))
-        }
-
-        ResultTableCard {
-            objectName: "companionResultTable"
-            Layout.fillWidth: true
-            shell: pane.shell
-            persistable: !pane.shell.privateWindow && Boolean(pane.chatId)
-            table: pane.running ? null : pane.conversationTables[Math.max(0, tableChoice.currentIndex)] || null
-            onExportStatus: message => pane.status = message
-            onTableEdited: updatedTable => {
-                const entry = pane.conversationTableEntries[Math.max(0, tableChoice.currentIndex)]
-                if (!entry || entry.turnIndex < 0 || entry.turnIndex >= pane.conversation.length)
-                    return
-                const updated = pane.conversation.slice()
-                updated[entry.turnIndex] = Object.assign({}, updated[entry.turnIndex], { table: updatedTable })
-                pane.conversation = updated
-                if (!pane.shell.privateWindow && pane.chatId)
-                    chatHistory.updateTurnTable(pane.chatId, entry.turnIndex, updatedTable)
-            }
-        }
-
-        RowLayout {
-            visible: !pane.running && Boolean(pane.resultText)
-            Button { text: qsTr("Copy result"); onClicked: workspace.copy(pane.resultText + workspace.tableText(pane.replyTable)) }
-            Button {
-                objectName: "saveReport"
-                visible: !shell.privateWindow
-                text: qsTr("Save report")
-                onClicked: {
-                    workspace.saveReport(pane.goal, pane.resultText, pane.chatId, pane.replyTable)
-                    pane.status = qsTr("Saved to Reports.")
-                }
-            }
-            Button {
-                objectName: "exportCompanionSlides"
-                text: qsTr("Export slides")
-                onClicked: {
-                    const path = workspace.exportReportSlides(pane.goal, pane.resultText, pane.replyTable)
-                    pane.status = path ? qsTr("Exported to %1").arg(path) : qsTr("Could not export the report.")
-                }
-            }
-        }
-
-        Flow {
-            objectName: "followupSuggestionsRow"
-            Layout.fillWidth: true
+            Layout.fillHeight: false
             spacing: 6
-            visible: !pane.running && pane.suggestedFollowups.length > 0
-            Repeater {
-                model: pane.suggestedFollowups
-                delegate: Button {
-                    required property int index
-                    required property var modelData
-                    objectName: "followupChip-" + index
-                    text: modelData.label
-                    onClicked: {
-                        prompt.text = modelData.prompt
-                        pane.workflowMode = modelData.mode || "ask"
-                        prompt.forceActiveFocus()
-                    }
-                }
-            }
-        }
 
-        RowLayout {
-            visible: !pane.running && Boolean(pane.suggestedUrl || pane.suggestedFind)
-            Button {
-                visible: Boolean(pane.suggestedUrl)
-                text: qsTr("Open suggested page")
-                onClicked: {
-                    if (shell.openCompanionPage(pane.suggestedUrl) >= 0)
-                        pane.suggestedUrl = ""
-                }
-            }
-            Button {
-                visible: Boolean(pane.suggestedFind)
-                text: qsTr("Find on page")
-                onClicked: {
-                    const page = shell.tabPage(pane.taskTab)
-                    if (!page || page.revision !== pane.pageRevision) {
-                        pane.status = qsTr("The page has changed. Ask again for the current page.")
-                        return
-                    }
-                    shell.chooseTab(pane.taskTab)
-                    page.findText(pane.suggestedFind)
-                    pane.suggestedFind = ""
-                }
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            visible: Boolean(statusLabel.text)
-            Label {
-                id: statusLabel
+            TextArea {
+                id: prompt
+                objectName: "prompt"
                 Layout.fillWidth: true
-                wrapMode: Text.Wrap
+                Layout.preferredHeight: pane.running ? 56 : 70
+                placeholderText: pane.running ? qsTr("Write a follow-up") : qsTr("What should the companion do?")
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                onTextChanged: {
+                    if (length > 4000)
+                        remove(4000, length)
+                    if (!pane.loadingChat && !shell.privateWindow)
+                        draftTimer.restart()
+                }
+                Keys.onReturnPressed: function(event) {
+                    if (event.modifiers === Qt.NoModifier && mentions.select()) {
+                        event.accepted = true
+                    } else if (event.modifiers & Qt.ShiftModifier) {
+                        event.accepted = false
+                    } else if (text.trim()) {
+                        const priority = Boolean(event.modifiers & Qt.ControlModifier)
+                        if (pane.running || (priority && pane.followups.length))
+                            pane.queueFollowup(priority)
+                        else
+                            pane.sendDraft()
+                    } else if (pane.followups.length) {
+                        pane.steer(0)
+                    } else {
+                        event.accepted = false
+                    }
+                }
+                Keys.onUpPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(-1)
+                Keys.onDownPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(1)
+                Keys.onEscapePressed: event => event.accepted = mentions.dismiss()
+            }
+
+            MentionPicker {
+                id: mentions
+                composer: prompt
+                enabled: pane.sourcesReady
+                lookup: query => pane.mentionChoices(query)
+                onChosen: (entry, token) => pane.attachMention(entry, token)
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: pane.mentionFeedback && Boolean(text)
+                text: pane.sourceMessage
                 textFormat: Text.PlainText
-                text: pane.phase === "delegated" ? browserTeam?.status || "" : pane.status
+                wrapMode: Text.Wrap
             }
-            Button {
-                objectName: "retryCompanionButton"
-                visible: !pane.running && Boolean(pane.lastFailedGoal)
-                enabled: pane.ready && pane.sourcesReady
-                text: qsTr("Retry")
-                onClicked: {
-                    const retryGoal = pane.lastFailedGoal
-                    const retryMode = pane.lastFailedMode || "auto"
-                    pane.lastFailedGoal = ""
-                    pane.lastFailedMode = ""
-                    prompt.text = retryGoal
-                    pane.start(retryMode)
+
+            ComboBox {
+                objectName: "slashSkills"
+                Layout.fillWidth: true
+                visible: pane.matchingSkills.length > 0
+                model: pane.matchingSkills
+                textRole: "title"
+                Accessible.name: qsTr("Matching skills")
+                onActivated: pane.loadWorkflow(pane.matchingSkills[currentIndex])
+            }
+
+            CheckBox {
+                id: includePage
+                objectName: "includePageContext"
+                visible: shell.browserVisible && !shell.libraryVisible
+                checked: !shell.privateWindow
+                text: shell.splitVisible && !shell.libraryVisible
+                    ? qsTr("Include both visible pages") : qsTr("Include the visible page")
+            }
+
+            CheckBox {
+                id: includeMemory
+                objectName: "includeSavedMemory"
+                visible: !shell.privateWindow && pane.memoryAvailable
+                checked: !shell.privateWindow
+                text: qsTr("Use saved memory")
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 4
+                ToolButton {
+                    objectName: "attachSources"
+                    text: pane.attachedPages.length > 0
+                        ? qsTr("Sources (%1)").arg(pane.attachedPages.length) : qsTr("Attach sources")
+                    onClicked: sourceDialog.open()
                 }
-            }
-        }
-
-        Label {
-            Layout.fillWidth: true
-            visible: pane.phase === "delegated" && Boolean(text)
-            text: browserTeam?.planSaveError || ""
-            wrapMode: Text.Wrap
-        }
-
-        Button {
-            objectName: "reviewSavedDelegation"
-            visible: !pane.running && Boolean(pane.savedPlan)
-            enabled: pane.ready && pane.sourcesReady
-            text: qsTr("Review saved plan")
-            onClicked: pane.reviewSavedPlan(pane.savedPlan.planId)
-        }
-
-        Label {
-            visible: pane.phase === "approval"
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            text: pane.nextAction?.description ?? ""
-            font.weight: Font.DemiBold
-        }
-
-        CheckBox {
-            objectName: "useWorkerSiteSignIns"
-            visible: !shell.privateWindow && pane.phase === "delegated" && browserTeam?.phase === "approval"
-            text: qsTr("Use this profile’s site sign-ins")
-            checked: browserTeam?.useSiteSignIns ?? false
-            onToggled: if (browserTeam) browserTeam.useSiteSignIns = checked
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Workers can read signed-in pages on the approved sites for this run.")
-        }
-
-        Flow {
-            Layout.fillWidth: true
-            visible: pane.phase === "delegated" && browserTeam?.phase === "approval"
-            spacing: 4
-            Button {
-                objectName: "editDelegatedPlan"
-                text: qsTr("Edit plan")
-                onClicked: planReview.showFor(browserTeam, false)
-            }
-            Button {
-                objectName: "requestDelegatedPlanRevision"
-                text: qsTr("Revise plan with AI")
-                onClicked: planReview.showFor(browserTeam, true)
-            }
-        }
-
-        RowLayout {
-            visible: pane.running
-            Button { objectName: "approvePageStep"; visible: pane.phase === "approval"; text: qsTr("Approve step"); onClicked: pane.approve() }
-            Button {
-                objectName: "startBrowserWorkers"
-                visible: pane.phase === "delegated" && browserTeam?.phase === "approval"
-                text: qsTr("Start workers")
-                onClicked: browserTeam?.acceptPlan()
-            }
-            Button {
-                objectName: "stopCompanionTask"
-                text: pane.phase === "delegated" && Boolean(browserTeam?.planId) ? qsTr("Pause workers") : qsTr("Stop task")
-                onClicked: pane.cancel()
-            }
-        }
-
-        ComboBox {
-            id: workerTabs
-            Layout.fillWidth: true
-            visible: pane.phase === "delegated" && model.length > 0
-            model: (browserTeam?.progress || []).filter(entry => entry.tabId >= 0)
-            textRole: "name"
-            valueRole: "tabId"
-            onActivated: shell.chooseTab(currentValue)
-        }
-
-        WorkerRequests {
-            objectName: "chatWorkerRequests"
-            Layout.fillWidth: true
-            shell: pane.shell
-            run: pane.phase === "delegated" ? browserTeam : null
-        }
-
-        Frame {
-            id: operateUserPromptCard
-            objectName: "operateUserPromptCard"
-            Layout.fillWidth: true
-            visible: pane.phase === "waiting_user" && Boolean(pane.pendingUserPrompt)
-            padding: 10
-            ColumnLayout {
-                width: parent.width
-                spacing: 8
-                Label {
-                    Layout.fillWidth: true
-                    text: pane.pendingUserPrompt?.kind === "ask_user"
-                        ? qsTr("Question from companion")
-                        : qsTr("Your turn in the browser")
-                    font.weight: Font.DemiBold
-                }
-                Label {
-                    Layout.fillWidth: true
-                    text: pane.pendingUserPrompt?.message || ""
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                }
-                TextField {
-                    id: operateUserReplyField
-                    objectName: "operateUserReplyField"
-                    Layout.fillWidth: true
-                    visible: pane.pendingUserPrompt?.kind === "ask_user"
-                    placeholderText: qsTr("Type your answer…")
-                    selectByMouse: true
-                    onAccepted: {
-                        const text = operateUserReplyField.text
-                        operateUserReplyField.clear()
-                        pane.continueAfterUserPrompt(text)
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Button {
-                        objectName: "operateContinueButton"
-                        text: pane.pendingUserPrompt?.kind === "ask_user" ? qsTr("Send reply") : qsTr("Continue")
-                        highlighted: true
-                        enabled: pane.pendingUserPrompt?.kind !== "ask_user"
-                            || operateUserReplyField.text.trim().length > 0
-                        onClicked: {
-                            const text = operateUserReplyField.text
-                            operateUserReplyField.clear()
-                            pane.continueAfterUserPrompt(text)
-                        }
-                    }
-                    Button {
-                        text: qsTr("Stop task")
-                        onClicked: {
-                            operateUserReplyField.clear()
-                            pane.cancel()
-                        }
-                    }
-                    Item { Layout.fillWidth: true }
-                }
-            }
-        }
-
-        Frame {
-            id: collectedItemsCard
-            objectName: "collectedItemsCard"
-            Layout.fillWidth: true
-            visible: pane.collectedItems.length > 0
-            padding: 8
-            ColumnLayout {
-                width: parent.width
-                spacing: 6
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Collected items (%1)").arg(pane.collectedItems.length)
-                        font.weight: Font.DemiBold
-                    }
-                    Button {
-                        objectName: "exportCollectedIcs"
-                        visible: pane.collectedEventCount > 0 && typeof taskScratchpad !== "undefined" && Boolean(taskScratchpad)
-                        text: qsTr("Export .ics")
-                        onClicked: {
-                            const res = taskScratchpad.exportIcs(pane.chatId || "active", workspace.downloadDirectory, "")
-                            pane.status = res.ok
-                                ? qsTr("Exported %1 calendar events to %2").arg(res.eventCount).arg(res.path)
-                                : (res.error || qsTr("Could not export calendar events."))
-                        }
-                    }
-                    ToolButton {
-                        text: pane.collectedItemsExpanded ? qsTr("Hide") : qsTr("Show")
-                        onClicked: pane.collectedItemsExpanded = !pane.collectedItemsExpanded
-                    }
-                    ToolButton {
-                        text: qsTr("Clear")
-                        onClicked: if (typeof taskScratchpad !== "undefined" && taskScratchpad) taskScratchpad.clearChat(pane.chatId || "active")
-                    }
-                }
-                ScrollView {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(contentHeight, 140)
-                    contentWidth: availableWidth
-                    clip: true
-                    visible: pane.collectedItemsExpanded
-                    ColumnLayout {
-                        width: parent.width
-                        spacing: 4
+                ToolButton {
+                    objectName: "attachProjectButton"
+                    visible: typeof libraryProjects !== "undefined" && Boolean(libraryProjects) && libraryProjects.projects.length > 0
+                    text: qsTr("Project")
+                    onClicked: projectAttachMenu.open()
+                    Menu {
+                        id: projectAttachMenu
                         Repeater {
-                            model: pane.collectedItems
-                            delegate: RowLayout {
+                            model: typeof libraryProjects !== "undefined" && libraryProjects ? libraryProjects.projects : []
+                            delegate: MenuItem {
                                 required property var modelData
-                                Layout.fillWidth: true
-                                spacing: 6
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: modelData.title || ""
-                                        textFormat: Text.PlainText
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        visible: Boolean(pane.summarizeFields(modelData.fields))
-                                        text: pane.summarizeFields(modelData.fields)
-                                        textFormat: Text.PlainText
-                                        elide: Text.ElideRight
-                                        opacity: 0.75
-                                        font.pixelSize: 12
-                                    }
-                                }
-                                ToolButton {
-                                    visible: modelData.category === "event"
-                                        && typeof taskScratchpad !== "undefined" && Boolean(taskScratchpad)
-                                        && String(taskScratchpad.googleCalendarEventUrl(modelData)) !== ""
-                                    text: qsTr("Add to Calendar")
-                                    onClicked: {
-                                        const gcalUrl = taskScratchpad.googleCalendarEventUrl(modelData)
-                                        if (String(gcalUrl))
-                                            pane.shell.openTab(gcalUrl, true, null)
-                                    }
-                                }
-                                ToolButton {
-                                    visible: Boolean(modelData.url)
-                                    text: qsTr("Open")
-                                    onClicked: pane.shell.openTab(modelData.url, true, null)
-                                }
-                                ToolButton {
-                                    text: "×"
-                                    Accessible.name: qsTr("Remove collected item")
-                                    onClicked: if (typeof taskScratchpad !== "undefined" && taskScratchpad) taskScratchpad.removeItem(pane.chatId || "active", modelData.id)
-                                }
+                                text: modelData.name || ""
+                                onTriggered: pane.attachProjectSource(modelData)
                             }
                         }
                     }
                 }
-            }
-        }
-
-        ScrollView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 82)
-            contentWidth: availableWidth
-            clip: true
-            visible: pane.followups.length > 0
-            ColumnLayout {
-                width: parent.width
-                spacing: 0
-                Repeater {
-                    model: pane.followups
-                    delegate: RowLayout {
-                        required property int index
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: modelData.text.replace(/\s+/g, " ")
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            ToolTip.visible: mouse.hovered
-                            ToolTip.text: modelData.text.slice(0, 180)
-                            HoverHandler { id: mouse }
-                        }
-                        ToolButton {
-                            objectName: "runQueuedMessage-" + index
-                            text: pane.running ? qsTr("Steer") : qsTr("Run next")
-                            onClicked: pane.steer(index)
-                        }
-                        ToolButton {
-                            objectName: "editFollowup"
-                            text: qsTr("Edit")
-                            enabled: !prompt.text.trim()
-                            onClicked: pane.editFollowup(index)
-                        }
-                        ToolButton {
-                            text: "×"
-                            Accessible.name: qsTr("Remove queued message")
-                            onClicked: pane.replaceFollowups(
-                                pane.followups.filter((entry, position) => position !== index), prompt.text)
-                        }
+                ToolButton {
+                    objectName: "runMcpToolButton"
+                    visible: typeof mcpClient !== "undefined" && Boolean(mcpClient) && mcpClient.allTools().length > 0
+                    text: qsTr("MCP tool")
+                    onClicked: {
+                        mcpToolChoice.model = mcpClient.allTools()
+                        mcpToolArgsField.text = "{}"
+                        mcpToolError.text = ""
+                        mcpToolDialog.open()
                     }
                 }
-            }
-        }
-
-        TextArea {
-            id: prompt
-            objectName: "prompt"
-            Layout.fillWidth: true
-            Layout.preferredHeight: pane.running ? 60 : 75
-            placeholderText: pane.running ? qsTr("Write a follow-up") : qsTr("What should the companion do?")
-            wrapMode: TextEdit.Wrap
-            textFormat: TextEdit.PlainText
-            onTextChanged: {
-                if (length > 4000)
-                    remove(4000, length)
-                if (!pane.loadingChat && !shell.privateWindow)
-                    draftTimer.restart()
-            }
-            Keys.onReturnPressed: function(event) {
-                if (event.modifiers === Qt.NoModifier && mentions.select()) {
-                    event.accepted = true
-                } else if (event.modifiers & Qt.ShiftModifier) {
-                    event.accepted = false
-                } else if (text.trim()) {
-                    const priority = Boolean(event.modifiers & Qt.ControlModifier)
-                    if (pane.running || (priority && pane.followups.length))
-                        pane.queueFollowup(priority)
-                    else
-                        pane.sendDraft()
-                } else if (pane.followups.length) {
-                    pane.steer(0)
-                } else {
-                    event.accepted = false
+                ToolButton {
+                    objectName: "browserPermissionsButton"
+                    text: qsTr("Permissions")
+                    onClicked: shell.openBrowserPermissions(pane.running)
+                }
+                ToolButton {
+                    objectName: "modelPickerButton"
+                    text: pane.activeModelLabel()
+                    onClicked: pane.openModelPicker(true)
+                }
+                Button {
+                    objectName: "queueFollowup"
+                    text: qsTr("Queue follow-up")
+                    visible: pane.running
+                    enabled: Boolean(prompt.text.trim()) && pane.sourcesReady
+                    onClicked: pane.queueFollowup()
                 }
             }
-            Keys.onUpPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(-1)
-            Keys.onDownPressed: event => event.accepted = event.modifiers === Qt.NoModifier && mentions.moveSelection(1)
-            Keys.onEscapePressed: event => event.accepted = mentions.dismiss()
-        }
 
-        MentionPicker {
-            id: mentions
-            composer: prompt
-            enabled: pane.sourcesReady
-            lookup: query => pane.mentionChoices(query)
-            onChosen: (entry, token) => pane.attachMention(entry, token)
-        }
-
-        Label {
-            Layout.fillWidth: true
-            visible: pane.mentionFeedback && Boolean(text)
-            text: pane.sourceMessage
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-        }
-
-        ComboBox {
-            objectName: "slashSkills"
-            Layout.fillWidth: true
-            visible: pane.matchingSkills.length > 0
-            model: pane.matchingSkills
-            textRole: "title"
-            Accessible.name: qsTr("Matching skills")
-            onActivated: pane.loadWorkflow(pane.matchingSkills[currentIndex])
-        }
-
-        CheckBox {
-            id: includePage
-            objectName: "includePageContext"
-            visible: shell.browserVisible && !shell.libraryVisible
-            checked: !shell.privateWindow
-            text: shell.splitVisible && !shell.libraryVisible
-                ? qsTr("Include both visible pages") : qsTr("Include the visible page")
-        }
-
-        CheckBox {
-            id: includeMemory
-            objectName: "includeSavedMemory"
-            visible: !shell.privateWindow && pane.memoryAvailable
-            checked: !shell.privateWindow
-            text: qsTr("Use saved memory")
-        }
-
-        RowLayout {
-            ToolButton {
-                objectName: "attachSources"
-                text: pane.attachedPages.length > 0
-                    ? qsTr("Sources (%1)").arg(pane.attachedPages.length) : qsTr("Attach sources")
-                onClicked: sourceDialog.open()
-            }
-            ToolButton {
-                objectName: "attachProjectButton"
-                visible: typeof libraryProjects !== "undefined" && Boolean(libraryProjects) && libraryProjects.projects.length > 0
-                text: qsTr("Project")
-                onClicked: projectAttachMenu.open()
-                Menu {
-                    id: projectAttachMenu
-                    Repeater {
-                        model: typeof libraryProjects !== "undefined" && libraryProjects ? libraryProjects.projects : []
-                        delegate: MenuItem {
-                            required property var modelData
-                            text: modelData.name || ""
-                            onTriggered: pane.attachProjectSource(modelData)
-                        }
-                    }
-                }
-            }
-            ToolButton {
-                objectName: "runMcpToolButton"
-                visible: typeof mcpClient !== "undefined" && Boolean(mcpClient) && mcpClient.allTools().length > 0
-                text: qsTr("MCP tool")
-                onClicked: {
-                    mcpToolChoice.model = mcpClient.allTools()
-                    mcpToolArgsField.text = "{}"
-                    mcpToolError.text = ""
-                    mcpToolDialog.open()
-                }
-            }
-            ToolButton {
-                objectName: "browserPermissionsButton"
-                text: qsTr("Permissions")
-                onClicked: shell.openBrowserPermissions(pane.running)
-            }
-            ToolButton {
-                objectName: "modelPickerButton"
-                text: pane.activeModelLabel()
-                onClicked: pane.openModelPicker(true)
-            }
-            Button {
-                objectName: "queueFollowup"
-                text: qsTr("Queue follow-up")
-                visible: pane.running
-                enabled: Boolean(prompt.text.trim()) && pane.sourcesReady
-                onClicked: pane.queueFollowup()
-            }
-        }
-
-        RowLayout {
-            visible: !pane.running
-            Layout.fillWidth: true
-            ComboBox {
-                id: modePicker
-                objectName: "companionMode"
+            RowLayout {
+                visible: !pane.running
                 Layout.fillWidth: true
-                Accessible.name: qsTr("Companion mode")
-                textRole: "label"
-                valueRole: "mode"
-                model: [
-                    { mode: "auto", label: qsTr("Auto") },
-                    { mode: "ask", label: qsTr("Ask") },
-                    { mode: "operate", label: qsTr("Operate") },
-                    { mode: "research", label: qsTr("Research") },
-                    { mode: "delegate", label: qsTr("Delegate across tabs") }
-                ]
-                displayText: pane.workflowMode
-                    ? (model.find(entry => entry.mode === pane.workflowMode)?.label || currentText) : currentText
-                onActivated: pane.workflowMode = ""
-            }
-            Button {
-                objectName: pane.workflowMode ? "runLoadedSkill" : "sendCompanionMessage"
-                text: pane.workflowMode ? qsTr("Run workflow") : qsTr("Send")
-                enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
-                onClicked: pane.sendDraft()
+                ComboBox {
+                    id: modePicker
+                    objectName: "companionMode"
+                    Layout.fillWidth: true
+                    Accessible.name: qsTr("Companion mode")
+                    textRole: "label"
+                    valueRole: "mode"
+                    model: [
+                        { mode: "auto", label: qsTr("Auto") },
+                        { mode: "ask", label: qsTr("Ask") },
+                        { mode: "operate", label: qsTr("Operate") },
+                        { mode: "research", label: qsTr("Research") },
+                        { mode: "delegate", label: qsTr("Delegate across tabs") }
+                    ]
+                    displayText: pane.workflowMode
+                        ? (model.find(entry => entry.mode === pane.workflowMode)?.label || currentText) : currentText
+                    onActivated: pane.workflowMode = ""
+                }
+                Button {
+                    objectName: pane.workflowMode ? "runLoadedSkill" : "sendCompanionMessage"
+                    text: pane.workflowMode ? qsTr("Run workflow") : qsTr("Send")
+                    enabled: pane.ready && pane.sourcesReady && Boolean(prompt.text.trim())
+                    onClicked: pane.sendDraft()
+                }
             }
         }
     }

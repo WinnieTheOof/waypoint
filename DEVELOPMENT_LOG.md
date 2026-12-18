@@ -4,17 +4,65 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Current Repository Baseline (2026-12-17)
 
-- **Default branch (`origin/main`)**: `9edb8d2` (includes merged PRs `#1`, `#3` multi-provider CLI, `#4` agentic browser workflows, `#5` showcase agentic UX, and `#6` browser polish & HTML/slides exports).
-- **Open stacked feature PRs (all green on GitHub Actions Arch Linux x86-64 Qt 6.12.1 CI and mergeable)**:
-  - **PR #7** (`dev/mcp-and-projects`, `5dd0016`, CI run `49994835035`): Opt-in remote HTTP JSON-RPC 2.0 MCP client and workspace projects manager.
-  - **PR #8** (`dev/extensions-and-companion-context`, `615c4a7`, CI run `49997807926`): Qt 6.10+ unpacked extension manager (using `WebEngineProfilePrototype` and `loadFinished`/`unloadFinished` signals), companion MCP/project context integration, and `Ctrl+K` indexing.
-  - **PR #9** (`dev/showcase-final-polish`, `c8e6860`, CI run `49997807392`): Profile accent colors, one-click failed-run retry, line charts, persistent sorted-safe inline editable tables, and `docs/showcase-demo.md`.
-- **Open docs PR**: **PR #2** (`docs/provider-neutral-agent-roadmap`, `e27b840`).
+- **Default branch (`origin/main`)**: `aaa4bb6` (includes merged PRs `#1`, `#3`, `#4`, `#5`, `#6`, `#7`, `#8`, `#9`, `#10`, `#11`, and `#12`).
+- **Open docs PR**: **PR #2** (`docs/provider-neutral-agent-roadmap`, `e27b840`, superseded by PR #3).
 - **Preserved local stash**: `stash@{0}` exists locally — do not drop it.
 
 ---
 
 ## Handoff Entries
+
+### 2026-12-18 13:30 UTC+2 — Antigravity (Gemini) — Live progress UX, comparison table polish, pinned composer, autonomous browsing, Wikipedia load-timeout fix, and fast `agy` teardown
+- **Branch**: `dev/antigravity-cli-provider` (uncommitted local edits on top of `39e4192`, pending user confirmation to commit & push).
+- **Summary of rounds**:
+  1. **Live behind-the-scenes progress & comparison table UX**:
+     - `src/backend.{h,cpp}` & `src/researchgroup.{h,cpp}`: Added `activity` and `elapsedSeconds` `Q_PROPERTY`s with 1s timers and real-time `agy` `stream-json` NDJSON event parsing (`init`, `search_web` with `step_index` deduping, tools, `agent_response`, `thinking`, `result`); added explicit `result_table` required-key guidance (`title`, `columns`, `rows`) to prevent 34s schema-validation retries, and tightened research search budgets.
+     - `src/ResultTableCard.qml`: Added `openUrls(var urls)` signal, `sourceUrls`, `openTableTabsButton` (`Open tabs (%1)`), content-aware column widths, multi-line wrapping with tooltips, and inline `↗` per-row source links.
+     - `src/AgentPane.qml`: Added live `companionProgressBanner` (stage, `activity`, elapsed time) and wired `ResultTableCard.onOpenUrls` to `openComparisonTabs()`.
+  2. **Pinned composer, autonomous browsing, and Auto-mode clarifying routing**:
+     - `src/AgentPane.qml`: Wrapped middle transcript/table/chip body in `companionBodyScroll` (`ScrollView`, `Layout.fillHeight: true`) with `companionComposerFooter` pinned at the bottom so long tables/chips never push the composer off-screen; added inline `Allow safe steps` (`allowAutonomousStepButton`) on step approval cards.
+     - `src/BrowserPermissionsDialog.qml`: Added one-click `Autonomous browsing` preset (`autonomousPresetButton`) setting all 7 safe browsing keys (`worker_link`, `navigate`, `switch_tab`, `scroll`, `select`, `type`, `click`) to `"allow"` for the selected scope, with responsive `ScrollView` sizing.
+     - `src/backend.cpp`: Refined `automatic` routing prompt so clear single-page tasks route directly to `operate`, quick lookups to `answer`/`research`, explicit parallel tasks to `delegate`, and genuinely ambiguous multi-item comparisons ask a brief clarifying question via `answer`.
+  3. **Forensic Operate timeout & `agy` teardown fixes**:
+     - Diagnosed Wikipedia Operate Step-2 failure: Waypoint's `AgentPane.qml` `inspect()`/`inspectVisiblePages()` aborted after `32 × 350ms` (11.2s) while `page.loading` waited on lazy images/favicons even when the DOM was already interactive. Updated `AgentPane.qml` to allow inspection once `loadProgress >= 80` after a short grace period and raised the hard timeout to `85 × 350ms` (~30s).
+     - Diagnosed 48.6s Step-1 `agy` latency (`cli-20261218_130634.log`): 13.7s cold start + 10.0s `aicode:fetchConfig` timeout + 14.8s pre-inference setup + 5.1s LLM generation + **5.0s dead teardown hang** (`Language server shutdown timed out` after `{"event":"result",...}` was already emitted). Updated `src/backend.{h,cpp}` to terminate the lingering `agy` process immediately once the terminal `result` event arrives, saving 5.0s on every `agy` call.
+     - Added unit tests in `tests/multi_provider_tests.cpp` (`antigravityStreamActivityAndResearchGroupProgress`, `autoModeRoutingPromptAndSchemaContract`, `antigravityCompletesImmediatelyOnResultEventWithoutWaitingForShutdown`) and UI/layout regression checks in `tests/waypoint_tests.cpp`; synced `src/i18n/en.json` with `da.json` parity.
+- **High-value roadmap item (next speedup)**:
+  - **Persistent `agy --input-format stream-json --output-format stream-json` session across multi-step Operate turns**: Keeping one warm `agy` process alive per active task/chat (sending one NDJSON `user` message per turn instead of respawning `agy` on every step) will eliminate the ~38.5s cold-start + `fetchConfig` overhead per step and unlock server-side prompt caching (`cache_read_tokens > 0`), dropping Operate step latency from ~49s to ~3–5s.
+
+### 2026-12-18 11:20 UTC+2 — Antigravity (Gemini) — Fix `agy` `stream-json` prompt contract (PR #13 Copilot review) and `ProviderOnboardingDialog` card overlap
+- **Branch**: `dev/antigravity-cli-provider` (uncommitted local edits on top of `39e4192`, pending user confirmation to commit & push).
+- **Root causes found**:
+  1. Verified live against `/usr/bin/agy` and official headless docs: `agy -p -` treats `"-"` as the literal prompt string and ignores stdin (`"How can I help you today?"`), whereas `--input-format stream-json --output-format stream-json` officially reads NDJSON `{"event":"user","message":{"content":...}}` from stdin, preserves `--json-schema`, avoids argv size limits/exposure, and emits a terminal `{"event":"result","result":{...}}` line.
+  2. In `ProviderOnboardingDialog.qml`, putting both `MouseArea` and `ColumnLayout` as direct children of `Frame` prevented `Frame.contentItem` from sizing to the `ColumnLayout`, collapsing each card's height so text overlapped adjacent cards and clipped `Antigravity CLI` off the bottom.
+- **Files changed**:
+  - `src/agentprovider.cpp`: Switched `antigravity` invocation from `-p -` to `--input-format stream-json --output-format stream-json` with compact NDJSON `user` event on stdin; added `parseAntigravityEnvelope()` to unwrap `{"event":"result","result":{...}}` (with direct JSON fallback).
+  - `src/ProviderOnboardingDialog.qml` & `src/ModelPickerDialog.qml`: Set `Frame.contentItem: ColumnLayout` + non-visual `TapHandler` for card selection, indented card sublabels cleanly, and bound scroll body widths to `availableWidth`.
+  - `tests/multi_provider_tests.cpp`: Hardened `fakeAntigravityScript` to reject `-p`/`-`, require `--input-format stream-json --output-format stream-json`, parse the stdin NDJSON `user` event `content`, assert exact consumed prompts, test both stream-json and direct-json error envelopes, and added opt-in `WAYPOINT_LIVE_AGY=1` `liveAntigravitySmokeTest()`.
+  - `tests/waypoint_tests.cpp`: Added assertions in `windowLoadsAndAnswersTheKeyboard` verifying all 4 `providerCard-*` items render with `height >= 50` and zero vertical overlap.
+  - `src/backend.{h,cpp}`, `src/researchgroup.cpp`, `src/i18n/en.json`: Added explicit `timedOut` state so timeouts report `"%1 timed out before finishing. Try a faster model or lower reasoning effort."` instead of a misleading login/connection error; added search-budget guidance (`3-4` / `3-5` focused queries) to research prompts and disabled external tool calls in non-research prompts so `agy` research workers don't spiral past the 240s timeout.
+- **Build/test status (ThinkPad native x86-64, Qt 6.12.1)**:
+  - `bin/build` — **passed** with zero warnings.
+  - `ctest --test-dir build -E '^waypoint_tests$' --output-on-failure` — **passed 10/10** (3.85s, including `multi_provider_tests`).
+  - `WAYPOINT_LIVE_AGY=1 build/multi_provider_tests liveAntigravitySmokeTest` — **passed** against real `/usr/bin/agy` (`WAYPOINT_OK`, 4.64s).
+  - `QT_QPA_PLATFORM=offscreen build/waypoint_tests englishCatalogListsEveryString catalogsMatchTheEnglishOne windowLoadsAndAnswersTheKeyboard` — i18n checks **passed**; `windowLoadsAndAnswersTheKeyboard` passed the new 4-card `providerOnboardingDialog` non-collapse/non-overlap check (line 3214–3238), then hit the pre-existing offscreen-GLX iframe timeout at line 3305.
+  - Installed updated binary via `cmake --install build --prefix ~/.local`.
+- **Next concrete task**: Manual desktop verification of `ProviderOnboardingDialog` and a live Antigravity CLI chat in Waypoint on the ThinkPad, then commit & push to `dev/antigravity-cli-provider` (PR #13) once approved.
+
+### 2026-12-17 18:54 UTC+2 — Antigravity (Gemini) — Add Google Antigravity CLI (`agy`) provider and fix onboarding/model picker dialog scrolling
+- **Branch**: `dev/antigravity-cli-provider` (branched off `main` `aaa4bb6`).
+- **Motivation**: Live ThinkPad testing showed only Codex and Claude visible in the provider picker (the `ScrollView` self-referencing `implicitHeight` binding clipped lower provider cards on laptop screens), and the user requested Antigravity (`agy`) as a first-class provider option.
+- **Files changed**:
+  - `src/agentprovider.cpp`: Added `antigravity` (`agy`) provider alongside `codex`, `claude`, and `gemini` with verified non-interactive flags (`--output-format json --disable-slash-commands --sandbox --json-schema <schemaFile> [--model <id>] [--effort <level>] -p -`), curated `agy` models (`gemini-4-neon-*`, `gemini-4-hydrogen-*`, `gemini-4-carbon-*`, `gemini-pro-orchestrator-neon`, `claude-sonnet-5-5-medium`, `claude-opus-5-5-medium`), `low`/`medium`/`high`/`xhigh` effort options, exact `agy` JSON envelope parsing (handling `status: "ERROR"` even on exit 0 and `usage.cache_read_tokens`), and clear error messages.
+  - `src/ProviderOnboardingDialog.qml` & `src/ModelPickerDialog.qml`: Fixed circular `ScrollView` `implicitHeight` height bindings (`Layout.preferredHeight: Math.min(providerColumn.implicitHeight + 6, ...)` and `contentHeight`), enabled visible `ScrollBar.AsNeeded`, tightened card padding so all four providers fit cleanly on laptop displays, and auto-selected the first installed CLI during first-run onboarding if `codex` is absent.
+  - `src/AgentPane.qml`, `src/browsersettings.cpp`, `src/i18n/en.json`, `docs/feature-matrix.md`: Added Antigravity display/short names, settings search keywords (`antigravity`, `agy`), synchronized `en.json` (`1078` keys, plurals preserved, `da.json` parity verified), and updated feature matrix.
+  - `tests/multi_provider_tests.cpp`: Added `fakeAntigravityScript`, expanded the full Ask/Operate/Delegate/ResearchGroup + env-isolation test matrix to all 4 providers (20 logged calls, zero leaked credentials), and added unit coverage for `agy` error envelopes with `cache_read_tokens`.
+- **Build/test status (local `waypoint-build` Docker Arch Linux amd64, Qt 6.12.1)**:
+  - `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` — **passed** with zero warnings across all 11 binaries.
+  - `docker exec waypoint-build ctest --test-dir /home/builder/build -E '^waypoint_tests$' --output-on-failure` — **passed 10/10** (11.75s, including `multi_provider_tests` in 3.93s).
+  - `docker exec -e QT_QPA_PLATFORM=offscreen waypoint-build /home/builder/build/waypoint_tests englishCatalogListsEveryString catalogsMatchTheEnglishOne` — **passed 4/4** (94ms).
+  - Native x86-64 GitHub Actions CI queued on PR #13.
+- **Manual testing needed (ThinkPad)**: Pull and build, verify all 4 providers (`OpenAI Codex`, `Claude Code`, `Gemini CLI`, `Antigravity CLI`) are visible in onboarding and the model picker, select `Antigravity CLI`, and run a live chat/operate turn against your signed-in `agy` CLI.
 
 ### 2026-12-17 14:56 UTC+2 — Antigravity (Gemini) — ThinkPad desktop polish, default-browser registration, media capture indicators, and tab hover previews
 - **Branch**: `dev/thinkpad-polish-and-desktop-parity` (stacked on `dev/agentic-mcp-and-followups` `0d50556`).

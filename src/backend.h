@@ -22,6 +22,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap resultTable READ resultTable NOTIFY changed)
     Q_PROPERTY(bool succeeded READ succeeded NOTIFY changed)
     Q_PROPERTY(QString provider READ provider NOTIFY changed)
+    Q_PROPERTY(QString activity READ activity NOTIFY changed)
+    Q_PROPERTY(int elapsedSeconds READ elapsedSeconds NOTIFY changed)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -35,6 +37,8 @@ public:
     QString answer() const { return response; }
     QUrl proposal() const { return nextPage; }
     QString provider() const { return activeProviderId; }
+    QString activity() const { return activityText; }
+    int elapsedSeconds() const { return elapsedSecs; }
 
     Q_INVOKABLE static QUrl address(const QString &input);
     Q_INVOKABLE void ask(const QString &question, const QUrl &page, const QString &content);
@@ -51,7 +55,12 @@ private:
     QTemporaryDir directory;
     QProcess process;
     QTimer timeout;
+    QTimer elapsedTimer;
     QString response;
+    QString activityText;
+    int elapsedSecs = 0;
+    int searchCount = 0;
+    QSet<int> countedSearchSteps;
     QUrl nextPage;
     QByteArray pendingPrompt;
     QString pageSearch;
@@ -64,6 +73,8 @@ private:
     bool restrictTableSources = false;
     bool validReply = false;
     bool cancelled = false;
+    bool timedOut = false;
+    bool antigravityResultReceived = false;
     QString usageCategory;
     QString usageChat;
     QString activeProviderId;
@@ -74,5 +85,7 @@ private:
     QJsonObject reportedUsage;
     bool discardEventLine = false;
     void readEvents();
+    void handleAntigravityEvent(const QJsonObject &event);
+    void setActivity(const QString &text);
     void applyStructuredReply(const QJsonObject &reply);
 };

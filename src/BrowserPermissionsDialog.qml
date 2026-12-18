@@ -21,10 +21,19 @@ Dialog {
         { key: "type", label: qsTr("Type in text fields") },
         { key: "click", label: qsTr("Click buttons and links") }
     ]
+    readonly property bool isAutonomous: actions.every(action => (choices[action.key] || "ask") === "allow")
     anchors.centerIn: parent
     width: Math.min(540, shell.width - 30)
     title: qsTr("Browser permissions")
     modal: true
+
+    function applyAutonomousPreset() {
+        const next = Object.assign({}, choices)
+        for (let i = 0; i < actions.length; i++)
+            next[actions[i].key] = "allow"
+        choices = next
+        notice = ""
+    }
 
     function showFor(thisTask) {
         taskAvailable = agent.running
@@ -56,15 +65,18 @@ Dialog {
     contentItem: ColumnLayout {
         spacing: 10
         ScrollView {
+            id: scrollView
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(implicitHeight, Math.max(140, editor.shell.height - 185))
+            Layout.preferredHeight: Math.min(settings.implicitHeight, Math.max(140, editor.shell.height - 200))
             contentWidth: availableWidth
-            implicitHeight: settings.implicitHeight
+            contentHeight: settings.implicitHeight
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
             clip: true
 
             ColumnLayout {
                 id: settings
-                width: parent.width
+                width: scrollView.availableWidth
                 spacing: 8
                 ComboBox {
                     id: timing
@@ -74,6 +86,22 @@ Dialog {
                     model: editor.taskAvailable ? [qsTr("New tasks"), qsTr("This task")] : [qsTr("New tasks")]
                     Accessible.name: qsTr("Apply permissions to")
                     onActivated: editor.reload()
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Allow safe browsing actions without asking each time")
+                        wrapMode: Text.Wrap
+                        opacity: 0.8
+                    }
+                    Button {
+                        objectName: "autonomousPresetButton"
+                        text: qsTr("Autonomous browsing")
+                        highlighted: editor.isAutonomous
+                        onClicked: editor.applyAutonomousPreset()
+                    }
                 }
                 Repeater {
                     model: editor.actions

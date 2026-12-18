@@ -17,6 +17,7 @@ namespace {
 constexpr const char *kCodexId = "codex";
 constexpr const char *kClaudeId = "claude";
 constexpr const char *kGeminiId = "gemini";
+constexpr const char *kAntigravityId = "antigravity";
 
 QJsonObject parseLastJsonObject(const QByteArray &raw) {
     const QByteArray trimmed = raw.trimmed();
@@ -101,6 +102,51 @@ QJsonObject extractGeminiUsage(const QJsonObject &root) {
     };
 }
 
+QJsonObject parseAntigravityEnvelope(const QByteArray &raw) {
+    const QByteArray trimmed = raw.trimmed();
+    if (trimmed.isEmpty())
+        return {};
+    const QList<QByteArray> lines = trimmed.split('\n');
+    for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+        const QByteArray line = lines.at(i).trimmed();
+        if (!line.startsWith('{'))
+            continue;
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(line, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject())
+            continue;
+        const QJsonObject obj = doc.object();
+        if (obj.value(QStringLiteral("event")).toString() == QStringLiteral("result")
+                && obj.value(QStringLiteral("result")).isObject()) {
+            return obj.value(QStringLiteral("result")).toObject();
+        }
+    }
+    const QJsonObject fallback = parseLastJsonObject(trimmed);
+    if (fallback.value(QStringLiteral("event")).toString() == QStringLiteral("result")
+            && fallback.value(QStringLiteral("result")).isObject()) {
+        return fallback.value(QStringLiteral("result")).toObject();
+    }
+    return fallback;
+}
+
+QJsonObject extractAntigravityUsage(const QJsonObject &root) {
+    const QJsonObject usage = root.value(QStringLiteral("usage")).toObject();
+    if (usage.isEmpty())
+        return {};
+    const qint64 input = qMax<qint64>(0, usage.value(QStringLiteral("input_tokens")).toInteger(0));
+    const qint64 cached = qMax<qint64>(0, usage.value(QStringLiteral("cache_read_tokens")).toInteger(
+        usage.value(QStringLiteral("cached_input_tokens")).toInteger(0)));
+    const qint64 output = qMax<qint64>(0, usage.value(QStringLiteral("output_tokens")).toInteger(0));
+    if (input <= 0 && cached <= 0 && output <= 0)
+        return {};
+    return QJsonObject{
+        {QStringLiteral("input_tokens"), input},
+        {QStringLiteral("cached_input_tokens"), qMin(cached, input)},
+        {QStringLiteral("output_tokens"), output},
+        {QStringLiteral("provider"), QString::fromLatin1(kAntigravityId)},
+    };
+}
+
 QVariantMap makeModelEntry(const QString &id, const QString &label, bool isDefault = false) {
     return {
         {QStringLiteral("id"), id},
@@ -132,6 +178,9 @@ QString AgentProvider::normalizeProviderId(const QString &providerId) {
     if (lowered == QLatin1String(kGeminiId) || lowered == QStringLiteral("google")
         || lowered == QStringLiteral("gemini-cli"))
         return QString::fromLatin1(kGeminiId);
+    if (lowered == QLatin1String(kAntigravityId) || lowered == QStringLiteral("agy")
+        || lowered == QStringLiteral("google-antigravity"))
+        return QString::fromLatin1(kAntigravityId);
     return {};
 }
 
@@ -139,7 +188,8 @@ bool AgentProvider::isKnownProvider(const QString &providerId) {
     const QString lowered = providerId.trimmed().toLower();
     return lowered == QLatin1String(kCodexId)
         || lowered == QLatin1String(kClaudeId)
-        || lowered == QLatin1String(kGeminiId);
+        || lowered == QLatin1String(kGeminiId)
+        || lowered == QLatin1String(kAntigravityId);
 }
 
 QStringList AgentProvider::providerIds() {
@@ -147,6 +197,7 @@ QStringList AgentProvider::providerIds() {
         QString::fromLatin1(kCodexId),
         QString::fromLatin1(kClaudeId),
         QString::fromLatin1(kGeminiId),
+        QString::fromLatin1(kAntigravityId),
     };
 }
 
@@ -156,6 +207,8 @@ QString AgentProvider::displayName(const QString &providerId) {
         return AgentProviderRegistry::tr("Claude Code");
     if (id == QLatin1String(kGeminiId))
         return AgentProviderRegistry::tr("Gemini CLI");
+    if (id == QLatin1String(kAntigravityId))
+        return AgentProviderRegistry::tr("Antigravity CLI");
     return AgentProviderRegistry::tr("OpenAI Codex");
 }
 
@@ -165,6 +218,8 @@ QString AgentProvider::shortName(const QString &providerId) {
         return QStringLiteral("Claude");
     if (id == QLatin1String(kGeminiId))
         return QStringLiteral("Gemini");
+    if (id == QLatin1String(kAntigravityId))
+        return QStringLiteral("Antigravity");
     return QStringLiteral("Codex");
 }
 
@@ -174,6 +229,8 @@ QString AgentProvider::binaryName(const QString &providerId) {
         return QStringLiteral("claude");
     if (id == QLatin1String(kGeminiId))
         return QStringLiteral("gemini");
+    if (id == QLatin1String(kAntigravityId))
+        return QStringLiteral("agy");
     return QStringLiteral("codex");
 }
 
@@ -183,6 +240,8 @@ QString AgentProvider::loginHint(const QString &providerId) {
         return AgentProviderRegistry::tr("Uses your local Claude Code CLI login (claude).");
     if (id == QLatin1String(kGeminiId))
         return AgentProviderRegistry::tr("Uses your local Gemini CLI login (gemini).");
+    if (id == QLatin1String(kAntigravityId))
+        return AgentProviderRegistry::tr("Uses your local Antigravity CLI login (agy).");
     return AgentProviderRegistry::tr("Uses your local Codex CLI login (codex).");
 }
 
@@ -197,12 +256,16 @@ bool AgentProvider::supportsModelDiscovery(const QString &providerId) {
 
 bool AgentProvider::supportsEffort(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
-    return id == QLatin1String(kCodexId) || id == QLatin1String(kClaudeId);
+    return id == QLatin1String(kCodexId)
+        || id == QLatin1String(kClaudeId)
+        || id == QLatin1String(kAntigravityId);
 }
 
 bool AgentProvider::supportsJsonSchema(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
-    return id == QLatin1String(kCodexId) || id == QLatin1String(kClaudeId);
+    return id == QLatin1String(kCodexId)
+        || id == QLatin1String(kClaudeId)
+        || id == QLatin1String(kAntigravityId);
 }
 
 bool AgentProvider::isInstalled(const QString &providerId) {
@@ -232,6 +295,22 @@ QVariantList AgentProvider::curatedModelsForProvider(const QString &providerId) 
             makeModelEntry(QStringLiteral("auto"), QStringLiteral("Gemini CLI auto")),
         };
     }
+    if (id == QLatin1String(kAntigravityId)) {
+        return {
+            makeModelEntry(QStringLiteral("gemini-4-neon-medium"), QStringLiteral("Gemini 4 Neon (Medium)"), true),
+            makeModelEntry(QStringLiteral("gemini-4-neon-high"), QStringLiteral("Gemini 4 Neon (High)")),
+            makeModelEntry(QStringLiteral("gemini-4-neon-xhigh"), QStringLiteral("Gemini 4 Neon (XHigh)")),
+            makeModelEntry(QStringLiteral("gemini-4-neon-low"), QStringLiteral("Gemini 4 Neon (Low)")),
+            makeModelEntry(QStringLiteral("gemini-4-hydrogen-medium"), QStringLiteral("Gemini 4 Hydrogen (Medium)")),
+            makeModelEntry(QStringLiteral("gemini-4-hydrogen-high"), QStringLiteral("Gemini 4 Hydrogen (High)")),
+            makeModelEntry(QStringLiteral("gemini-4-hydrogen-low"), QStringLiteral("Gemini 4 Hydrogen (Low)")),
+            makeModelEntry(QStringLiteral("gemini-4-carbon-medium"), QStringLiteral("Gemini 4 Carbon (Medium)")),
+            makeModelEntry(QStringLiteral("gemini-4-carbon-high"), QStringLiteral("Gemini 4 Carbon (High)")),
+            makeModelEntry(QStringLiteral("gemini-pro-orchestrator-neon"), QStringLiteral("Orchestrator (Neon)")),
+            makeModelEntry(QStringLiteral("claude-sonnet-5-5-medium"), QStringLiteral("Claude Sonnet 5.5 (Medium)")),
+            makeModelEntry(QStringLiteral("claude-opus-5-5-medium"), QStringLiteral("Claude Opus 5.5 (Medium)")),
+        };
+    }
     return {};
 }
 
@@ -242,6 +321,14 @@ QVariantList AgentProvider::supportedEffortsForProvider(const QString &providerI
             makeEffortEntry(QStringLiteral("low"), AgentProviderRegistry::tr("Faster responses with lighter reasoning")),
             makeEffortEntry(QStringLiteral("medium"), AgentProviderRegistry::tr("Balanced reasoning depth")),
             makeEffortEntry(QStringLiteral("high"), AgentProviderRegistry::tr("Deeper reasoning for complex tasks")),
+        };
+    }
+    if (id == QLatin1String(kAntigravityId)) {
+        return {
+            makeEffortEntry(QStringLiteral("low"), AgentProviderRegistry::tr("Faster responses with lighter reasoning")),
+            makeEffortEntry(QStringLiteral("medium"), AgentProviderRegistry::tr("Balanced reasoning depth")),
+            makeEffortEntry(QStringLiteral("high"), AgentProviderRegistry::tr("Deeper reasoning for complex tasks")),
+            makeEffortEntry(QStringLiteral("xhigh"), AgentProviderRegistry::tr("Maximum reasoning depth for difficult tasks")),
         };
     }
     if (id == QLatin1String(kCodexId)) {
@@ -441,6 +528,33 @@ AgentProvider::Invocation AgentProvider::prepareInvocation(const QString &provid
         return inv;
     }
 
+    if (id == QLatin1String(kAntigravityId)) {
+        const QJsonObject userEvent{
+            {QStringLiteral("event"), QStringLiteral("user")},
+            {QStringLiteral("message"), QJsonObject{
+                {QStringLiteral("content"), prompt},
+            }},
+        };
+        inv.stdinPayload = QJsonDocument(userEvent).toJson(QJsonDocument::Compact) + '\n';
+        inv.arguments = {
+            QStringLiteral("--input-format"),
+            QStringLiteral("stream-json"),
+            QStringLiteral("--output-format"),
+            QStringLiteral("stream-json"),
+            QStringLiteral("--disable-slash-commands"),
+            QStringLiteral("--sandbox"),
+            QStringLiteral("--json-schema"),
+            schemaFilePath,
+        };
+        if (!model.isEmpty())
+            inv.arguments << QStringLiteral("--model") << model;
+        if (effort == QStringLiteral("low") || effort == QStringLiteral("medium")
+                || effort == QStringLiteral("high") || effort == QStringLiteral("xhigh"))
+            inv.arguments << QStringLiteral("--effort") << effort;
+        inv.valid = true;
+        return inv;
+    }
+
     inv.error = AgentProviderRegistry::tr("Unknown AI provider.");
     return inv;
 }
@@ -539,6 +653,38 @@ AgentProvider::ParsedReply AgentProvider::parseStdoutReply(const QString &provid
         return parsed;
     }
 
+    if (id == QLatin1String(kAntigravityId)) {
+        const QJsonObject envelope = parseAntigravityEnvelope(stdoutData);
+        if (envelope.isEmpty()) {
+            parsed.error = unreadableReplyMessage(id);
+            return parsed;
+        }
+        parsed.usage = extractAntigravityUsage(envelope);
+        const QString statusStr = envelope.value(QStringLiteral("status")).toString().trimmed();
+        const QString errStr = envelope.value(QStringLiteral("error")).toString().trimmed();
+        if (statusStr.compare(QStringLiteral("ERROR"), Qt::CaseInsensitive) == 0 || !errStr.isEmpty()) {
+            parsed.error = errStr.isEmpty() ? failureErrorMessage(id) : errStr.left(400);
+            return parsed;
+        }
+        if (envelope.value(QStringLiteral("structured_output")).isObject()) {
+            parsed.reply = envelope.value(QStringLiteral("structured_output")).toObject();
+        } else if (envelope.value(QStringLiteral("response")).isObject()) {
+            parsed.reply = envelope.value(QStringLiteral("response")).toObject();
+        } else if (envelope.value(QStringLiteral("response")).isString()) {
+            parsed.reply = extractJsonObjectFromText(envelope.value(QStringLiteral("response")).toString());
+        } else if (envelope.value(QStringLiteral("result")).isObject()) {
+            parsed.reply = envelope.value(QStringLiteral("result")).toObject();
+        } else if (envelope.value(QStringLiteral("result")).isString()) {
+            parsed.reply = extractJsonObjectFromText(envelope.value(QStringLiteral("result")).toString());
+        } else if (envelope.value(QStringLiteral("answer")).isString()) {
+            parsed.reply = envelope;
+        }
+        parsed.ok = !parsed.reply.isEmpty();
+        if (!parsed.ok)
+            parsed.error = unreadableReplyMessage(id);
+        return parsed;
+    }
+
     parsed.error = unreadableReplyMessage(id);
     return parsed;
 }
@@ -549,6 +695,8 @@ QString AgentProvider::startErrorMessage(const QString &providerId) {
         return AgentProviderRegistry::tr("Could not start Claude Code. Check that claude is on PATH.");
     if (id == QLatin1String(kGeminiId))
         return AgentProviderRegistry::tr("Could not start Gemini CLI. Check that gemini is on PATH.");
+    if (id == QLatin1String(kAntigravityId))
+        return AgentProviderRegistry::tr("Could not start Antigravity CLI. Check that agy is on PATH.");
     return AgentProviderRegistry::tr("Could not start Codex. Check that codex is on PATH.");
 }
 
@@ -558,6 +706,8 @@ QString AgentProvider::failureErrorMessage(const QString &providerId) {
         return AgentProviderRegistry::tr("Claude Code could not finish. Check your connection and claude login status.");
     if (id == QLatin1String(kGeminiId))
         return AgentProviderRegistry::tr("Gemini CLI could not finish. Check your connection and gemini login status.");
+    if (id == QLatin1String(kAntigravityId))
+        return AgentProviderRegistry::tr("Antigravity CLI could not finish. Check your connection and agy login status.");
     return AgentProviderRegistry::tr("Codex could not finish. Check your connection and codex login status.");
 }
 
@@ -567,6 +717,8 @@ QString AgentProvider::unreadableReplyMessage(const QString &providerId) {
         return AgentProviderRegistry::tr("Claude Code returned an unreadable reply.");
     if (id == QLatin1String(kGeminiId))
         return AgentProviderRegistry::tr("Gemini CLI returned an unreadable reply.");
+    if (id == QLatin1String(kAntigravityId))
+        return AgentProviderRegistry::tr("Antigravity CLI returned an unreadable reply.");
     return AgentProviderRegistry::tr("Codex returned an unreadable reply.");
 }
 

@@ -10,6 +10,7 @@ ColumnLayout {
     property bool _internalUpdate: false
     signal exportStatus(string message)
     signal tableEdited(var updatedTable)
+    signal openUrls(var urls)
     property bool chart: false
     property string chartStyle: "bar"
     property bool editingCells: false
@@ -37,6 +38,20 @@ ColumnLayout {
     }
     readonly property var rows: sortedEntries.map(entry => entry.row)
     readonly property bool hasSources: activeTable?.hasSources ?? false
+    readonly property var sourceUrls: {
+        const urls = []
+        const seen = {}
+        for (let i = 0; i < rows.length; i++) {
+            const raw = String(rows[i]?.url ?? "").trim()
+            if (!raw || seen[raw])
+                continue
+            if (typeof workspace !== "undefined" ? workspace.isWebUrl(raw) : /^https?:\/\/[^/\s]+/i.test(raw)) {
+                seen[raw] = true
+                urls.push(raw)
+            }
+        }
+        return urls
+    }
     readonly property var numericColumns: columns.map((label, index) => ({ label, index }))
         .filter(column => column.index > 0 && rawRows.length > 0 && rawRows.every(row => parseMetric(row.cells[column.index]) !== null))
     readonly property int activeColumn: series.currentValue ?? -1
@@ -46,8 +61,41 @@ ColumnLayout {
     readonly property real minMetric: values.length ? Math.min(...values) : 0
     readonly property real maxMetric: values.length ? Math.max(...values) : 0
     readonly property real span: upperValue - lowerValue || 1
-    readonly property int sourceWidth: 88
-    readonly property real cellWidth: Math.max(102, (width - (hasSources ? sourceWidth : 0)) / Math.max(columns.length, 1))
+    readonly property int sourceWidth: 72
+    readonly property var columnWidths: {
+        const count = columns.length
+        if (count === 0)
+            return []
+        const base = []
+        let total = 0
+        for (let c = 0; c < count; c++) {
+            let maxLen = String(columns[c] ?? "").length
+            let allShortMetric = rawRows.length > 0
+            for (let r = 0; r < rawRows.length; r++) {
+                const text = String(rawRows[r]?.cells?.[c] ?? "").trim()
+                if (text.length > maxLen)
+                    maxLen = text.length
+                if (parseMetric(text) === null && text.length > 12)
+                    allShortMetric = false
+            }
+            let w
+            if (c === 0)
+                w = Math.max(136, Math.min(200, maxLen * 7.2 + (hasSources ? 44 : 24)))
+            else if (allShortMetric)
+                w = Math.max(82, Math.min(118, maxLen * 7.5 + 22))
+            else
+                w = Math.max(120, Math.min(188, maxLen * 7.0 + 24))
+            base.push(w)
+            total += w
+        }
+        const avail = Math.max(0, (tableView ? tableView.availableWidth : width) - (hasSources ? sourceWidth : 0))
+        if (avail > total && total > 0) {
+            const scale = avail / total
+            return base.map(w => Math.floor(w * scale))
+        }
+        return base
+    }
+    readonly property real cellWidth: columnWidths.length > 0 ? columnWidths[0] : Math.max(102, (width - (hasSources ? sourceWidth : 0)) / Math.max(columns.length, 1))
     visible: rawRows.length > 0
     spacing: 4
     onTableChanged: {
@@ -98,6 +146,10 @@ ColumnLayout {
         return isFinite(parsed) ? parsed : null
     }
 
+    function columnWidth(index) {
+        return (index >= 0 && index < columnWidths.length) ? columnWidths[index] : cellWidth
+    }
+
     function toggleSort(columnIndex) {
         if (sortColumn === columnIndex) {
             if (!sortDescending) {
@@ -120,6 +172,16 @@ ColumnLayout {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             font.weight: Font.DemiBold
+        }
+        ToolButton {
+            objectName: "openTableTabsButton"
+            visible: card.sourceUrls.length > 0
+            text: card.sourceUrls.length === 1 ? qsTr("Open tab") : qsTr("Open tabs (%1)").arg(card.sourceUrls.length)
+            Accessible.name: text
+            ToolTip.visible: hovered
+            ToolTip.delay: 250
+            ToolTip.text: qsTr("Open all comparison sources in new tabs")
+            onClicked: card.openUrls(card.sourceUrls)
         }
         ToolButton {
             objectName: "toggleChartStyle"
@@ -207,32 +269,48 @@ ColumnLayout {
         id: tableView
         objectName: "resultTableView"
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(180, grid.implicitHeight)
+        Layout.preferredHeight: Math.min(280, grid.implicitHeight + (ScrollBar.horizontal.visible ? 14 : 0))
         visible: !card.chart
         contentWidth: grid.implicitWidth
         contentHeight: grid.implicitHeight
+        ScrollBar.horizontal.policy: ScrollBar.AsNeeded
+        ScrollBar.vertical.policy: ScrollBar.AsNeeded
         clip: true
 
         Column {
             id: grid
-            Row {
+            RowLayout {
+                id: headerRow
+                spacing: 0
                 Repeater {
                     model: card.columns
                     delegate: ToolButton {
                         required property int index
                         required property string modelData
                         objectName: "resultColumnHeader-" + index
-                        width: card.cellWidth
-                        height: 30
+                        readonly property real colWidth: card.columnWidth(index)
+                        Layout.preferredWidth: colWidth
+                        Layout.minimumWidth: colWidth
+                        Layout.maximumWidth: colWidth
+                        Layout.fillHeight: true
+                        implicitHeight: Math.max(32, headerLabel.implicitHeight + 10)
                         leftPadding: 8
                         rightPadding: 8
+                        topPadding: 4
+                        bottomPadding: 4
                         text: modelData + (card.sortColumn === index ? (card.sortDescending ? " ↓" : " ↑") : "")
                         font.weight: Font.DemiBold
+                        ToolTip.visible: hovered && Boolean(modelData)
+                        ToolTip.delay: 250
+                        ToolTip.text: modelData
                         onClicked: card.toggleSort(index)
                         contentItem: Label {
+                            id: headerLabel
                             text: parent.text
                             textFormat: Text.PlainText
                             verticalAlignment: Text.AlignVCenter
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                             font: parent.font
                             color: parent.palette.buttonText
@@ -241,56 +319,121 @@ ColumnLayout {
                 }
                 Label {
                     visible: card.hasSources
-                    width: card.sourceWidth
-                    height: 30
+                    Layout.preferredWidth: card.sourceWidth
+                    Layout.minimumWidth: card.sourceWidth
+                    Layout.maximumWidth: card.sourceWidth
+                    Layout.fillHeight: true
+                    leftPadding: 8
+                    rightPadding: 8
                     text: qsTr("Source")
+                    textFormat: Text.PlainText
                     verticalAlignment: Text.AlignVCenter
                     font.weight: Font.DemiBold
                 }
             }
+            Rectangle {
+                width: headerRow.implicitWidth
+                height: 1
+                color: card.shell ? card.shell.edge : "#44888888"
+                opacity: 0.7
+            }
             Repeater {
                 model: card.sortedEntries
-                delegate: Row {
+                delegate: Column {
                     id: tableRow
                     required property int index
                     required property var modelData
-                    Repeater {
-                        model: tableRow.modelData.row.cells
-                        delegate: Item {
-                            id: cellBox
-                            required property int index
-                            required property string modelData
-                            width: card.cellWidth
-                            height: 34
-                            Label {
-                                anchors.fill: parent
-                                leftPadding: 8
-                                rightPadding: 8
-                                visible: !card.editingCells
-                                text: cellBox.modelData
-                                textFormat: Text.PlainText
-                                verticalAlignment: Text.AlignVCenter
-                                elide: Text.ElideRight
-                            }
-                            TextField {
-                                objectName: "resultCellEditor-" + tableRow.index + "-" + cellBox.index
-                                anchors.fill: parent
-                                anchors.margins: 2
-                                visible: card.editingCells
-                                text: cellBox.modelData
-                                onEditingFinished: card.updateCell(tableRow.modelData.sourceIndex, cellBox.index, text)
+                    readonly property string rowUrl: String(modelData?.row?.url ?? "").trim()
+                    readonly property bool hasRowUrl: Boolean(rowUrl) && workspace.isWebUrl(rowUrl)
+
+                    RowLayout {
+                        id: tableRowLayout
+                        spacing: 0
+                        Repeater {
+                            model: tableRow.modelData.row.cells
+                            delegate: Item {
+                                id: cellBox
+                                required property int index
+                                required property string modelData
+                                readonly property real colWidth: card.columnWidth(index)
+                                Layout.preferredWidth: colWidth
+                                Layout.minimumWidth: colWidth
+                                Layout.maximumWidth: colWidth
+                                Layout.fillHeight: true
+                                implicitHeight: Math.max(36, card.editingCells ? 36 : cellLabel.implicitHeight + 12)
+
+                                HoverHandler {
+                                    id: cellHover
+                                }
+                                ToolTip.visible: cellHover.hovered && !card.editingCells && Boolean(cellBox.modelData)
+                                ToolTip.delay: 250
+                                ToolTip.text: cellBox.modelData
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 6
+                                    spacing: 2
+                                    visible: !card.editingCells
+                                    Label {
+                                        id: cellLabel
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        text: cellBox.modelData
+                                        textFormat: Text.PlainText
+                                        verticalAlignment: Text.AlignVCenter
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 3
+                                        elide: Text.ElideRight
+                                    }
+                                    ToolButton {
+                                        visible: cellBox.index === 0 && tableRow.hasRowUrl
+                                        Layout.alignment: Qt.AlignVCenter
+                                        implicitWidth: 22
+                                        implicitHeight: 22
+                                        padding: 0
+                                        text: "↗"
+                                        font.pixelSize: 12
+                                        Accessible.name: qsTr("Open row source")
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 250
+                                        ToolTip.text: tableRow.rowUrl
+                                        onClicked: card.shell.openCompanionPage(tableRow.rowUrl)
+                                    }
+                                }
+                                TextField {
+                                    objectName: "resultCellEditor-" + tableRow.index + "-" + cellBox.index
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    visible: card.editingCells
+                                    text: cellBox.modelData
+                                    onEditingFinished: card.updateCell(tableRow.modelData.sourceIndex, cellBox.index, text)
+                                }
                             }
                         }
+                        ToolButton {
+                            objectName: "resultRowSource"
+                            visible: card.hasSources
+                            enabled: tableRow.hasRowUrl
+                            Layout.preferredWidth: card.sourceWidth
+                            Layout.minimumWidth: card.sourceWidth
+                            Layout.maximumWidth: card.sourceWidth
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitHeight: 32
+                            text: enabled ? qsTr("Open") : "—"
+                            Accessible.name: qsTr("Open row source")
+                            ToolTip.visible: hovered && enabled
+                            ToolTip.delay: 250
+                            ToolTip.text: tableRow.rowUrl
+                            onClicked: card.shell.openCompanionPage(tableRow.rowUrl)
+                        }
                     }
-                    ToolButton {
-                        objectName: "resultRowSource"
-                        visible: card.hasSources
-                        enabled: workspace.isWebUrl(tableRow.modelData.row.url)
-                        height: 34
-                        width: card.sourceWidth
-                        text: enabled ? qsTr("Open") : "—"
-                        Accessible.name: qsTr("Open row source")
-                        onClicked: card.shell.openCompanionPage(tableRow.modelData.row.url)
+                    Rectangle {
+                        visible: tableRow.index < card.sortedEntries.length - 1
+                        width: tableRowLayout.implicitWidth
+                        height: 1
+                        color: card.shell ? card.shell.edge : "#44888888"
+                        opacity: 0.35
                     }
                 }
             }

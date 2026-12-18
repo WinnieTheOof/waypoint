@@ -3205,12 +3205,34 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(clearBrowsingDataButton, "click"));
         QTRY_VERIFY_WITH_TIMEOUT(hasTestCookie(cookieRemovedSpy), 5000);
 
-        // Verify provider onboarding route opens cleanly with zero warnings.
+        // Verify provider onboarding route opens cleanly with all 4 non-overlapping provider cards.
         const QVariant providersAddress("waypoint://settings/providers");
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, providersAddress)));
         auto *providerDialog = restoredWindow->findChild<QObject *>(QStringLiteral("providerOnboardingDialog"));
         QVERIFY(providerDialog);
         QTRY_VERIFY(providerDialog->property("visible").toBool());
+        auto *providerContent = providerDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(providerContent);
+        const QStringList expectedCardIds = {
+            QStringLiteral("providerCard-codex"),
+            QStringLiteral("providerCard-claude"),
+            QStringLiteral("providerCard-gemini"),
+            QStringLiteral("providerCard-antigravity"),
+        };
+        qreal previousBottom = -1.0;
+        for (const QString &cardId : expectedCardIds) {
+            QQuickItem *card = nullptr;
+            QTRY_VERIFY2((card = item(providerContent, cardId)) != nullptr,
+                         qPrintable(QStringLiteral("Missing provider card: ") + cardId));
+            QTRY_VERIFY2(card->height() >= 50.0,
+                         qPrintable(QStringLiteral("Collapsed provider card %1 height=%2").arg(cardId).arg(card->height())));
+            if (previousBottom >= 0.0) {
+                QVERIFY2(card->y() >= previousBottom - 0.5,
+                         qPrintable(QStringLiteral("Overlapping provider card %1: y=%2 < prevBottom=%3")
+                             .arg(cardId).arg(card->y()).arg(previousBottom)));
+            }
+            previousBottom = card->y() + card->height();
+        }
         QVERIFY(QMetaObject::invokeMethod(providerDialog, "close"));
 
         // Verify upgraded page-agent.js handles ARIA checkboxes, number/date/contenteditable inputs,
@@ -3411,6 +3433,35 @@ private slots:
         QCOMPARE(companionTable->property("editingCells").toBool(), true);
         companionTable->setProperty("editingCells", false);
 
+        // Verify ResultTableCard "Open tabs" button, AgentPane.openComparisonTabs deduplication, and progress banner helpers.
+        const int prevActiveTabId = restoredWindow->property("activeTabId").toInt();
+        auto *openTableTabsBtn = item(companionTable, "openTableTabsButton");
+        QTRY_VERIFY(openTableTabsBtn && openTableTabsBtn->isVisible());
+        const int tabsBeforeOpenAll = restoredWindow->property("tabCount").toInt();
+        QVERIFY(QMetaObject::invokeMethod(openTableTabsBtn, "click"));
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), tabsBeforeOpenAll + 1);
+        QVariant openedCountVar;
+        const QVariantList sampleUrls{
+            QStringLiteral("https://example.com/compare-a"),
+            QStringLiteral("https://example.com/compare-b"),
+            QStringLiteral("https://example.com/compare-a"),
+            QStringLiteral("file:///etc/passwd")
+        };
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "openComparisonTabs",
+            Q_RETURN_ARG(QVariant, openedCountVar), Q_ARG(QVariant, QVariant(sampleUrls))));
+        QCOMPARE(openedCountVar.toInt(), 2);
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), tabsBeforeOpenAll + 3);
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "chooseTab", Q_ARG(QVariant, prevActiveTabId)));
+        auto *progressBanner = item(restoredCompanion, "companionProgressBanner");
+        QVERIFY(progressBanner && !progressBanner->isVisible());
+        QVariant elapsedShort, elapsedLong;
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "formatElapsed",
+            Q_RETURN_ARG(QVariant, elapsedShort), Q_ARG(QVariant, QVariant(18))));
+        QVERIFY(QMetaObject::invokeMethod(restoredCompanion, "formatElapsed",
+            Q_RETURN_ARG(QVariant, elapsedLong), Q_ARG(QVariant, QVariant(72))));
+        QCOMPARE(elapsedShort.toString(), QStringLiteral("18s"));
+        QCOMPARE(elapsedLong.toString(), QStringLiteral("1m 12s"));
+
         // Verify contextual follow-up suggestion chips render on completed chat and prefill without firing unsolicited runs.
         auto *followupRow = item(restoredCompanion, "followupSuggestionsRow");
         QTRY_VERIFY(followupRow && followupRow->isVisible());
@@ -3420,6 +3471,21 @@ private slots:
         auto *followupPrompt = item(restoredCompanion, "prompt");
         QVERIFY(followupPrompt && !followupPrompt->property("text").toString().trimmed().isEmpty());
         QCOMPARE(restoredCompanion->property("phase").toString(), QStringLiteral("idle"));
+
+        // Verify composer + Send/Run workflow button remain pinned within companion's visible bounds
+        // even when ResultTableCard and follow-up suggestion chips are visible.
+        auto *composerSend = item(restoredCompanion, "runLoadedSkill");
+        if (!composerSend)
+            composerSend = item(restoredCompanion, "sendCompanionMessage");
+        QVERIFY(composerSend && composerSend->isVisible());
+        const QPointF promptBottom = followupPrompt->mapToItem(restoredCompanion, QPointF(0, followupPrompt->height()));
+        const QPointF sendBottom = composerSend->mapToItem(restoredCompanion, QPointF(0, composerSend->height()));
+        QVERIFY2(promptBottom.y() <= restoredCompanion->height() + 1.0,
+                 qPrintable(QStringLiteral("Composer prompt clipped: bottom=%1 > companion.height=%2")
+                     .arg(promptBottom.y()).arg(restoredCompanion->height())));
+        QVERIFY2(sendBottom.y() <= restoredCompanion->height() + 1.0,
+                 qPrintable(QStringLiteral("Composer send button clipped: bottom=%1 > companion.height=%2")
+                     .arg(sendBottom.y()).arg(restoredCompanion->height())));
 
         // Verify live media capture indicator + one-click Stop button, tab mute toggle, and tab hover preview metadata.
         const int activeRichTabId = restoredWindow->property("activeTabId").toInt();

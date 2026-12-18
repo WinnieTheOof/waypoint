@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QMap>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
@@ -161,6 +162,83 @@ QByteArray fakeGeminiScript(const QString &logPath) {
     return script.toUtf8();
 }
 
+QByteArray fakeAntigravityScript(const QString &logPath) {
+    QString script = QStringLiteral(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
+        "ISOLATED = ['OPENAI_API_KEY','CODEX_API_KEY','OPENAI_ORG_ID','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_API_KEY','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','AWS_PROFILE','GEMINI_API_KEY','GOOGLE_API_KEY','GOOGLE_APPLICATION_CREDENTIALS','GOOGLE_CLOUD_PROJECT','CLOUDSDK_AUTH_ACCESS_TOKEN','GITHUB_TOKEN']\n"
+        "leaked = [k for k in ISOLATED if k in os.environ]\n"
+        "argv = sys.argv[1:]\n"
+        "def flag_val(flag):\n"
+        "    if flag not in argv:\n"
+        "        return None\n"
+        "    idx = argv.index(flag)\n"
+        "    return argv[idx + 1] if idx + 1 < len(argv) else None\n"
+        "if any(f in argv for f in ('-p', '--print', '--prompt', '-')):\n"
+        "    sys.stderr.write('unexpected print flag in stream-json mode\\n')\n"
+        "    sys.exit(2)\n"
+        "if flag_val('--input-format') != 'stream-json' or flag_val('--output-format') != 'stream-json':\n"
+        "    sys.stderr.write('expected --input-format stream-json --output-format stream-json\\n')\n"
+        "    sys.exit(2)\n"
+        "schema_path = flag_val('--json-schema')\n"
+        "if not schema_path or not os.path.isfile(schema_path):\n"
+        "    sys.stderr.write('missing or unreadable --json-schema file\\n')\n"
+        "    sys.exit(2)\n"
+        "with open(schema_path, 'r', encoding='utf-8') as sf:\n"
+        "    json.load(sf)\n"
+        "prompt = ''\n"
+        "for raw_line in sys.stdin.read().splitlines():\n"
+        "    raw_line = raw_line.strip()\n"
+        "    if not raw_line:\n"
+        "        continue\n"
+        "    ev = json.loads(raw_line)\n"
+        "    if ev.get('event') == 'user':\n"
+        "        msg = ev.get('message') or {}\n"
+        "        content = msg.get('content')\n"
+        "        if isinstance(content, str):\n"
+        "            prompt = content\n"
+        "if not prompt:\n"
+        "    sys.stderr.write('missing user event prompt on stdin\\n')\n"
+        "    sys.exit(2)\n"
+        "with open(LOG_PATH, 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps({'bin': 'agy', 'argv': argv, 'leaked': leaked, 'prompt': prompt}) + '\\n')\n"
+        "if 'Plan a delegated read-only browser task' in prompt:\n"
+        "    payload = {\n"
+        "        'answer': 'Antigravity delegated plan',\n"
+        "        'assignments': [\n"
+        "            {'name': 'Deal 1', 'objective': 'Check deal 1', 'url': 'https://a.example/laptop'},\n"
+        "            {'name': 'Deal 2', 'objective': 'Check deal 2', 'url': 'https://b.example/laptop'}\n"
+        "        ]\n"
+        "    }\n"
+        "elif 'Operate the user\\'s tab' in prompt:\n"
+        "    payload = {'answer': 'Antigravity click', 'open_url': '', 'find_text': '', 'action': {'kind': 'click', 'target': 5, 'value': ''}}\n"
+        "elif 'Run live web searches' in prompt:\n"
+        "    payload = {'answer': 'Antigravity research evidence', 'open_url': '', 'find_text': '', 'action': {'kind': 'done', 'target': 0, 'value': ''}}\n"
+        "else:\n"
+        "    payload = {\n"
+        "        'answer': 'Antigravity answer',\n"
+        "        'open_url': '',\n"
+        "        'find_text': '',\n"
+        "        'action': {'kind': 'done', 'target': 0, 'value': ''},\n"
+        "        'result_table': {'title': 'Compare', 'columns': ['Item', 'Price'], 'rows': [{'cells': ['D', '400'], 'url': 'https://d.example/laptop'}]}\n"
+        "    }\n"
+        "print(json.dumps({'event': 'init', 'conversation_id': 'conv-agy-1', 'init': {'cwd': os.getcwd()}}))\n"
+        "print(json.dumps({'event': 'step_update', 'step_update': {'conversation_id': 'conv-agy-1', 'step_index': 0, 'state': 'DONE', 'step_type': 'user_input'}}))\n"
+        "out = {\n"
+        "    'event': 'result',\n"
+        "    'result': {\n"
+        "        'conversation_id': 'conv-agy-1',\n"
+        "        'status': 'SUCCESS',\n"
+        "        'response': json.dumps(payload),\n"
+        "        'structured_output': payload,\n"
+        "        'usage': {'input_tokens': 160, 'output_tokens': 65, 'thinking_tokens': 20, 'cache_read_tokens': 40, 'total_tokens': 225}\n"
+        "    }\n"
+        "}\n"
+        "print(json.dumps(out))\n");
+    return script.toUtf8();
+}
+
 QList<QJsonObject> readLogLines(const QString &logPath) {
     QList<QJsonObject> out;
     QFile f(logPath);
@@ -201,6 +279,8 @@ private slots:
         QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("OpenAI")), QStringLiteral("codex"));
         QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("Claude")), QStringLiteral("claude"));
         QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("Google")), QStringLiteral("gemini"));
+        QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("agy")), QStringLiteral("antigravity"));
+        QCOMPARE(AgentProvider::normalizeProviderId(QStringLiteral("Antigravity")), QStringLiteral("antigravity"));
         QVERIFY(AgentProvider::normalizeProviderId(QStringLiteral("unknown-ai")).isEmpty());
 
         AgentProviderRegistry registry(profileDir, false);
@@ -211,9 +291,12 @@ private slots:
         QVERIFY(registry.providerDetails(QStringLiteral("codex")).value(QStringLiteral("installed")).toBool());
         QVERIFY(registry.providerDetails(QStringLiteral("claude")).value(QStringLiteral("installed")).toBool());
         QVERIFY(!registry.providerDetails(QStringLiteral("gemini")).value(QStringLiteral("installed")).toBool());
+        QVERIFY(!registry.providerDetails(QStringLiteral("antigravity")).value(QStringLiteral("installed")).toBool());
         QVERIFY(registry.providerDetails(QStringLiteral("codex")).value(QStringLiteral("supportsEffort")).toBool());
         QVERIFY(registry.providerDetails(QStringLiteral("claude")).value(QStringLiteral("supportsEffort")).toBool());
         QVERIFY(!registry.providerDetails(QStringLiteral("gemini")).value(QStringLiteral("supportsEffort")).toBool());
+        QVERIFY(registry.providerDetails(QStringLiteral("antigravity")).value(QStringLiteral("supportsEffort")).toBool());
+        QVERIFY(registry.providerDetails(QStringLiteral("antigravity")).value(QStringLiteral("supportsJsonSchema")).toBool());
 
         QVERIFY(!registry.setActiveProvider(QStringLiteral("bogus")));
         QVERIFY(registry.completeOnboarding(QStringLiteral("claude")));
@@ -313,6 +396,7 @@ private slots:
         QVERIFY(writeExecutable(binDir + QStringLiteral("/codex"), fakeCodexScript(logPath)));
         QVERIFY(writeExecutable(binDir + QStringLiteral("/claude"), fakeClaudeScript(logPath)));
         QVERIFY(writeExecutable(binDir + QStringLiteral("/gemini"), fakeGeminiScript(logPath)));
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/agy"), fakeAntigravityScript(logPath)));
 
         const QByteArray oldPath = qgetenv("PATH");
         qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
@@ -356,6 +440,8 @@ private slots:
              QStringLiteral("Claude answer"), QStringLiteral("Claude click"), 3, QStringLiteral("Claude delegated plan")},
             {QStringLiteral("gemini"), QStringLiteral("gemini-2.5-pro"), QString(),
              QStringLiteral("Gemini answer"), QStringLiteral("Gemini click"), 4, QStringLiteral("Gemini delegated plan")},
+            {QStringLiteral("antigravity"), QStringLiteral("gemini-4-neon-medium"), QStringLiteral("high"),
+             QStringLiteral("Antigravity answer"), QStringLiteral("Antigravity click"), 5, QStringLiteral("Antigravity delegated plan")},
         };
 
         for (const ProviderCase &tc : cases) {
@@ -439,10 +525,11 @@ private slots:
 
         // Verify zero API keys leaked to ANY child process and verify provider-specific flags.
         const QList<QJsonObject> logs = readLogLines(logPath);
-        QCOMPARE(logs.size(), 15); // 5 calls x 3 providers (Ask, Operate, Delegate, 2x Research)
+        QCOMPARE(logs.size(), 20); // 5 calls x 4 providers (Ask, Operate, Delegate, 2x Research)
         bool sawClaudeWebSearch = false;
         bool sawClaudeToolsDisabled = false;
         bool sawGeminiModel = false;
+        bool sawAgyFlags = false;
         for (const QJsonObject &entry : logs) {
             QVERIFY2(entry.value(QStringLiteral("leaked")).toArray().isEmpty(),
                      qPrintable(QStringLiteral("Credential env vars leaked to ") + entry.value(QStringLiteral("bin")).toString()));
@@ -458,10 +545,47 @@ private slots:
             }
             if (bin == QStringLiteral("gemini") && argv.contains(QStringLiteral("gemini-2.5-pro")))
                 sawGeminiModel = true;
+            if (bin == QStringLiteral("agy")) {
+                QVERIFY(argv.contains(QStringLiteral("--input-format")));
+                QVERIFY(argv.contains(QStringLiteral("--output-format")));
+                QVERIFY(argv.contains(QStringLiteral("stream-json")));
+                QVERIFY(argv.contains(QStringLiteral("--json-schema")));
+                QVERIFY(argv.contains(QStringLiteral("--disable-slash-commands")));
+                QVERIFY(argv.contains(QStringLiteral("--sandbox")));
+                QVERIFY(!argv.contains(QStringLiteral("-p")));
+                QVERIFY(!argv.contains(QStringLiteral("-")));
+                const QString consumedPrompt = entry.value(QStringLiteral("prompt")).toString();
+                QVERIFY(!consumedPrompt.trimmed().isEmpty());
+                QVERIFY2(consumedPrompt.contains(QStringLiteral("Compare items"))
+                    || consumedPrompt.contains(QStringLiteral("Click the filter"))
+                    || consumedPrompt.contains(QStringLiteral("Compare deals on two sites"))
+                    || consumedPrompt.contains(QStringLiteral("Best deals")),
+                    qPrintable(QStringLiteral("Unexpected agy prompt: ") + consumedPrompt.left(120)));
+                if (argv.contains(QStringLiteral("gemini-4-neon-medium")) && argv.contains(QStringLiteral("high")))
+                    sawAgyFlags = true;
+            }
         }
         QVERIFY(sawClaudeWebSearch);
         QVERIFY(sawClaudeToolsDisabled);
         QVERIFY(sawGeminiModel);
+        QVERIFY(sawAgyFlags);
+
+        // Verify Antigravity error envelopes (both stream-json and direct json) report the error cleanly.
+        const AgentProvider::ParsedReply agyStreamErr = AgentProvider::parseStdoutReply(
+            QStringLiteral("antigravity"),
+            QByteArrayLiteral("{\"event\":\"init\",\"conversation_id\":\"c1\",\"init\":{}}\n"
+                              "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"Quota exceeded\",\"usage\":{\"input_tokens\":10,\"cache_read_tokens\":2,\"output_tokens\":0}}}\n"));
+        QVERIFY(!agyStreamErr.ok);
+        QCOMPARE(agyStreamErr.error, QStringLiteral("Quota exceeded"));
+        QCOMPARE(agyStreamErr.usage.value(QStringLiteral("cached_input_tokens")).toInteger(), 2);
+
+        const AgentProvider::ParsedReply agyDirectErr = AgentProvider::parseStdoutReply(
+            QStringLiteral("antigravity"),
+            QByteArrayLiteral("AGY_ERROR: {\"status\":\"DEADLINE_EXCEEDED\"}\n"
+                              "{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"Deadline exceeded\",\"usage\":{\"input_tokens\":10,\"cache_read_tokens\":2,\"output_tokens\":0}}\n"));
+        QVERIFY(!agyDirectErr.ok);
+        QCOMPARE(agyDirectErr.error, QStringLiteral("Deadline exceeded"));
+        QCOMPARE(agyDirectErr.usage.value(QStringLiteral("cached_input_tokens")).toInteger(), 2);
     }
 
     void noSilentFallbackWhenSelectedProviderMissingOrFails() {
@@ -630,6 +754,271 @@ private slots:
         QCOMPARE(logs.first().value(QStringLiteral("bin")).toString(), QStringLiteral("claude"));
         QVERIFY(logs.first().value(QStringLiteral("argv")).toArray().toVariantList().contains(QStringLiteral("sonnet")));
         QVERIFY(!workspace.reports().isEmpty());
+    }
+
+    void liveAntigravitySmokeTest() {
+        if (qEnvironmentVariable("WAYPOINT_LIVE_AGY") != QStringLiteral("1"))
+            QSKIP("Set WAYPOINT_LIVE_AGY=1 to run the opt-in live agy CLI smoke test.");
+        if (!AgentProvider::isInstalled(QStringLiteral("antigravity")))
+            QSKIP("agy binary is not installed on PATH.");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray schemaBytes = QByteArrayLiteral(
+            "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},"
+            "\"required\":[\"answer\"],\"additionalProperties\":false}");
+        const QString schemaPath = dir.filePath(QStringLiteral("schema.json"));
+        QFile sf(schemaPath);
+        QVERIFY(sf.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(sf.write(schemaBytes), schemaBytes.size());
+        sf.close();
+
+        const AgentProvider::Invocation inv = AgentProvider::prepareInvocation(
+            QStringLiteral("antigravity"),
+            QStringLiteral("Reply with exactly the word WAYPOINT_OK in the answer field."),
+            schemaBytes,
+            schemaPath,
+            QString(),
+            false,
+            QStringLiteral("gemini-4-hydrogen-low"),
+            QString());
+        QVERIFY(inv.valid);
+
+        QProcess proc;
+        proc.setProcessEnvironment(AgentProvider::sanitizedEnvironment());
+        proc.start(inv.program, inv.arguments);
+        QVERIFY2(proc.waitForStarted(5000), qPrintable(proc.errorString()));
+        proc.write(inv.stdinPayload);
+        proc.closeWriteChannel();
+        QVERIFY2(proc.waitForFinished(60000), "Live agy smoke test timed out");
+        const QByteArray stdoutData = proc.readAllStandardOutput();
+        const QByteArray stderrData = proc.readAllStandardError();
+        QVERIFY2(proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0,
+                 qPrintable(QStringLiteral("agy failed (code %1): %2").arg(proc.exitCode()).arg(QString::fromUtf8(stderrData))));
+
+        const AgentProvider::ParsedReply parsed = AgentProvider::parseStdoutReply(
+            QStringLiteral("antigravity"), stdoutData);
+        QVERIFY2(parsed.ok, qPrintable(parsed.error + QStringLiteral(" | stdout: ") + QString::fromUtf8(stdoutData)));
+        QVERIFY2(parsed.reply.value(QStringLiteral("answer")).toString().contains(QStringLiteral("WAYPOINT_OK")),
+                 qPrintable(QStringLiteral("Unexpected live agy answer: ") + parsed.reply.value(QStringLiteral("answer")).toString()));
+    }
+
+    void antigravityStreamActivityAndResearchGroupProgress() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.filePath(QStringLiteral("bin"));
+        QVERIFY(QDir().mkpath(binDir));
+
+        const QByteArray streamingAgy = QByteArrayLiteral(
+            "#!/usr/bin/env python3\n"
+            "import json, sys, time\n"
+            "prompt = sys.stdin.read()\n"
+            "def emit(obj):\n"
+            "    sys.stdout.write(json.dumps(obj) + '\\n')\n"
+            "    sys.stdout.flush()\n"
+            "emit({'event': 'init', 'conversation_id': 'c-prog', 'init': {}})\n"
+            "time.sleep(0.05)\n"
+            "emit({'event': 'step_update', 'step_update': {'step_index': 1, 'state': 'RUNNING', 'step_type': 'tool', 'tool_name': 'search_web'}})\n"
+            "time.sleep(0.05)\n"
+            "emit({'event': 'step_update', 'step_update': {'step_index': 1, 'state': 'DONE', 'step_type': 'tool', 'tool_name': 'search_web'}})\n"
+            "time.sleep(0.05)\n"
+            "emit({'event': 'step_update', 'step_update': {'step_index': 2, 'state': 'RUNNING', 'step_type': 'tool', 'tool_name': 'search_web'}})\n"
+            "time.sleep(0.05)\n"
+            "emit({'event': 'step_update', 'step_update': {'step_index': 3, 'state': 'RUNNING', 'step_type': 'tool', 'tool_name': 'fetch_page'}})\n"
+            "time.sleep(0.05)\n"
+            "emit({'event': 'step_update', 'step_update': {'step_index': 4, 'state': 'RUNNING', 'step_type': 'agent_response'}})\n"
+            "time.sleep(0.05)\n"
+            "payload = {'answer': 'Streamed reply', 'open_url': '', 'find_text': '', 'action': {'kind': 'done', 'target': 0, 'value': ''}}\n"
+            "emit({'event': 'result', 'result': {'conversation_id': 'c-prog', 'status': 'SUCCESS', 'structured_output': payload, 'response': json.dumps(payload), 'usage': {'input_tokens': 50, 'output_tokens': 20}}})\n");
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/agy"), streamingAgy));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
+        const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+
+        // 1. Backend live activity tracking and clean reset
+        {
+            Backend backend;
+            QCOMPARE(backend.activity(), QString());
+            QCOMPARE(backend.elapsedSeconds(), 0);
+
+            QStringList observed;
+            connect(&backend, &Backend::changed, this, [&backend, &observed] {
+                const QString act = backend.activity();
+                if (!act.isEmpty() && (observed.isEmpty() || observed.last() != act))
+                    observed.append(act);
+            });
+
+            QSignalSpy done(&backend, &Backend::completed);
+            backend.askWithContext({
+                {"question", "Test streaming progress"},
+                {"provider", "antigravity"},
+                {"research", true}
+            });
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+            QVERIFY(backend.succeeded());
+            QCOMPARE(backend.answer(), QStringLiteral("Streamed reply"));
+            QCOMPARE(backend.activity(), QString());
+            QCOMPARE(backend.elapsedSeconds(), 0);
+
+            QVERIFY2(observed.contains(QStringLiteral("Waiting for Antigravity…")), qPrintable(observed.join(" | ")));
+            QVERIFY2(observed.contains(QStringLiteral("Connected to Antigravity…")), qPrintable(observed.join(" | ")));
+            QVERIFY2(observed.contains(QStringLiteral("Searching the web (1)…")), qPrintable(observed.join(" | ")));
+            QVERIFY2(observed.contains(QStringLiteral("Searching the web (2)…")), qPrintable(observed.join(" | ")));
+            QVERIFY2(!observed.contains(QStringLiteral("Searching the web (3)…")), qPrintable(observed.join(" | ")));
+            QVERIFY2(observed.contains(QStringLiteral("Running fetch_page…")), qPrintable(observed.join(" | ")));
+            QVERIFY2(observed.contains(QStringLiteral("Drafting reply…")), qPrintable(observed.join(" | ")));
+        }
+
+        // 2. ResearchGroup live combined activity and clean reset
+        {
+            ResearchGroup group;
+            QCOMPARE(group.activity(), QString());
+            QCOMPARE(group.elapsedSeconds(), 0);
+
+            QStringList groupObserved;
+            connect(&group, &ResearchGroup::changed, this, [&group, &groupObserved] {
+                const QString act = group.activity();
+                if (!act.isEmpty() && (groupObserved.isEmpty() || groupObserved.last() != act))
+                    groupObserved.append(act);
+            });
+
+            QSignalSpy ready(&group, &ResearchGroup::ready);
+            group.start(QStringLiteral("Research progress check"), QString(), QString(), QString(), {
+                {QStringLiteral("provider"), QStringLiteral("antigravity")}
+            });
+            QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 10000);
+            QCOMPARE(group.activity(), QString());
+            QCOMPARE(group.elapsedSeconds(), 0);
+            bool sawSearchActivity = false;
+            for (const QString &entry : groupObserved) {
+                if (entry.contains(QStringLiteral("Primary:"))
+                        && entry.contains(QStringLiteral("Independent:"))
+                        && entry.contains(QStringLiteral("Searching the web"))) {
+                    sawSearchActivity = true;
+                    break;
+                }
+            }
+            QVERIFY2(sawSearchActivity, qPrintable(groupObserved.join(" | ")));
+        }
+    }
+
+    void autoModeRoutingPromptAndSchemaContract() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.filePath(QStringLiteral("bin"));
+        const QString capturePath = dir.filePath(QStringLiteral("auto-capture.json"));
+        QVERIFY(QDir().mkpath(binDir));
+
+        const QString script = QStringLiteral(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "CAPTURE = ") + jsonQuote(capturePath) + QStringLiteral("\n"
+            "argv = sys.argv[1:]\n"
+            "schema_path = argv[argv.index('--json-schema') + 1]\n"
+            "with open(schema_path, 'r', encoding='utf-8') as sf:\n"
+            "    schema = json.load(sf)\n"
+            "prompt = ''\n"
+            "for line in sys.stdin.read().splitlines():\n"
+            "    if not line.strip():\n"
+            "        continue\n"
+            "    ev = json.loads(line)\n"
+            "    if ev.get('event') == 'user':\n"
+            "        prompt = (ev.get('message') or {}).get('content', '')\n"
+            "with open(CAPTURE, 'w', encoding='utf-8') as cf:\n"
+            "    json.dump({'prompt': prompt, 'schema': schema}, cf)\n"
+            "payload = {\n"
+            "    'answer': 'Would you like a quick research comparison or 3 live tabs with parallel workers?',\n"
+            "    'open_url': '', 'find_text': '',\n"
+            "    'action': {'kind': 'done', 'target': 0, 'value': ''},\n"
+            "    'assignments': [], 'route': 'answer'\n"
+            "}\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'structured_output': payload, 'response': json.dumps(payload)}}))\n");
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/agy"), script.toUtf8()));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
+        const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+
+        Backend backend;
+        QSignalSpy done(&backend, &Backend::completed);
+        backend.askWithContext({
+            {"question", "Compare three laptops for Linux"},
+            {"provider", "antigravity"},
+            {"browser_role", "auto"}
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+        QVERIFY(backend.succeeded());
+        QCOMPARE(backend.route(), QStringLiteral("answer"));
+
+        QFile cf(capturePath);
+        QVERIFY(cf.open(QIODevice::ReadOnly));
+        const QJsonObject captured = QJsonDocument::fromJson(cf.readAll()).object();
+        const QString prompt = captured.value(QStringLiteral("prompt")).toString();
+        QVERIFY(prompt.contains(QStringLiteral("route directly to operate without asking first")));
+        QVERIFY(prompt.contains(QStringLiteral("route directly to research")));
+        QVERIFY(prompt.contains(QStringLiteral("genuinely ambiguous between a quick research comparison and opening multiple live tabs with parallel workers")));
+        QVERIFY(prompt.contains(QStringLiteral("brief clarifying question")));
+
+        const QJsonArray routeEnum = captured.value(QStringLiteral("schema")).toObject()
+            .value(QStringLiteral("properties")).toObject()
+            .value(QStringLiteral("route")).toObject()
+            .value(QStringLiteral("enum")).toArray();
+        QCOMPARE(routeEnum.toVariantList(), QVariantList({
+            QStringLiteral("answer"), QStringLiteral("operate"),
+            QStringLiteral("research"), QStringLiteral("delegate")
+        }));
+    }
+
+    void antigravityCompletesImmediatelyOnResultEventWithoutWaitingForShutdown() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.filePath(QStringLiteral("bin"));
+        QVERIFY(QDir().mkpath(binDir));
+
+        const QByteArray hangingTeardownAgy = QByteArrayLiteral(
+            "#!/usr/bin/env python3\n"
+            "import json, sys, time\n"
+            "_ = sys.stdin.read()\n"
+            "payload = {'answer': 'Fast teardown reply', 'open_url': '', 'find_text': '', 'action': {'kind': 'done', 'target': 0, 'value': ''}}\n"
+            "sys.stdout.write(json.dumps({'event': 'init', 'conversation_id': 'c-fast', 'init': {}}) + '\\n')\n"
+            "sys.stdout.write(json.dumps({\n"
+            "    'event': 'result',\n"
+            "    'result': {\n"
+            "        'conversation_id': 'c-fast',\n"
+            "        'status': 'SUCCESS',\n"
+            "        'structured_output': payload,\n"
+            "        'response': json.dumps(payload),\n"
+            "        'usage': {'input_tokens': 88, 'cache_read_tokens': 12, 'output_tokens': 24}\n"
+            "    }\n"
+            "}) + '\\n')\n"
+            "sys.stdout.flush()\n"
+            "time.sleep(15)\n");
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/agy"), hangingTeardownAgy));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
+        const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+
+        Backend backend;
+        QSignalSpy done(&backend, &Backend::completed);
+        QSignalSpy usageSpy(&backend, &Backend::tokenUsage);
+        QElapsedTimer timer;
+        timer.start();
+        backend.askWithContext({
+            {"question", "Test fast teardown"},
+            {"provider", "antigravity"}
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 3000);
+        const qint64 elapsedMs = timer.elapsed();
+        QVERIFY2(elapsedMs < 3000, qPrintable(QStringLiteral("Took %1ms waiting for agy teardown").arg(elapsedMs)));
+        QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+        QCOMPARE(backend.answer(), QStringLiteral("Fast teardown reply"));
+        QCOMPARE(backend.activity(), QString());
+        QCOMPARE(backend.elapsedSeconds(), 0);
+        QCOMPARE(usageSpy.size(), 1);
+        QCOMPARE(usageSpy.first().at(2).toMap().value(QStringLiteral("input_tokens")).toLongLong(), 88);
+        QCOMPARE(usageSpy.first().at(2).toMap().value(QStringLiteral("cached_input_tokens")).toLongLong(), 12);
     }
 };
 
