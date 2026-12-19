@@ -1,4 +1,5 @@
 #include "sitedatamanager.h"
+#include "workspacecontext.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -34,13 +35,13 @@ struct ScopeAllowlist {
 const QHash<QString, ScopeAllowlist> &resetAllowlist() {
     static const QHash<QString, ScopeAllowlist> kMap{
         {QStringLiteral("chats"), {{QStringLiteral("chats.ini"), QStringLiteral("scratchpad.ini")}, {}}},
-        {QStringLiteral("meetings"), {{}, {QStringLiteral("meetings")}}},
+        {QStringLiteral("meetings"), {{QStringLiteral("waypoint-context.md")}, {QStringLiteral("meetings")}}},
         {QStringLiteral("reports"), {{QStringLiteral("reports.ini")}, {QStringLiteral("reports")}}},
         {QStringLiteral("settings"), {{QStringLiteral("settings.ini"), QStringLiteral("mcp.ini"), QStringLiteral("extensions.ini")}, {}}},
         {QStringLiteral("privacy"), {{QStringLiteral("privacy.ini")}, {}}},
         {QStringLiteral("models"), {{QStringLiteral("models.ini"), QStringLiteral("providers.ini")}, {}}},
         {QStringLiteral("companions"), {{QStringLiteral("companions.ini")}, {}}},
-        {QStringLiteral("workspace"), {{QStringLiteral("workspace.ini"), QStringLiteral("routines.ini"), QStringLiteral("projects.ini")}, {}}},
+        {QStringLiteral("workspace"), {{QStringLiteral("workspace.ini"), QStringLiteral("routines.ini"), QStringLiteral("projects.ini"), QStringLiteral("waypoint-context.md")}, {}}},
         {QStringLiteral("cache"),
          {{},
           {QStringLiteral("cache"), QStringLiteral("Cache"), QStringLiteral("GPUCache"),
@@ -243,6 +244,7 @@ QVariantMap SiteDataManager::storageSummary(const QString &profileDir) const {
             } else if (name == QStringLiteral("meetings")) {
                 accumulatePath(entry.filePath(), &meetings);
             } else if (name == QStringLiteral("workspace.ini")
+                       || name == QStringLiteral("waypoint-context.md")
                        || name == QStringLiteral("routines.ini")
                        || name == QStringLiteral("reports")
                        || name == QStringLiteral("reports.ini")) {
@@ -378,6 +380,8 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
         if (!info.exists() || info.isSymLink() || !info.isFile())
             continue;
         if (info.dir().canonicalPath() != baseCanonical)
+            continue;
+        if (relFile == QStringLiteral("waypoint-context.md") && !WorkspaceContext::isGeneratedFile(fullPath))
             continue;
         if (QFile::remove(fullPath)) {
             ++removedFiles;

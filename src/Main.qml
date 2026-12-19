@@ -470,6 +470,92 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: win.privateWindow ? null : workspaceContext
+        function onChanged() { companion.clearWorkspaceContext(true) }
+    }
+
+    function reviewWorkspaceContext() {
+        if (privateWindow)
+            return
+        workspaceContext.refresh()
+        contextDialog.open()
+    }
+
+    Dialog {
+        id: contextDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(640, win.width - 44)
+        height: Math.min(640, win.height - 44)
+        modal: true
+        title: qsTr("Workspace context")
+
+        contentItem: ColumnLayout {
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Waypoint updates this local file automatically. Attach the preview to share it when you send your next message.")
+            }
+            TextField {
+                Layout.fillWidth: true
+                readOnly: true
+                selectByMouse: true
+                text: win.privateWindow ? "" : workspaceContext.path
+                Accessible.name: qsTr("Context file path")
+            }
+            Label {
+                visible: Boolean(text)
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: win.privateWindow ? "" : workspaceContext.failed
+                    ? qsTr("Could not update the file. An older copy may remain on disk.")
+                    : workspaceContext.truncated ? qsTr("Only the beginning of the file fits in this attachment.") : ""
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                TextArea {
+                    id: contextPreview
+                    objectName: "contextPreview"
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    text: win.privateWindow ? "" : workspaceContext.preview
+                    placeholderText: length ? "" : qsTr("Add a task, project or profile note to create your context file.")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    text: qsTr("Edit profile notes")
+                    onClicked: {
+                        contextDialog.close()
+                        win.openMemory()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Close"); onClicked: contextDialog.close() }
+                Button {
+                    objectName: "attachWorkspaceContext"
+                    text: qsTr("Attach to chat")
+                    highlighted: true
+                    enabled: contextPreview.length > 0 && !companion.running
+                    onClicked: {
+                        win.companionVisible = true
+                        companion.attachWorkspaceContext(contextPreview.text)
+                        contextDialog.close()
+                    }
+                }
+            }
+        }
+        onOpened: contextPreview.cursorPosition = 0
+    }
+
     function useMeetingTranscript(id, title, text) {
         companionVisible = true
         companion.attachMeeting(id, title, text)

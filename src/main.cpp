@@ -39,6 +39,7 @@
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
+#include "workspacecontext.h"
 
 int main(int argc, char *argv[]) {
     QtWebEngineQuick::initialize();
@@ -126,6 +127,7 @@ int main(int argc, char *argv[]) {
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
     meetings.setProviderRegistry(&agentProviders);
     meetings.setModelPrefs(&modelPrefs);
+    WorkspaceContext workspaceContext(profileDirectory, privateWindow, workspace, meetings, libraryProjects);
     if (!privateWindow) {
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
@@ -169,6 +171,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
     engine.rootContext()->setContextProperty("routineScheduler", &routines);
     engine.rootContext()->setContextProperty("meetings", &meetings);
+    engine.rootContext()->setContextProperty("workspaceContext", &workspaceContext);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
     engine.rootContext()->setContextProperty("profileName", profileName);
     engine.rootContext()->setContextProperty("profileDirectory", privateWindow ? QString() : profileDirectory);

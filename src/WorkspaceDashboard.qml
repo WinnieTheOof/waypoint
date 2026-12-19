@@ -12,6 +12,15 @@ ScrollView {
     readonly property var reports: store.reports.filter(row => !row.meetingId).slice(0, 3)
     readonly property var recentPages: store.history.slice(0, 4)
     readonly property color secondaryText: Qt.alpha(theme.foreground, 0.68)
+    property var recentChats: []
+    function refreshChats() {
+        recentChats = chatHistory.search("", false).slice(0, 4)
+    }
+    Component.onCompleted: refreshChats()
+    Connections {
+        target: chatHistory
+        function onChanged() { dashboard.refreshChats() }
+    }
     property date today: new Date()
     Timer {
         interval: 60000
@@ -112,6 +121,9 @@ ScrollView {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: card.kind === "meetings" ? dashboard.meetingDetail(modelData)
+                                : card.kind === "chats" ? [modelData.pinned ? qsTr("Pinned") : "",
+                                    modelData.unread ? qsTr("Unread") : "", modelData.companion
+                                    || new Date(modelData.updated).toLocaleDateString()].filter(Boolean).join(" · ")
                                 : card.kind === "history" ? modelData.url : (modelData.body || "").replace(/\s+/g, " ").trim()
                             elide: Text.ElideRight
                             maximumLineCount: 1
@@ -141,9 +153,15 @@ ScrollView {
                 elide: Text.ElideRight
             }
             Label {
-                visible: body.width > 410
+                visible: body.width > 510
                 color: dashboard.secondaryText
                 text: Qt.formatDate(dashboard.today, "dddd, d MMMM")
+            }
+            Button {
+                objectName: "reviewWorkspaceContext"
+                text: qsTr("Context")
+                Accessible.name: qsTr("Review workspace context")
+                onClicked: dashboard.shell.reviewWorkspaceContext()
             }
         }
         TextField {
@@ -187,7 +205,14 @@ ScrollView {
                 onSelected: entry => dashboard.shell.openDashboardLibrary("reports", entry)
             }
             Section {
-                Layout.columnSpan: parent.columns
+                heading: qsTr("Continue chatting")
+                kind: "chats"
+                rows: dashboard.recentChats
+                emptyText: qsTr("Pin a chat to keep it at the top of this list.")
+                onBrowse: dashboard.shell.openChats()
+                onSelected: entry => dashboard.shell.resumeChat(entry.id)
+            }
+            Section {
                 heading: qsTr("Continue browsing")
                 kind: "history"
                 rows: dashboard.recentPages

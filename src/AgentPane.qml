@@ -621,15 +621,34 @@ Rectangle {
         prompt.forceActiveFocus()
     }
 
+    function clearWorkspaceContext(stale = false) {
+        if (!attachedPages.some(entry => entry.tabId === "workspace:context"))
+            return
+        attachedPages = attachedPages.filter(entry => entry.tabId !== "workspace:context")
+        if (stale)
+            status = qsTr("Workspace changed. Review the context again to attach it.")
+    }
+
+    function attachWorkspaceContext(text) {
+        if (shell.privateWindow || !text)
+            return
+        if (attachTextSource("workspace:context", qsTr("Workspace context"), text))
+            status = qsTr("Workspace context attached.")
+    }
+
     function attachMeeting(id, title, text) {
-        const key = "meeting:" + id
+        if (attachTextSource("meeting:" + id, title, text))
+            status = text.length > 12000 ? qsTr("Attached the first part of the transcript.") : qsTr("Transcript attached.")
+    }
+
+    function attachTextSource(key, title, text) {
         const others = attachedPages.filter(entry => entry.tabId !== key)
         if (others.length >= 4) {
             status = qsTr("Remove a source before attaching another.")
-            return
+            return false
         }
         attachedPages = [...others, { tabId: key, title, page: "", text: text.slice(0, 12000) }]
-        status = text.length > 12000 ? qsTr("Attached the first part of the transcript.") : qsTr("Transcript attached.")
+        return true
     }
 
     function attachDocuments(urls) {
@@ -839,6 +858,7 @@ Rectangle {
         runMemoryOwner = request.memoryOwner || ""
         runMemory = runUsesMemory ? workspace.memoryContext(runMemoryOwner) : ""
         runSources = request.sources
+        clearWorkspaceContext()
         if (!shell.privateWindow && typeof companionExtras !== "undefined" && companionExtras && runMemoryOwner) {
             const filesText = companionExtras.filesContext(runMemoryOwner)
             if (filesText)

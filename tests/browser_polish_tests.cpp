@@ -6,6 +6,10 @@
 #include "tablifecycle.h"
 #include "theme.h"
 #include "workspace.h"
+#include "workspacecontext.h"
+#include "libraryprojects.h"
+#include "meetings.h"
+#include "routinescheduler.h"
 
 #include <QDir>
 #include <QFile>
@@ -72,6 +76,130 @@ private slots:
         QVERIFY(!normal.beginSession());
         QCOMPARE(normal.sessionTabs(), tabs);
         normal.finishSession();
+    }
+
+    void workspaceContextTracksOnlyProfileData() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto data = dir.filePath("meetings");
+        QSettings seed(data + "/meetings.ini", QSettings::IniFormat);
+        seed.setValue("records", QVariantList{
+            QVariantMap{{"id", "memo"}, {"dictation", true}, {"keyPoints", QStringList{"Private words"}}},
+            QVariantMap{{"id", "review"}, {"title", "Planning"}, {"state", "transcribed"},
+                        {"keyPoints", QStringList{"Start in May"}}, {"summary", "Long summary"}}});
+        seed.setValue("tasks", QVariantList{QVariantMap{{"id", "a"}, {"text", "Order parts"}, {"meetingId", "review"}}});
+        seed.sync();
+        Workspace store(dir.filePath("workspace.ini"));
+        Meetings recorder(store, data, true);
+        LibraryProjects library(dir.path(), false);
+        WorkspaceContext context(dir.path(), false, store, recorder, library);
+        QVERIFY(!context.failed());
+        const auto read = [&]() {
+            QFile file(context.path());
+            return file.open(QFile::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        QVERIFY(read().contains("- [ ] Order parts — Planning"));
+        QVERIFY(read().contains("Start in May"));
+        QVERIFY(!read().contains("Private words"));
+        QVERIFY(!read().contains("Long summary"));
+        QVERIFY(!(QFile::permissions(context.path()) & (QFile::ReadOther | QFile::ReadGroup)));
+        store.saveCompanion("Editor", "Edit drafts");
+        QVERIFY(store.saveMemory("Editor", "Only for Editor"));
+        QVERIFY(store.saveMemory({}, "Käytä suomea"));
+        library.createProject("New launch", "Draft release notes");
+        recorder.setTaskDone("a", true);
+        QVERIFY(read().contains("- [x] Order parts"));
+        QVERIFY(read().contains("New launch — Draft release notes"));
+        QVERIFY(read().contains("Käytä suomea"));
+        QVERIFY(!read().contains("Only for Editor"));
+        QCOMPARE(context.preview(), read());
+        const auto saved = read();
+        WorkspaceContext guest(dir.path(), true, store, recorder, library);
+        guest.refresh();
+        QVERIFY(guest.preview().isEmpty() && guest.path().isEmpty());
+        QCOMPARE(read(), saved);
+        recorder.removeTask("a");
+        QVERIFY(!read().contains("Order parts"));
+        recorder.reset();
+        QVERIFY(!read().contains("Start in May"));
+        QVERIFY(read().contains("Käytä suomea"));
+        store.reset();
+        library.reset();
+        QVERIFY(!QFileInfo::exists(context.path()));
+        QVERIFY(QDir().mkdir(context.path()));
+        QVERIFY(recorder.addTask("Try again"));
+        QVERIFY(context.failed());
+        QVERIFY(QDir().rmdir(context.path()));
+        context.refresh();
+        QVERIFY(!context.failed());
+        QVERIFY(read().contains("Try again"));
+        QFile unrelated(context.path());
+        QVERIFY(unrelated.open(QFile::WriteOnly));
+        unrelated.write("Keep this file");
+        unrelated.close();
+        context.refresh();
+        QVERIFY(context.failed());
+        recorder.reset();
+        QCOMPARE(read(), QString("Keep this file"));
+    }
+
+    void workspaceContextBoundsOnlyTheAttachment() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings seed(dir.filePath("meetings/meetings.ini"), QSettings::IniFormat);
+        QVariantList tasks;
+        for (int i = 0; i < 80; ++i)
+            tasks.append(QVariantMap{{"text", QString::number(i) + QString(200, 'a')}});
+        seed.setValue("tasks", tasks);
+        seed.sync();
+        Workspace store(dir.filePath("workspace.ini"));
+        Meetings recorder(store, dir.filePath("meetings"), true);
+        LibraryProjects library(dir.path(), false);
+        WorkspaceContext context(dir.path(), false, store, recorder, library);
+        QVERIFY(context.truncated());
+        QVERIFY(context.preview().size() <= 12000);
+        QVERIFY(context.preview().endsWith(QString(200, 'a')));
+        QFile file(context.path());
+        QVERIFY(file.open(QFile::ReadOnly));
+        QVERIFY(file.readAll().contains("- [ ] 79"));
+    }
+
+    void routineSearchAndStatusCombine() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        const auto path = dir.filePath("routines.ini");
+        QSettings seed(path, QSettings::IniFormat);
+        seed.setValue("routines", QVariantList{QVariantMap{{"name", "Old run"}, {"question", "Compare prices"},
+                                                         {"state", "finished"}, {"next", 0}}});
+        seed.sync();
+        RoutineScheduler routines(store, path, true);
+        auto future = QDateTime::currentDateTime().addDays(1);
+        QVERIFY(routines.add("Prices", "Check news", future, 60));
+        QVERIFY(routines.add("Weekly", "Track prices", future, 60));
+        routines.toggle(routines.routines().first().toMap().value("id").toString());
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("routineScheduler", &routines);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/RoutinesPane.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QScopedPointer<QObject> pane(component.createWithInitialProperties({
+            {"privateWindow", false}, {"shell", QVariantMap{{"setupDeferred", true}}}
+        }));
+        QVERIFY2(pane, qPrintable(component.errorString()));
+        auto *search = pane->findChild<QObject *>("routineSearch");
+        auto *filter = pane->findChild<QObject *>("routineFilter");
+        auto *results = pane->findChild<QObject *>("routineResults");
+        QVERIFY(search && filter && results);
+        search->setProperty("text", " PRICES ");
+        QCOMPARE(results->property("count").toInt(), 3);
+        for (int i = 1; i <= 3; ++i) {
+            filter->setProperty("currentIndex", i);
+            QCOMPARE(results->property("count").toInt(), 1);
+        }
+        search->setProperty("text", "Weekly");
+        QCOMPARE(results->property("count").toInt(), 0);
+        filter->setProperty("currentIndex", 2);
+        QCOMPARE(results->property("count").toInt(), 1);
     }
 
     void modelPickerCannotActivateMissingTools() {

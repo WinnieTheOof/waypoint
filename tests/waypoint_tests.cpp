@@ -52,6 +52,7 @@
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
+#include "workspacecontext.h"
 
 namespace {
 
@@ -1338,6 +1339,7 @@ private slots:
         Meetings meetings(workspace, dir.filePath("meetings"), true);
         meetings.setProviderRegistry(&agentProviders);
         meetings.setModelPrefs(&modelPrefs);
+        WorkspaceContext workspaceContext(dir.path(), false, workspace, meetings, libraryProjects);
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
@@ -1383,6 +1385,7 @@ private slots:
             context->setContextProperty("chatHistory", &chats);
             context->setContextProperty("routineScheduler", &routines);
             context->setContextProperty("meetings", &meetings);
+            context->setContextProperty("workspaceContext", &workspaceContext);
             context->setContextProperty("privateSession", false);
             context->setContextProperty("profileName", profile);
             context->setContextProperty("profileDirectory", dir.path());
@@ -1496,6 +1499,42 @@ private slots:
         draftTask->setProperty("text", "Send the notes");
         QVERIFY(QMetaObject::invokeMethod(draftTask, "accepted"));
         QCOMPARE(meetings.tasks().size(), 2);
+        {
+            auto *review = item(dashboard, "reviewWorkspaceContext");
+            auto *agent = item(window->contentItem(), "companion");
+            QVERIFY(review && agent);
+            QVERIFY(QMetaObject::invokeMethod(review, "click"));
+            QTRY_VERIFY(item(window->contentItem(), "attachWorkspaceContext"));
+            auto *preview = item(window->contentItem(), "contextPreview");
+            QVERIFY(preview && preview->property("text").toString().contains("Send the notes"));
+            QVERIFY(agent->property("attachedPages").value<QJSValue>().toVariant().toList().isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "attachWorkspaceContext"), "click"));
+            QTRY_VERIFY(!item(window->contentItem(), "attachWorkspaceContext"));
+            const auto sources = agent->property("attachedPages").value<QJSValue>().toVariant().toList();
+            QCOMPARE(sources.size(), 1);
+            QCOMPARE(sources.first().toMap().value("text").toString(), workspaceContext.preview());
+            QVERIFY(!window->property("companionRunning").toBool());
+            meetings.setTaskDone("task1", true);
+            QVERIFY(agent->property("attachedPages").value<QJSValue>().toVariant().toList().isEmpty());
+            meetings.setTaskDone("task1", false);
+        }
+        {
+            const auto pinned = chatHistory.appendExchange({}, "Pinned conversation", "Answer");
+            const auto recent = chatHistory.appendExchange({}, "Another conversation", "Answer");
+            QVERIFY(chatHistory.setPinned(pinned, true));
+            QTRY_VERIFY(item(dashboard, "dashboard-chats-0"));
+            const auto firstChat = [&]() {
+                const auto *row = item(dashboard, "dashboard-chats-0");
+                const auto data = row ? row->property("modelData") : QVariant();
+                const auto entry = data.canConvert<QJSValue>() ? data.value<QJSValue>().toVariant() : data;
+                return entry.toMap().value("id").toString();
+            };
+            QTRY_COMPARE(firstChat(), pinned);
+            QVERIFY(chatHistory.setArchived(pinned, true));
+            QTRY_COMPARE(firstChat(), recent);
+            QVERIFY(chatHistory.remove(pinned));
+            QVERIFY(chatHistory.remove(recent));
+        }
         auto *source = item(dashboard, "taskSource-1");
         QVERIFY(source && QMetaObject::invokeMethod(source, "click"));
         QCOMPARE(window->property("libraryMode").toString(), QString("meetings"));

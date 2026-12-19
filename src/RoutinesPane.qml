@@ -59,13 +59,46 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !pane.privateWindow && routineScheduler.routines.length > 0
+        TextField {
+            id: search
+            objectName: "routineSearch"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            placeholderText: qsTr("Search names and questions")
+            Accessible.name: placeholderText
+            Keys.onEscapePressed: clear()
+        }
+        ComboBox {
+            id: filter
+            objectName: "routineFilter"
+            implicitContentWidthPolicy: ComboBox.WidestText
+            Accessible.name: qsTr("Routine status")
+            model: [qsTr("All routines"), qsTr("Active"), qsTr("Paused"), qsTr("Past")]
+        }
+    }
+
     ListView {
         id: list
+        objectName: "routineResults"
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
         spacing: 7
-        model: routineScheduler.routines
+        model: {
+            const query = search.text.trim().toLocaleLowerCase()
+            const status = filter.currentIndex
+            return routineScheduler.routines.filter(row => {
+                const active = row.state === "running" || (row.next > 0 && !row.paused)
+                if ((status === 1 && !active) || (status === 2 && !row.paused)
+                        || (status === 3 && (active || row.paused)))
+                    return false
+                return !query || row.name.toLocaleLowerCase().includes(query)
+                    || row.question.toLocaleLowerCase().includes(query)
+            })
+        }
         delegate: Frame {
             id: row
             required property var modelData
@@ -118,10 +151,21 @@ ColumnLayout {
                 }
             }
         }
-        Label {
+        ColumnLayout {
             anchors.centerIn: parent
             visible: list.count === 0 && !pane.privateWindow
-            text: qsTr("No routines scheduled.")
+            Label {
+                text: routineScheduler.routines.length ? qsTr("No matching routines.") : qsTr("No routines scheduled.")
+            }
+            Button {
+                Layout.alignment: Qt.AlignHCenter
+                visible: routineScheduler.routines.length > 0
+                text: qsTr("Clear filters")
+                onClicked: {
+                    search.clear()
+                    filter.currentIndex = 0
+                }
+            }
         }
     }
 
@@ -129,7 +173,7 @@ ColumnLayout {
         id: removeRoutine
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(380, Overlay.overlay.width - 30)
+        width: parent ? Math.min(380, parent.width - 30) : 380
         modal: true
         title: qsTr("Remove routine")
         standardButtons: Dialog.Yes | Dialog.No
@@ -151,7 +195,7 @@ ColumnLayout {
         id: addRoutine
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(480, Overlay.overlay.width - 30)
+        width: parent ? Math.min(480, parent.width - 30) : 480
         modal: true
         title: qsTr("Schedule research")
         standardButtons: Dialog.Cancel
