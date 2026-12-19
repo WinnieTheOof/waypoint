@@ -124,6 +124,11 @@ ApplicationWindow {
             meetingsPane.showEntry(id)
     }
 
+    function openSpeechSettings() {
+        if (!privateWindow && meetings.state === "idle")
+            meetingsPane.openSpeechSettings()
+    }
+
     function setupRecording() {
         if (privateWindow || meetings.state !== "idle")
             return

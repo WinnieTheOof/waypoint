@@ -22,6 +22,10 @@ ColumnLayout {
         meetingList.positionViewAtIndex(index, ListView.Contain)
     }
 
+    function openSpeechSettings() {
+        modelDialog.open()
+    }
+
     function openRecorder(voiceOnly) {
         dictation = Boolean(voiceOnly)
         meetings.refreshDevices()
@@ -277,6 +281,12 @@ ColumnLayout {
                     text: pane.dictation ? qsTr("After you stop, the local transcript goes into the companion draft.")
                         : qsTr("The selected desktop output can include audio from other apps. Recording starts when you choose Start recording.")
                 }
+                Label {
+                    visible: !pane.dictation && meetings.autoTranscribe && Boolean(meetings.modelPath)
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Saving starts local transcription. You can turn this off in Speech settings.")
+                }
                 Button {
                     text: qsTr("Start recording")
                     enabled: Boolean(mic.currentValue || (!pane.dictation && monitor.currentValue)) && pane.idle
@@ -345,8 +355,14 @@ ColumnLayout {
             modal: true
             title: qsTr("Speech settings")
             standardButtons: Dialog.Save | Dialog.Cancel
-            onOpened: modelField.text = meetings.modelPath
-            onAccepted: meetings.modelPath = modelField.text
+            onOpened: {
+                modelField.text = meetings.modelPath
+                automatic.checked = meetings.autoTranscribe
+            }
+            onAccepted: {
+                meetings.modelPath = modelField.text
+                meetings.autoTranscribe = automatic.checked
+            }
             ColumnLayout {
                 width: parent.width
                 Label {
@@ -359,6 +375,16 @@ ColumnLayout {
                     Layout.fillWidth: true
                     placeholderText: qsTr("Model file path")
                     selectByMouse: true
+                }
+                CheckBox {
+                    id: automatic
+                    objectName: "autoTranscribeMeetings"
+                    text: qsTr("Transcribe new recordings automatically")
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("After saving, Waypoint uses the local model to transcribe audio. It extracts short points and suggested tasks on this device.")
                 }
             }
         }

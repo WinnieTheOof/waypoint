@@ -10,7 +10,7 @@ Rectangle {
     signal setupRequested()
     readonly property bool capturing: recorder.captureActive
     readonly property var current: recorder.entries.find(row => row.id === recorder.activeId)
-    readonly property var latest: recorder.entries.find(row => row.summary) || recorder.entries[0]
+    readonly property var latest: recorder.entries.find(row => row.summary || row.keyPoints?.length) || recorder.entries[0]
     readonly property bool showNotice: recorder.state === "idle" && Boolean(recorder.notice)
     readonly property string clock: Math.floor(recorder.elapsed / 60) + ":" + String(recorder.elapsed % 60).padStart(2, "0")
     readonly property string status: {
@@ -94,6 +94,11 @@ Rectangle {
                 visible: panel.recorder.state === "idle"
                 text: qsTr("Record")
                 onClicked: panel.setupRequested()
+            }
+            Button {
+                visible: panel.recorder.state === "transcribing"
+                text: qsTr("Cancel work")
+                onClicked: panel.recorder.cancelWork()
             }
             Button {
                 objectName: "dashboardPause"

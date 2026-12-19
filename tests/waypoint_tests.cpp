@@ -891,7 +891,82 @@ private slots:
         meetings.finishRecording();
         QTRY_COMPARE_WITH_TIMEOUT(dictated.size(), 1, 8500);
         QCOMPARE(dictated.first().first().toString(), QString("A dictated draft."));
+        QVERIFY(meetings.tasks().isEmpty());
+        QVERIFY(!meetings.entries().first().toMap().contains("keyPoints"));
 
+        QVERIFY(write(whisper, "#!/bin/sh\nprintf '%s' 'Good morning. We approved the launch date. "
+                    "Sam will send the slides by Friday. Sam will send the slides by Friday. "
+                    "Do we need to order lunch? We will not book a room.' > draft-transcript.txt\n"));
+        QVERIFY(QFile::setPermissions(whisper, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(meetings.autoTranscribe());
+        meetings.start("Weekly review", "fixture-mic", "");
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        QTest::qWait(400);
+        meetings.finishRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 8500);
+        const auto saved = meetings.entries().first().toMap();
+        QCOMPARE(saved.value("state").toString(), QString("transcribed"));
+        QCOMPARE(saved.value("keyPoints").toStringList().first(), QString("We approved the launch date."));
+        QCOMPARE(meetings.tasks().size(), 1);
+        QCOMPARE(meetings.tasks().first().toMap().value("text").toString(), QString("Sam will send the slides by Friday."));
+        QVERIFY(workspace.reports().isEmpty());
+        QCOMPARE(dictated.size(), 1);
+        meetings.setAutoTranscribe(false);
+        meetings.start("Manual", "fixture-mic", "");
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        QTest::qWait(400);
+        meetings.finishRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 8500);
+        QCOMPARE(meetings.entries().first().toMap().value("state").toString(), QString("saved"));
+        QVERIFY(!Meetings(workspace, data, true).autoTranscribe());
+
+    }
+
+    void localFollowUpsRespectDismissalAndReset() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto data = directory.filePath("meetings");
+        const auto id = QString(32, 'a');
+        const auto folder = data + "/" + id;
+        QVERIFY(QDir().mkpath(folder));
+        const auto header = QByteArray::fromHex(
+            "524946462401000057415645666d74201000000001000100803e0000007d0000020010006461746100010000");
+        QVERIFY(write(folder + "/audio.wav", header + QByteArray(256, char(0))));
+        QSettings seed(data + "/meetings.ini", QSettings::IniFormat);
+        seed.setValue("records", QVariantList{QVariantMap{{"id", id}, {"channels", 2}, {"state", "saved"}}});
+        seed.sync();
+        const auto engine = directory.filePath("whisper-cli");
+        const auto model = directory.filePath("model.bin");
+        QVERIFY(write(model, "fixture model"));
+        QVERIFY(write(engine, "#!/bin/sh\nprintf '%s\\n' '(speaker 0) Päätettiin jatkaa perjantaina.' "
+            "'(speaker 1) Lähetän muistiinpanot huomenna.' 'Jag ska boka lokalen.' > draft-transcript.txt\n"));
+        QVERIFY(QFile::setPermissions(engine, QFile::ReadOwner | QFile::ExeOwner));
+        const auto original = qgetenv("WAYPOINT_WHISPER_CLI");
+        const auto restoreEngine = qScopeGuard([&] {
+            if (original.isNull())
+                qunsetenv("WAYPOINT_WHISPER_CLI");
+            else
+                qputenv("WAYPOINT_WHISPER_CLI", original);
+        });
+        qputenv("WAYPOINT_WHISPER_CLI", engine.toUtf8());
+        Workspace store(directory.filePath("workspace.ini"));
+        Meetings recorder(store, data, true);
+        recorder.setModelPath(model);
+        recorder.transcribe(id, "auto", "");
+        QTRY_COMPARE(recorder.state(), QString("idle"));
+        QCOMPARE(recorder.entries().first().toMap().value("keyPoints").toStringList(),
+                 QStringList{"Päätettiin jatkaa perjantaina."});
+        QCOMPARE(recorder.tasks().size(), 2);
+        QCOMPARE(recorder.tasks().first().toMap().value("text").toString(), QString("Lähetän muistiinpanot huomenna."));
+        recorder.removeTask(recorder.tasks().first().toMap().value("id").toString());
+        recorder.transcribe(id, "auto", "");
+        QTRY_COMPARE(recorder.state(), QString("idle"));
+        QCOMPARE(recorder.tasks().size(), 1);
+        QCOMPARE(recorder.tasks().first().toMap().value("text").toString(), QString("Jag ska boka lokalen."));
+        QVERIFY(store.reports().isEmpty());
+        recorder.reset();
+        QVERIFY(recorder.tasks().isEmpty());
+        QVERIFY(Meetings(store, data, true).tasks().isEmpty());
     }
 
     void meetingsImportTranscribeAndSaveNotes() {
@@ -969,6 +1044,19 @@ private slots:
                 QVERIFY2(words.contains("country", Qt::CaseInsensitive), qPrintable(meetings.notice() + " " + words));
             else
                 QVERIFY2(words.contains("Sam owns"), qPrintable(meetings.notice()));
+            if (!realSpeech) {
+                QCOMPARE(meetings.tasks().size(), 1);
+                const auto task = meetings.tasks().first().toMap();
+                QCOMPARE(task.value("meetingId").toString(), id);
+                QCOMPARE(task.value("text").toString(), QString("Sam owns the next review."));
+                meetings.setTaskDone(task.value("id").toString(), true);
+                meetings.transcribe(id, "en", "Project Juniper");
+                QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
+                QCOMPARE(meetings.tasks().size(), 1);
+                QVERIFY(meetings.tasks().first().toMap().value("done").toBool());
+                QVERIFY(!meetings.addTask("   "));
+                QVERIFY(meetings.addTask("Plan next sprint"));
+            }
             meetings.summarize(id);
             QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, liveNotes ? 40000 : 7000);
             verifiedNotes = workspace.reports().first().toMap().value("body").toString();
@@ -982,6 +1070,11 @@ private slots:
         QVERIFY(!reopened.transcript(id).isEmpty());
         QCOMPARE(reopened.entries().first().toMap().value("summary").toString(), verifiedNotes);
         if (!realSpeech) {
+            QCOMPARE(reopened.tasks().size(), 2);
+            QVERIFY(reopened.tasks().last().toMap().value("done").toBool());
+            Meetings guest(workspace, data, false);
+            QVERIFY(guest.tasks().isEmpty());
+            QVERIFY(!guest.addTask("private"));
             const auto existing = reopened.transcript(id);
             QVERIFY(write(speech, "#!/usr/bin/env python3\nimport time\ntime.sleep(10)\n"));
             QVERIFY(QFile::setPermissions(speech, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
@@ -994,6 +1087,12 @@ private slots:
         workspace.saveReport("A separate report", "Keep this.");
         reopened.remove(id);
         QVERIFY(reopened.entries().isEmpty());
+        if (!realSpeech) {
+            QCOMPARE(reopened.tasks().size(), 1);
+            QCOMPARE(reopened.tasks().first().toMap().value("text").toString(), QString("Plan next sprint"));
+            reopened.removeTask(reopened.tasks().first().toMap().value("id").toString());
+            QVERIFY(reopened.tasks().isEmpty());
+        }
         QVERIFY(!QFileInfo::exists(QDir(data).filePath(id)));
         QCOMPARE(workspace.reports().size(), 1);
         QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Keep this."));
@@ -1229,7 +1328,11 @@ private slots:
             QSettings seed(dir.filePath("meetings/meetings.ini"), QSettings::IniFormat);
             seed.setValue("records", QVariantList{QVariantMap{
                 {"id", "sample"}, {"title", "Design review"}, {"state", "transcribed"},
-                {"summary", "Try the new workspace on a smaller display."}
+                {"summary", "Try the new workspace on a smaller display."},
+                {"keyPoints", QStringList{"The team approved the layout."}}
+            }});
+            seed.setValue("tasks", QVariantList{QVariantMap{
+                {"id", "task1"}, {"text", "Alex will test the workspace."}, {"meetingId", "sample"}, {"done", false}
             }});
         }
         Meetings meetings(workspace, dir.filePath("meetings"), true);
@@ -1377,6 +1480,28 @@ private slots:
 
         auto *dashboard = item(window->contentItem(), "workspaceDashboard");
         QVERIFY(dashboard && dashboard->isVisible());
+        auto *point = item(dashboard, "meetingPoint-0");
+        QVERIFY(point && point->property("text").toString() == "The team approved the layout.");
+        auto *suggestion = item(dashboard, "dashboardTask-0");
+        QVERIFY(suggestion && QMetaObject::invokeMethod(suggestion, "click"));
+        QTRY_VERIFY(meetings.tasks().first().toMap().value("done").toBool());
+        auto *done = item(dashboard, "showCompletedTasks");
+        QVERIFY(done && QMetaObject::invokeMethod(done, "click"));
+        suggestion = item(dashboard, "dashboardTask-0");
+        QVERIFY(suggestion && suggestion->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(suggestion, "click"));
+        QTRY_VERIFY(!meetings.tasks().first().toMap().value("done").toBool());
+        auto *draftTask = item(dashboard, "newDashboardTask");
+        QVERIFY(draftTask);
+        draftTask->setProperty("text", "Send the notes");
+        QVERIFY(QMetaObject::invokeMethod(draftTask, "accepted"));
+        QCOMPARE(meetings.tasks().size(), 2);
+        auto *source = item(dashboard, "taskSource-1");
+        QVERIFY(source && QMetaObject::invokeMethod(source, "click"));
+        QCOMPARE(window->property("libraryMode").toString(), QString("meetings"));
+        window->setProperty("libraryVisible", false);
+        dashboard = item(window->contentItem(), "workspaceDashboard");
+        QVERIFY(dashboard);
         auto *toggle = item(window->contentItem(), "toggleDashboard");
         auto *compact = item(window->contentItem(), "compactDashboard");
         QVERIFY(toggle && compact && !compact->isVisible());
@@ -2779,6 +2904,7 @@ private slots:
         QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/catalog");
         enterAddress(QString("http://127.0.0.1:%1/beta").arg(server.serverPort()));
         QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/beta"
+                    && activePage()->property("title").toString() == "Beta"
                     && !activePage()->property("loading").toBool());
         selectRun("Compare independent fixture");
         QTRY_VERIFY(taskSend->isVisible() && taskSend->isEnabled());

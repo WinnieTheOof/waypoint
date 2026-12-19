@@ -6,6 +6,7 @@
         <file alias="TabStrip.qml">TabStrip.qml</file>
         <file alias="TabGroupDialog.qml">TabGroupDialog.qml</file>
         <file alias="MeetingPanel.qml">MeetingPanel.qml</file>
+        <file alias="FollowUpPanel.qml">FollowUpPanel.qml</file>
         <file alias="WorkspaceDashboard.qml">WorkspaceDashboard.qml</file>
         <file alias="MeetingsPane.qml">MeetingsPane.qml</file>
         <file alias="RoutinesPane.qml">RoutinesPane.qml</file>

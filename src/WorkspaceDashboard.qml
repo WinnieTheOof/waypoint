@@ -28,6 +28,8 @@ ScrollView {
     function meetingDetail(entry) {
         if (entry.summary)
             return entry.summary.replace(/\s+/g, " ").trim()
+        if (entry.keyPoints?.length)
+            return entry.keyPoints[0]
         if (entry.state === "transcribed")
             return qsTr("Transcript ready")
         if (entry.state === "interrupted")
@@ -156,6 +158,12 @@ ScrollView {
             recorder: dashboard.recorder
             onShowMeeting: id => dashboard.shell.openDashboardMeeting(id)
             onSetupRequested: dashboard.shell.setupRecording()
+        }
+        FollowUpPanel {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            shell: dashboard.shell
+            recorder: dashboard.recorder
         }
         GridLayout {
             Layout.fillWidth: true

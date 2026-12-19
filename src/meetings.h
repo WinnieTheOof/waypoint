@@ -14,6 +14,8 @@ class Workspace;
 class Meetings : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
+    Q_PROPERTY(QVariantList tasks READ tasks NOTIFY changed)
+    Q_PROPERTY(bool autoTranscribe READ autoTranscribe WRITE setAutoTranscribe NOTIFY changed)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY changed)
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
@@ -32,6 +34,12 @@ public:
     QString notice() const { return message; }
     QString modelPath() const;
     void setModelPath(const QString &path);
+    bool autoTranscribe() const;
+    void setAutoTranscribe(bool value);
+    QVariantList tasks() const { return followUps; }
+    Q_INVOKABLE bool addTask(const QString &text);
+    Q_INVOKABLE void setTaskDone(const QString &id, bool done);
+    Q_INVOKABLE void removeTask(const QString &id);
     QString activeId() const { return selected; }
     bool captureActive() const;
     int elapsed() const;
@@ -72,6 +80,8 @@ private:
     QTimer stopTimeout;
     QElapsedTimer segmentClock;
     QVariantList records;
+    QVariantList followUps;
+    void saveTranscriptDetails(const QString &text);
     QVariantList audioDevices;
     QString selected;
     QString phase = "idle";
