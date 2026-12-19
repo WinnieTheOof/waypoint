@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-19 — Codex — Workspace context on `dev/browser-usability-fixes`
+
+- `eb3f171` adds `WorkspaceContext`, a generated profile Markdown file, preview and explicit chat attachment. The dashboard lists pinned and recent chats. `RoutinesPane.qml` searches names and questions and filters by status. See [the comparison and roadmap](docs/workspace-roadmap.md).
+- Ran `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` and `docker exec waypoint-build ctest --test-dir /home/builder/build`. First pass 9/11 with a shortcut during dialog teardown and a file ownership test built ahead of its implementation. Waited for dialog teardown and rebuilt. All 11 suites passed in 79.30 s. After a dropdown sizing fix and a notice for stale attachments the same commands passed 11/11 again in 78.98 s. Poppler extraction and opt-in live Antigravity skipped. With `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material build/mac-tools/6.11.3/macos/bin/qml`, inspected local fixtures for the 320 and 840 px dashboards, a 720 × 500 context dialog and 430 px routines pane.
+- Next check profile switching, Markdown updates, attachments and chat focus on the ThinkPad. Then add selection of context sections. No live AI, real recording, security review or push.
+
 ### 2026-12-19 — Codex — Dashboard follow-ups on `dev/browser-usability-fixes`
 
 - `d2a9def` brings the new-tab dashboard and companion recording panel to Linux. `baeb235` uses local whisper.cpp after saving a recording if a model is configured. `Meetings` extracts short decision and discussion excerpts and up to eight suggested tasks. `FollowUpPanel.qml` adds personal tasks, source links, completion and dismissal. Manual provider notes remain separate.
