@@ -5,11 +5,12 @@ import QtQuick.Layouts
 ColumnLayout {
     id: pane
     required property bool privateWindow
+    required property var shell
     spacing: 10
     property var pendingRemoval: null
 
     function openDraft(question) {
-        if (privateWindow)
+        if (privateWindow || !shell.requireProvider())
             return
         const title = question.trim().split("\n")[0]
         nameField.text = title.slice(0, 100)
@@ -51,7 +52,9 @@ ColumnLayout {
     Label {
         Layout.fillWidth: true
         visible: Boolean(text)
-        text: pane.privateWindow ? qsTr("Routines are available in your regular browser profile.") : routineScheduler.notice
+        text: pane.privateWindow ? qsTr("Routines are available in your regular browser profile.")
+            : pane.shell.setupDeferred ? qsTr("Research routines wait until you set up an AI provider.")
+            : routineScheduler.notice
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
     }
@@ -97,7 +100,7 @@ ColumnLayout {
                     Button {
                         text: qsTr("Run now")
                         enabled: !routineScheduler.running
-                        onClicked: routineScheduler.runNow(row.modelData.id)
+                        onClicked: if (pane.shell.requireProvider()) routineScheduler.runNow(row.modelData.id)
                     }
                     Button {
                         text: row.modelData.paused ? qsTr("Resume") : qsTr("Pause")

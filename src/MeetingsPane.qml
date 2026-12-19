@@ -146,7 +146,7 @@ ColumnLayout {
             visible: Boolean(pane.transcriptText)
             text: qsTr("Make notes")
             enabled: pane.idle
-            onClicked: meetings.summarize(pane.selectedId)
+            onClicked: if (shell.requireProvider()) meetings.summarize(pane.selectedId)
         }
         Button {
             visible: Boolean(pane.transcriptText)

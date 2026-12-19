@@ -766,14 +766,23 @@ private slots:
         const auto schedulePath = directory.filePath("routines.ini");
         QString oneOff;
         {
+            AgentProviderRegistry providers(directory.path(), false);
             RoutineScheduler scheduler(workspace, schedulePath, true);
+            scheduler.setProviderRegistry(&providers);
             QVERIFY(scheduler.add("Once", "Summarize fixture sources", QDateTime::currentDateTime().addMSecs(250), 0));
             oneOff = scheduler.routines().first().toMap().value("id").toString();
             scheduler.toggle(oneOff);
             QTest::qWait(350);
             QCOMPARE(workspace.reports().size(), 0);
             QVERIFY(scheduler.routines().first().toMap().value("paused").toBool());
+            QVERIFY(providers.deferSetup());
             scheduler.toggle(oneOff);
+            scheduler.runNow(oneOff);
+            QTest::qWait(100);
+            QVERIFY(!scheduler.running());
+            QCOMPARE(workspace.reports().size(), 0);
+            QVERIFY(scheduler.routines().first().toMap().value("next").toLongLong() > 0);
+            QVERIFY(providers.completeOnboarding("codex"));
             QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, 6000);
             QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Scheduled result"));
             QCOMPARE(scheduler.routines().first().toMap().value("next").toLongLong(), 0);
@@ -1276,6 +1285,70 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // A clean profile can browse without an installed CLI. Setup must never
+        // submit the draft that prompted it, including after a successful retry.
+        {
+            QTemporaryDir bin;
+            QVERIFY(bin.isValid());
+            const auto priorPath = qgetenv("PATH");
+            const auto restorePath = qScopeGuard([&] { qputenv("PATH", priorPath); });
+            qputenv("PATH", bin.path().toUtf8());
+            auto *picker = window->findChild<QObject *>("providerOnboardingDialog");
+            QVERIFY(picker);
+            QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            auto *content = picker->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            auto *skip = item(content, "browseWithoutAI");
+            auto *confirm = item(content, "confirmProviderOnboarding");
+            auto *refresh = item(content, "refreshProvidersButton");
+            QVERIFY(skip && confirm && refresh);
+            QVERIFY(!confirm->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(skip, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QVERIFY(agentProviders.setupDeferred());
+            QVERIFY(!window->property("companionVisible").toBool());
+            QVERIFY(QMetaObject::invokeMethod(window, "toggleCompanion"));
+            auto *draft = item(window->contentItem(), "prompt");
+            auto *send = item(window->contentItem(), "sendCompanionMessage");
+            QVERIFY(draft && send);
+            QTRY_COMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+            QVERIFY(QMetaObject::invokeMethod(send, "click"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            const auto fakeTool = bin.filePath("codex");
+            QVERIFY(write(fakeTool, "#!/bin/sh\nexit 1\n"));
+            QVERIFY(QFile::setPermissions(fakeTool, QFile::ReadOwner | QFile::ExeOwner));
+            QVERIFY(QMetaObject::invokeMethod(refresh, "click"));
+            QTRY_VERIFY(confirm->isEnabled());
+            QCOMPARE(picker->property("selectedProvider").toString(), QString("codex"));
+            QVERIFY(QMetaObject::invokeMethod(confirm, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QVERIFY(!agentProviders.setupDeferred());
+            QVERIFY(!window->property("companionRunning").toBool());
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+
+            // Switch an already configured profile through the visible companion control.
+            const auto otherTool = bin.filePath("claude");
+            QVERIFY(QFile::copy(fakeTool, otherTool));
+            auto *toggle = item(window->contentItem(), "switchProviderButton");
+            QVERIFY(toggle && toggle->isVisible());
+            QVERIFY(toggle->property("text").toString().contains("Codex"));
+            QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            auto *claude = item(content, "selectProvider-claude");
+            QVERIFY(claude && claude->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(claude, "click"));
+            QVERIFY(QMetaObject::invokeMethod(confirm, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QCOMPARE(agentProviders.activeProvider(), QString("claude"));
+            QCOMPARE(AgentProviderRegistry(dir.path(), false).activeProvider(), QString("claude"));
+            QVERIFY(toggle->property("text").toString().contains("Claude"));
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+            QVERIFY(!window->property("companionRunning").toBool());
+        }
+        agentProviders.reset();
+        window->setProperty("browserStatus", QString());
 
         auto *address = item(window->contentItem(), "addressField");
         QVERIFY(address);
@@ -2971,6 +3044,12 @@ private slots:
         QVERIFY(runPageJob && runPageJob->isVisible());
         QVERIFY(QMetaObject::invokeMethod(runPageJob, "click"));
         QTRY_VERIFY(restoredCompanion->property("status").toString().contains("page in the draft"));
+        QVERIFY(agentProviders.setActiveProvider("claude"));
+        runPageJob = item(restoredCompanion, "runQueuedMessage-0");
+        QVERIFY(runPageJob && QMetaObject::invokeMethod(runPageJob, "click"));
+        QTRY_VERIFY(restoredCompanion->property("status").toString().contains("provider changed"));
+        QVERIFY(!backend.busy());
+        QVERIFY(agentProviders.setActiveProvider("codex"));
         QVERIFY(!backend.busy());
         QCOMPARE(restoredChats.chat(queueChat).value("queue").toList().size(), 2);
         auto *runDocumentJob = item(restoredCompanion, "runQueuedMessage-1");

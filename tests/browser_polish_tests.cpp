@@ -1,3 +1,4 @@
+#include "agentprovider.h"
 #include "browsersettings.h"
 #include "chathistory.h"
 #include "reportexport.h"
@@ -12,6 +13,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QVariantList>
@@ -22,6 +24,40 @@ class BrowserPolishTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void modelPickerCannotActivateMissingTools() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto oldPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", oldPath); });
+        qputenv("PATH", directory.path().toUtf8());
+        AgentProviderRegistry registry(directory.path(), false);
+        QQmlEngine engine;
+        const auto source = QFINDTESTDATA("../src/ModelPickerDialog.qml");
+        QQmlComponent component(&engine, QUrl::fromLocalFile(source));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QScopedPointer<QObject> dialog(component.createWithInitialProperties({
+            {"providers", QVariant::fromValue(&registry)}, {"prefs", QVariant::fromValue(nullptr)},
+            {"catalog", QVariant::fromValue(nullptr)}
+        }));
+        QVERIFY2(dialog, qPrintable(component.errorString()));
+        auto *apply = dialog->findChild<QObject *>("applyModelSelection");
+        QVERIFY(apply);
+        QVERIFY(!apply->property("enabled").toBool());
+        QFile tool(directory.filePath("gemini"));
+        QVERIFY(tool.open(QIODevice::WriteOnly));
+        QVERIFY(tool.write("#!/bin/sh\nexit 0\n") > 0);
+        tool.close();
+        QVERIFY(tool.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+        registry.refreshAvailability();
+        dialog->setProperty("selectedProvider", "gemini");
+        QTRY_VERIFY(apply->property("enabled").toBool());
+        QVERIFY(tool.remove());
+        QVERIFY(QMetaObject::invokeMethod(dialog.data(), "apply"));
+        QVERIFY(!registry.configured());
+        QVERIFY(!dialog->property("notice").toString().isEmpty());
+        QVERIFY(!apply->property("enabled").toBool());
+    }
+
     void universalSearchOnlyOffersSelectableTabs() {
         QQmlEngine engine;
         const auto source = QFINDTESTDATA("../src/UniversalSearchDialog.qml");

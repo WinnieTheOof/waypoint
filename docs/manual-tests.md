@@ -28,8 +28,10 @@ A living manual test suite and pass tracker for verifying Waypoint end-to-end on
 
 **What to verify:**
 - All 4 provider cards (`Antigravity CLI`, `OpenAI Codex`, `Claude Code`, `Gemini CLI`) render cleanly with no overlapping text or clipped buttons.
-- Installed and authenticated CLIs are detected accurately.
-- Selecting a provider switches the active runtime cleanly without leaking settings or keys across providers.
+- On a fresh profile choose **Browse without AI**. Quit and reopen the same profile. The picker should stay closed, and a new tab should still show the workspace.
+- Open **Companion**, enter a short draft, then press **Send**. Setup should open with the draft intact. Cancel and check that it stays intact.
+- Only installed tools can be selected. **Re-check CLIs** detects a newly installed tool. Check sign-in separately. Choose **Use provider** and confirm the draft still waits for an explicit send.
+- Click the provider name below **Companion**, choose a different installed tool and confirm. Verify the name updates and persists across restart. Use **Settings → Switch AI provider** to switch back. Check that the model and effort settings stay separate.
 - Switching model / effort level in the Companion toolbar updates and persists for the next prompt.
 
 ---

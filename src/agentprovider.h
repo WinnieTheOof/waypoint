@@ -67,6 +67,7 @@ class AgentProviderRegistry : public QObject {
     Q_PROPERTY(QString activeProvider READ activeProvider WRITE setActiveProvider NOTIFY changed)
     Q_PROPERTY(QString activeProviderName READ activeProviderName NOTIFY changed)
     Q_PROPERTY(bool configured READ configured NOTIFY changed)
+    Q_PROPERTY(bool setupDeferred READ setupDeferred NOTIFY changed)
     Q_PROPERTY(bool needsOnboarding READ needsOnboarding NOTIFY changed)
     Q_PROPERTY(bool shouldAutoPromptOnboarding READ shouldAutoPromptOnboarding NOTIFY changed)
     Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
@@ -79,12 +80,14 @@ public:
     QString activeProvider() const;
     QString activeProviderName() const;
     bool configured() const;
+    bool setupDeferred() const { return m_setupDeferred; }
     bool needsOnboarding() const;
     bool shouldAutoPromptOnboarding() const;
     bool privateMode() const;
 
     Q_INVOKABLE void refreshAvailability();
     Q_INVOKABLE bool setActiveProvider(const QString &providerId);
+    Q_INVOKABLE bool deferSetup();
     Q_INVOKABLE bool completeOnboarding(const QString &providerId);
     Q_INVOKABLE QVariantMap providerDetails(const QString &providerId) const;
     Q_INVOKABLE QVariantList modelsForProvider(const QString &providerId) const;
@@ -102,5 +105,6 @@ private:
     bool m_privateMode = false;
     QString m_activeProvider;
     bool m_configured = false;
+    bool m_setupDeferred = false;
     QVariantList m_cachedProviders;
 };

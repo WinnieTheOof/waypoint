@@ -328,6 +328,52 @@ private slots:
         QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/providers.ini")));
     }
 
+    void browserOnlyChoiceSurvivesRestartWithoutSelectingAProvider() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto oldPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([&] { qputenv("PATH", oldPath); });
+        qputenv("PATH", directory.path().toUtf8());
+        const auto profile = directory.filePath("normal");
+        AgentProviderRegistry first(profile, false);
+        QVERIFY(first.needsOnboarding());
+        QVERIFY(!first.completeOnboarding("codex"));
+        QVERIFY(first.deferSetup());
+        QVERIFY(!first.configured());
+        QVERIFY(!first.needsOnboarding());
+
+        AgentProviderRegistry second(profile, false);
+        QVERIFY(second.setupDeferred());
+        QVERIFY(!second.configured());
+        QVERIFY(!second.needsOnboarding());
+        AgentProviderRegistry other(directory.filePath("other"), false);
+        QVERIFY(other.needsOnboarding());
+        const auto tool = directory.filePath("claude");
+        QVERIFY(writeExecutable(tool, "#!/bin/sh\nexit 0\n"));
+        AgentProviderRegistry priv(profile, true);
+        QVERIFY(!priv.deferSetup());
+        QVERIFY(priv.completeOnboarding("claude"));
+        QVERIFY(!priv.setupDeferred());
+        QVERIFY(AgentProviderRegistry(profile, false).setupDeferred());
+
+        second.refreshAvailability();
+        QVERIFY(second.providerDetails("claude").value("installed").toBool());
+        QVERIFY(QFile::remove(tool));
+        QVERIFY(!second.completeOnboarding("claude"));
+        QVERIFY(second.setupDeferred());
+        QVERIFY(!second.providerDetails("claude").value("installed").toBool());
+        QVERIFY(writeExecutable(tool, "#!/bin/sh\nexit 0\n"));
+        QVERIFY(second.completeOnboarding("claude"));
+        QVERIFY(!second.deferSetup());
+        AgentProviderRegistry configured(profile, false);
+        QVERIFY(configured.configured());
+        QVERIFY(!configured.setupDeferred());
+        QCOMPARE(configured.activeProvider(), QString("claude"));
+        configured.reset();
+        QVERIFY(configured.needsOnboarding());
+        QVERIFY(!configured.setupDeferred());
+    }
+
     void perProviderModelPrefsChatAndUsageIsolation() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

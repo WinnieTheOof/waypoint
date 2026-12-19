@@ -261,8 +261,7 @@ Rectangle {
         return "Codex"
     }
 
-    function activeModelOptions() {
-        const provider = activeProviderId()
+    function activeModelOptions(provider = activeProviderId()) {
         const opts = typeof modelPrefs !== "undefined" && modelPrefs
             ? modelPrefs.effectiveOptionsForProvider(chatId, provider) : ({})
         return Object.assign({ provider }, opts)
@@ -291,6 +290,8 @@ Rectangle {
     }
 
     function openModelPicker(preferChatScope = true) {
+        if (!shell.requireProvider())
+            return
         if (typeof modelPrefs !== "undefined" && modelPrefs && typeof codexCatalog !== "undefined" && codexCatalog)
             modelPickerDialog.showFor(chatId, preferChatScope)
     }
@@ -688,6 +689,8 @@ Rectangle {
     }
 
     function start(selectedMode) {
+        if (!shell.requireProvider())
+            return
         const request = draftRequest(selectedMode)
         if (!request.text || !ready || !sourcesReady)
             return
@@ -764,6 +767,16 @@ Rectangle {
     function startFollowing() {
         if (!ready || !followups.length)
             return
+        if (!shell.requireProvider()) {
+            sendingFollowups = false
+            return
+        }
+        if (!shell.privateWindow && chatId && conversation.length > 0
+                && (chatHistory.chat(chatId).provider || "codex") !== activeProviderId()) {
+            sendingFollowups = false
+            status = qsTr("The provider changed. Move the queued message to the draft to review it before sending.")
+            return
+        }
         const request = followups[0]
         if (request.reviewPage) {
             sendingFollowups = false
@@ -866,7 +879,7 @@ Rectangle {
         phase = "delegated"
         run.requestedMode = requestMode
         run.browserPermissions = runPermissions
-        run.modelOptions = activeModelOptions()
+        run.modelOptions = activeModelOptions(runProvider)
         if (proposed) {
             run.setContext(goal, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
             run.presentPlan(proposed.summary, proposed.assignments)
@@ -876,7 +889,7 @@ Rectangle {
     }
 
     function reviewSavedPlan(id) {
-        if (!canSwitchChat || shell.privateWindow || !sourcesReady)
+        if (!canSwitchChat || shell.privateWindow || !sourcesReady || !shell.requireProvider())
             return false
         const plan = workspace.savedDelegations.find(entry => entry.planId === id)
         if (!plan || delegations.forChat(plan.chatId) || !openChat(plan.chatId))
@@ -1103,7 +1116,7 @@ Rectangle {
     }
 
     function askModel(data) {
-        const modelOpts = activeModelOptions()
+        const modelOpts = activeModelOptions(runProvider)
         if (mode === "research") {
             phase = "research"
             snapshot = data
@@ -1503,7 +1516,7 @@ Rectangle {
                 return
             pane.phase = "thinking"
             pane.status = qsTr("Comparing the research reports…")
-            const modelOpts = pane.activeModelOptions()
+            const modelOpts = pane.activeModelOptions(pane.runProvider)
             backend.askWithContext({
                 question: ("Synthesize the supplied research reports for this task. "
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
@@ -1629,13 +1642,31 @@ Rectangle {
                     font.bold: true
                 }
             }
-            Label {
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: workspace.selectedCompanion || qsTr("Companion")
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                font.pixelSize: 24
-                font.weight: Font.DemiBold
+                spacing: 0
+                Label {
+                    Layout.fillWidth: true
+                    text: workspace.selectedCompanion || qsTr("Companion")
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    font.pixelSize: 24
+                    font.weight: Font.DemiBold
+                }
+                ToolButton {
+                    objectName: "switchProviderButton"
+                    Layout.preferredHeight: 28
+                    Layout.maximumWidth: parent.width
+                    leftPadding: 0
+                    font.pixelSize: 13
+                    text: shell.setupDeferred ? qsTr("Set up AI")
+                        : qsTr("%1 ▾").arg(pane.providerShortName(pane.activeProviderId()))
+                    Accessible.name: qsTr("Switch AI provider")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    enabled: !pane.running
+                    onClicked: shell.navigate("waypoint://settings/providers")
+                }
             }
             ToolButton {
                 objectName: "newCompanionChat"
@@ -2542,7 +2573,7 @@ Rectangle {
                 }
                 ToolButton {
                     objectName: "modelPickerButton"
-                    text: pane.activeModelLabel()
+                    text: shell.setupDeferred ? qsTr("Set up AI") : pane.activeModelLabel()
                     onClicked: pane.openModelPicker(true)
                 }
                 Button {

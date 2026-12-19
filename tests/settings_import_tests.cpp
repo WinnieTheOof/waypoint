@@ -305,7 +305,13 @@ private slots:
         BrowserSettings settings(dir.path(), true);
 
         const QVariantList all = settings.searchSettings(QString());
-        QCOMPARE(all.size(), 17);
+        QCOMPARE(all.size(), 18);
+
+        for (const auto &query : QStringList{"switch provider", "change provider", "switch claude"}) {
+            const auto hits = settings.searchSettings(query);
+            QVERIFY2(!hits.isEmpty(), qPrintable(query));
+            QCOMPARE(hits.first().toMap().value("route").toString(), QString("waypoint://settings/providers"));
+        }
 
         const QVariantList defaultBrowserHits = settings.searchSettings(QStringLiteral("default browser"));
         QVERIFY(!defaultBrowserHits.isEmpty());

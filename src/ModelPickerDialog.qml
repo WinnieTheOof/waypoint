@@ -159,8 +159,10 @@ Dialog {
     }
 
     function apply() {
-        if (providers && selectedProvider)
-            providers.setActiveProvider(selectedProvider)
+        if (providers && !providers.completeOnboarding(selectedProvider)) {
+            notice = qsTr("This tool is unavailable. Reopen the picker after installing it.")
+            return
+        }
         if (!prefs) {
             close()
             return
@@ -196,7 +198,7 @@ Dialog {
         if (providers)
             providers.refreshAvailability()
         reload()
-        if (selectedProvider === "codex" && catalog && !catalog.busy && (!catalog.models || catalog.models.length === 0))
+        if (selectedProvider === "codex" && activeProviderDetails.installed && catalog && !catalog.busy && (!catalog.models || catalog.models.length === 0))
             catalog.refresh()
     }
 
@@ -239,7 +241,8 @@ Dialog {
                             const nextProvider = dialog.providerChoices[currentIndex]?.id || "codex"
                             dialog.selectedProvider = nextProvider
                             dialog.loadOptionsForProvider(nextProvider)
-                            if (nextProvider === "codex" && dialog.catalog && !dialog.catalog.busy
+                            if (nextProvider === "codex" && dialog.activeProviderDetails.installed
+                                    && dialog.catalog && !dialog.catalog.busy
                                     && (!dialog.catalog.models || dialog.catalog.models.length === 0)) {
                                 dialog.catalog.refresh()
                             }
@@ -316,7 +319,7 @@ Dialog {
                             objectName: "refreshModels"
                             visible: dialog.discoverySupported
                             text: dialog.catalog && dialog.catalog.busy ? qsTr("Refreshing…") : qsTr("Refresh")
-                            enabled: Boolean(dialog.catalog) && !dialog.catalog.busy
+                            enabled: dialog.activeProviderDetails.installed && Boolean(dialog.catalog) && !dialog.catalog.busy
                             onClicked: dialog.catalog.refresh()
                         }
                     }
@@ -429,6 +432,7 @@ Dialog {
             }
             Button {
                 objectName: "applyModelSelection"
+                enabled: dialog.activeProviderDetails.installed
                 text: qsTr("Apply")
                 onClicked: dialog.apply()
             }

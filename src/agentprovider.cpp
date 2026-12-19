@@ -735,6 +735,7 @@ AgentProviderRegistry::AgentProviderRegistry(const QString &profileDirectory, bo
 void AgentProviderRegistry::loadFromDisk() {
     m_activeProvider = AgentProvider::defaultProviderId();
     m_configured = false;
+    m_setupDeferred = false;
     if (m_settingsPath.isEmpty() || !QFileInfo::exists(m_settingsPath))
         return;
 
@@ -744,6 +745,7 @@ void AgentProviderRegistry::loadFromDisk() {
     if (!saved.isEmpty())
         m_activeProvider = saved;
     m_configured = settings.value(QStringLiteral("configured"), false).toBool();
+    m_setupDeferred = !m_configured && settings.value(QStringLiteral("setupDeferred"), false).toBool();
 }
 
 void AgentProviderRegistry::persist() const {
@@ -754,6 +756,7 @@ void AgentProviderRegistry::persist() const {
     QSettings settings(m_settingsPath, QSettings::IniFormat);
     settings.setValue(QStringLiteral("activeProvider"), m_activeProvider);
     settings.setValue(QStringLiteral("configured"), m_configured);
+    settings.setValue(QStringLiteral("setupDeferred"), m_setupDeferred);
     settings.sync();
 }
 
@@ -774,7 +777,7 @@ bool AgentProviderRegistry::configured() const {
 }
 
 bool AgentProviderRegistry::needsOnboarding() const {
-    return !m_configured && !m_privateMode;
+    return !m_configured && !m_setupDeferred && !m_privateMode;
 }
 
 bool AgentProviderRegistry::shouldAutoPromptOnboarding() const {
@@ -797,6 +800,7 @@ bool AgentProviderRegistry::setActiveProvider(const QString &providerId) {
     const bool hadChange = (m_activeProvider != normalized) || !m_configured;
     m_activeProvider = normalized;
     m_configured = true;
+    m_setupDeferred = false;
     if (hadChange) {
         persist();
         emit changed();
@@ -804,7 +808,21 @@ bool AgentProviderRegistry::setActiveProvider(const QString &providerId) {
     return true;
 }
 
+bool AgentProviderRegistry::deferSetup() {
+    if (!needsOnboarding())
+        return false;
+    m_setupDeferred = true;
+    persist();
+    emit changed();
+    return true;
+}
+
 bool AgentProviderRegistry::completeOnboarding(const QString &providerId) {
+    // Re-check the executable in case it disappeared while the picker was open.
+    if (providerId.trimmed().isEmpty() || !AgentProvider::isInstalled(providerId)) {
+        refreshAvailability();
+        return false;
+    }
     return setActiveProvider(providerId);
 }
 
@@ -829,6 +847,7 @@ QVariantList AgentProviderRegistry::effortsForProvider(const QString &providerId
 void AgentProviderRegistry::reset() {
     m_activeProvider = AgentProvider::defaultProviderId();
     m_configured = false;
+    m_setupDeferred = false;
     if (!m_privateMode && !m_settingsPath.isEmpty())
         QFile::remove(m_settingsPath);
     m_cachedProviders = AgentProvider::availableProviders();

@@ -145,7 +145,12 @@ void RoutineScheduler::setModelPrefs(ModelPrefs *prefs) {
 }
 
 void RoutineScheduler::setProviderRegistry(AgentProviderRegistry *registry) {
+    if (providerRegistry)
+        disconnect(providerRegistry, &AgentProviderRegistry::changed, this, &RoutineScheduler::arm);
     providerRegistry = registry;
+    if (providerRegistry)
+        connect(providerRegistry, &AgentProviderRegistry::changed, this, &RoutineScheduler::arm);
+    arm();
 }
 
 bool RoutineScheduler::persist() {
@@ -160,7 +165,7 @@ bool RoutineScheduler::persist() {
 
 void RoutineScheduler::arm() {
     timer.stop();
-    if (!enabled || writingFailed || running())
+    if (!enabled || writingFailed || running() || (providerRegistry && providerRegistry->setupDeferred()))
         return;
     qint64 earliest = std::numeric_limits<qint64>::max();
     for (const auto &entry : entries) {
@@ -196,6 +201,8 @@ void RoutineScheduler::runDue() {
 
 void RoutineScheduler::start(qsizetype index, bool scheduled) {
     timer.stop();
+    if (providerRegistry && providerRegistry->setupDeferred())
+        return;
     auto row = entries[index].toMap();
     currentId = row.value("id").toString();
     if (scheduled) {

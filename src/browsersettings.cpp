@@ -644,6 +644,16 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
              QStringLiteral("operate"), QStringLiteral("click"), QStringLiteral("type")},
         },
         {
+            QStringLiteral("providers"),
+            tr("Switch AI provider"),
+            tr("Choose your AI provider"),
+            tr("Companion"),
+            QStringLiteral("waypoint://settings/providers"),
+            {QStringLiteral("switch"), QStringLiteral("change"), QStringLiteral("provider"),
+             QStringLiteral("codex"), QStringLiteral("claude"), QStringLiteral("gemini"),
+             QStringLiteral("antigravity"), QStringLiteral("agy"), QStringLiteral("cli")},
+        },
+        {
             QStringLiteral("models"),
             tr("AI providers & models"),
             tr("Choose your active CLI provider (OpenAI Codex, Claude Code, Gemini CLI, or Antigravity CLI), default model, and reasoning effort."),

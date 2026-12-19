@@ -55,6 +55,7 @@ ScrollView {
         { title: qsTr("Privacy"), description: qsTr("Content blocking and site data"), route: "waypoint://settings/privacy", profileOnly: false },
         { title: qsTr("Site permissions"), description: qsTr("Camera, mic, and notifications"), route: "waypoint://settings/site-permissions", profileOnly: true },
         { title: qsTr("Browser permissions"), description: qsTr("Automatic companion actions"), route: "waypoint://settings/ai-permissions", profileOnly: false },
+        { title: qsTr("Switch AI provider"), description: qsTr("Choose your AI provider"), route: "waypoint://settings/providers", profileOnly: false },
         { title: qsTr("Models & effort"), description: qsTr("Default model settings"), route: "waypoint://settings/models", profileOnly: false },
         { title: qsTr("Memory"), description: qsTr("Saved profile and companion facts"), route: "waypoint://settings/memory", profileOnly: true },
         { title: qsTr("Skills"), description: qsTr("Reusable companion workflows"), route: "waypoint://skills", profileOnly: true },

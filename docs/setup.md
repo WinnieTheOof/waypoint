@@ -8,7 +8,9 @@ cmake --install build --prefix ~/.local
 ~/.local/bin/waypoint
 ```
 
-You can also open **Waypoint** from the app launcher. On first launch, dismiss the provider picker to browse, or select a CLI for the companion. Install and sign in to that CLI separately and make sure it is on your desktop session’s `PATH`. **Re-check CLIs** checks which programs are installed. For Codex, run `codex login` and verify with `codex login status`. Waypoint has its own browser profile, so sign into websites inside Waypoint as needed.
+You can also open **Waypoint** from the app launcher. Choose **Browse without AI** on first launch to open the full browser workspace. Waypoint remembers this choice for the profile and starts with the companion closed. You can still use the meeting dashboard. Scheduled research waits for provider setup. Overdue runs become eligible again once you choose a provider.
+
+To enable AI later, open **Companion → Set up AI**. To switch providers, click the provider name below **Companion**, open **Settings → Switch AI provider**, or press **Ctrl+K** and search for “switch provider”. The direct address is `waypoint://settings/providers`. A message you draft before setup stays in the composer so you can review it and press **Send** yourself. Install and sign in to the command-line tool separately and make sure it is on your desktop session’s `PATH`. **Re-check CLIs** detects installed programs without checking sign-in status. Select an installed tool and choose **Use provider**. For Codex, run `codex login` and verify with `codex login status`. Waypoint has its own browser profile, so sign into websites inside Waypoint as needed.
 
 Use `waypoint --profile work` for a separate local profile, or `waypoint --private` for an off-the-record browser window. Private sessions keep web cookies and site data in memory and skip local browsing history and session restore. Sending a task still shares the chosen context with your selected provider.
 

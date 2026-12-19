@@ -18,7 +18,9 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
-    property bool companionVisible: true
+    readonly property bool setupDeferred: typeof agentProviders !== "undefined" && agentProviders
+        ? agentProviders.setupDeferred : false
+    property bool companionVisible: !setupDeferred
     property bool libraryVisible: false
     property bool privateWindow: privateSession
     property int activeIndex: 0
@@ -270,6 +272,13 @@ ApplicationWindow {
             return true
         }
         return openTab("", true, null) >= 0
+    }
+
+    function requireProvider() {
+        if (!setupDeferred)
+            return true
+        providerOnboardingDialog.open()
+        return false
     }
 
     function toggleCompanion() {
@@ -1682,6 +1691,7 @@ ApplicationWindow {
                     }
                     RoutinesPane {
                         id: routinesPane
+                        shell: win
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         privateWindow: win.privateWindow
@@ -2129,7 +2139,12 @@ ApplicationWindow {
         parent: Overlay.overlay
         shell: win
         privateWindow: win.privateWindow
+        onSetupSkipped: {
+            win.companionVisible = false
+            addressField.forceActiveFocus()
+        }
         onProviderSelected: function(providerId) {
+            win.companionVisible = true
             const info = typeof agentProviders !== "undefined" && agentProviders
                 ? agentProviders.providerDetails(providerId) : null
             win.browserStatus = qsTr("Active AI provider set to %1.").arg(info?.name || providerId)

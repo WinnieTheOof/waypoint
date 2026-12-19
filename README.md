@@ -15,7 +15,7 @@ bin/build
 ./build/waypoint
 ```
 
-See [Linux setup](docs/setup.md) for packages, desktop installation, and provider selection. To browse without configuring a provider, dismiss the first-run picker.
+See [Linux setup](docs/setup.md) for packages, desktop installation, and provider selection. Choose **Browse without AI** to skip setup for this profile. To switch later, click the provider name below **Companion** or open **Settings → Switch AI provider**.
 
 ## Try it
 
