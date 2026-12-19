@@ -23,6 +23,7 @@ ApplicationWindow {
     property bool companionVisible: !setupDeferred
     property bool libraryVisible: false
     property bool privateWindow: privateSession
+    property bool sessionReady: false
     property int activeIndex: 0
     property int lastRegularTab: -1
     property int splitTabId: -1
@@ -969,9 +970,19 @@ ApplicationWindow {
         dropEmptyGroups()
         saveSession()
     }
+    // Coalesce selection, redirects and in-page URL changes. Structural edits
+    // and a normal close still checkpoint immediately.
+    Timer { id: sessionTimer; interval: 200; onTriggered: win.saveSession() }
+    function scheduleSessionSave() {
+        if (sessionReady && !privateWindow && !sessionTimer.running)
+            sessionTimer.start()
+    }
+    onSplitTabIdChanged: scheduleSessionSave()
+
     function saveSession() {
-        if (privateWindow)
+        if (!sessionReady || privateWindow)
             return
+        sessionTimer.stop()
         const entries = []
         for (let i = 0; i < tabs.count; i++) {
             const tab = tabs.get(i)
@@ -981,6 +992,10 @@ ApplicationWindow {
                 const entry = { url: String(address), pinned: tab.pinned }
                 if (tab.ownerChat)
                     entry.ownerChat = tab.ownerChat
+                else if (tab.tabId === activeTabId)
+                    entry.active = true
+                else if (tab.tabId === splitTabId)
+                    entry.split = true
                 const group = tabGroup(tab.groupId)
                 if (group)
                     entry.group = group
@@ -1079,32 +1094,73 @@ ApplicationWindow {
         }
         if (!privateWindow && typeof extensionRegistry !== "undefined" && extensionRegistry)
             extensionRegistry.attachProfile(regularProfile)
-        if (typeof agentProviders !== "undefined" && agentProviders && agentProviders.shouldAutoPromptOnboarding)
-            providerOnboardingDialog.open()
-        const startupBehavior = !privateWindow && typeof browserSettings !== "undefined" && browserSettings
-            ? browserSettings.startupBehavior : "restore"
-        const restored = privateWindow || startupBehavior !== "restore" ? [] : workspace.sessionTabs
+        const interrupted = !privateWindow && workspace.beginSession()
+        const previous = !privateWindow && startupBehavior === "restore" ? workspace.sessionTabs : []
+        if (interrupted && previous.length) {
+            recoveryDialog.entries = previous
+            recoveryDialog.open()
+        } else {
+            startSession(previous)
+        }
+    }
+
+    readonly property string startupBehavior: !privateWindow && typeof browserSettings !== "undefined" && browserSettings
+        ? browserSettings.startupBehavior : "restore"
+
+    function startSession(restored) {
+        if (sessionReady)
+            return
+        let primary = -1
+        let secondary = -1
         for (const tab of restored) {
             const owner = tab.ownerChat && chatHistory.chat(tab.ownerChat).id ? tab.ownerChat : ""
-            openTab(tab.url, false, null, "", false, tab.pinned, tab.group, owner)
+            const id = openTab(tab.url, false, null, "", false, tab.pinned, tab.group, owner)
+            if (tab.active)
+                primary = id
+            if (tab.split)
+                secondary = id
         }
-        for (const address of startupPages)
-            openTab(workspace.destination(address), true, null)
+        let launched = false
+        for (const address of startupPages) {
+            if (openTab(workspace.destination(address), true, null) >= 0)
+                launched = true
+        }
         if (!tabs.count) {
-            const home = startupBehavior === "homepage" && typeof browserSettings !== "undefined" && browserSettings
-                ? browserSettings.homepage : ""
+            const home = startupBehavior === "homepage" ? browserSettings.homepage : ""
             openTab(home, true, null)
         }
-        if (!startupPages.length && firstTabFor("") >= 0)
-            activeIndex = firstTabFor("")
+        if (!launched) {
+            const regular = firstTabFor("")
+            if (primary >= 0)
+                activeIndex = tabIndex(primary)
+            else if (regular >= 0)
+                activeIndex = regular
+            if (primary >= 0 && secondary >= 0)
+                splitTabId = secondary
+        }
         if (activeOwner)
             chatLayout = "full"
+        sessionReady = true
+        saveSession()
+        if (typeof agentProviders !== "undefined" && agentProviders && agentProviders.shouldAutoPromptOnboarding)
+            providerOnboardingDialog.open()
+    }
+
+    SessionRecoveryDialog {
+        id: recoveryDialog
+        parent: Overlay.overlay
+        onChosen: function(entries) { win.startSession(entries) }
     }
     onClosing: function(event) {
         if (meetings.captureActive) {
             event.accepted = false
             openMeetings()
             return
+        }
+        // Closing the chooser leaves the previous checkpoint intact.
+        if (sessionReady && !privateWindow) {
+            saveSession()
+            workspace.finishSession()
         }
         companion.persistDraft()
         companion.cancel()
@@ -1595,11 +1651,12 @@ ApplicationWindow {
                                     if (index >= 0)
                                         tabs.setProperty(index, "heading", tabLoader.workerOrigin ? "↳ " + title : title)
                                 }
+                                onUrlChanged: if (!tabLoader.workerOrigin) win.scheduleSessionSave()
                                 onVisited: function(address, heading) {
                                     if (!tabLoader.workerOrigin) {
                                         if (!win.privateWindow)
                                             workspace.visit(address, heading)
-                                        win.saveSession()
+                                        win.scheduleSessionSave()
                                     }
                                 }
                                 onNewTabRequested: function(request) {
@@ -2054,6 +2111,7 @@ ApplicationWindow {
     }
 
     onActiveTabIdChanged: {
+        scheduleSessionSave()
         if (typeof tabLifecycle !== "undefined" && tabLifecycle && activeTabId >= 0)
             tabLifecycle.touchTab(activeTabId)
     }

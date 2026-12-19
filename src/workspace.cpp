@@ -120,15 +120,18 @@ bool Workspace::saveMemory(const QString &companion, const QString &text) {
 QVariantList Workspace::runs() const { return settings.value("runs").toList(); }
 QVariantList Workspace::savedDelegations() const { return settings.value("savedDelegations").toList(); }
 QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
-QStringList Workspace::session() const { return settings.value("session").toStringList(); }
+QStringList Workspace::session() const {
+    return m_privateMode ? QStringList{} : settings.value("session").toStringList();
+}
 QVariantList Workspace::sessionTabs() const {
+    if (m_privateMode)
+        return {};
     if (settings.contains("sessionTabs"))
-        return settings.value("sessionTabs").toList();
+        return normalizedSessionTabs(settings.value("sessionTabs").toList());
     QVariantList tabs;
     for (const auto &url : session())
-        if (isWebUrl(QUrl(url)))
-            tabs.append(QVariantMap{{"url", url}, {"pinned", false}});
-    return tabs;
+        tabs.append(QVariantMap{{"url", url}});
+    return normalizedSessionTabs(tabs);
 }
 
 QVariantList Workspace::companions() const { return settings.value("companions").toList(); }
@@ -242,6 +245,22 @@ void Workspace::forgetDownload(const QString &id) {
     emit downloadHistoryChanged();
 }
 
+bool Workspace::beginSession() {
+    if (m_privateMode)
+        return false;
+    const bool interrupted = settings.value("sessionOpen", false).toBool();
+    settings.setValue("sessionOpen", true);
+    settings.sync();
+    return interrupted;
+}
+
+void Workspace::finishSession() {
+    if (m_privateMode)
+        return;
+    settings.remove("sessionOpen");
+    settings.sync();
+}
+
 void Workspace::saveSession(const QStringList &urls) {
     QVariantList tabs;
     for (const auto &url : urls)
@@ -249,8 +268,10 @@ void Workspace::saveSession(const QStringList &urls) {
     saveSessionTabs(tabs);
 }
 
-void Workspace::saveSessionTabs(const QVariantList &tabs) {
+QVariantList Workspace::normalizedSessionTabs(const QVariantList &tabs) const {
     QVariantList valid;
+    bool hasActive = false;
+    bool hasSplit = false;
     QHash<int, QVariantMap> groups;
     for (const auto &tab : tabs) {
         if (valid.size() == 30)
@@ -276,18 +297,34 @@ void Workspace::saveSessionTabs(const QVariantList &tabs) {
                                    {"collapsed", group.value("collapsed").toBool()}});
             restored["group"] = groups.value(id);
         }
+        // Selection follows the tab even when pinned entries move to the front.
+        if (!hasOwner && !hasActive && entry.value("active").toBool()) {
+            restored["active"] = true;
+            hasActive = true;
+        } else if (!hasOwner && !hasSplit && entry.value("split").toBool()) {
+            restored["split"] = true;
+            hasSplit = true;
+        }
         valid.append(restored);
     }
     std::stable_partition(valid.begin(), valid.end(), [](const QVariant &entry) {
         return entry.toMap().value("pinned").toBool();
     });
-    if (valid == sessionTabs())
+    return valid;
+}
+
+void Workspace::saveSessionTabs(const QVariantList &tabs) {
+    if (m_privateMode)
+        return;
+    const auto valid = normalizedSessionTabs(tabs);
+    if (valid == settings.value("sessionTabs").toList() && settings.contains("sessionTabs"))
         return;
     QStringList urls;
     for (const auto &tab : valid)
         urls.append(tab.toMap().value("url").toString());
     settings.setValue("sessionTabs", valid);
     settings.setValue("session", urls);
+    settings.sync();
     emit changed();
 }
 

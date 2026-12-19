@@ -2420,6 +2420,10 @@ Rectangle {
                     flickable.contentY = Math.max(0, transcriptScroll.contentHeight - transcriptScroll.availableHeight)
             }
             onContentHeightChanged: Qt.callLater(transcriptScroll.scrollToLatestReply)
+            onAvailableHeightChanged: {
+                if (pane.followups.length)
+                    Qt.callLater(transcriptScroll.scrollToLatestReply)
+            }
         }
 
         Rectangle {

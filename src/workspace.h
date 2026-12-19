@@ -56,6 +56,8 @@ public:
     Q_INVOKABLE QString browserActionDecision(const QVariantMap &permissions, const QVariantMap &action,
                                                const QVariantList &controls) const;
     Q_INVOKABLE QStringList requestedSites(const QString &goal) const;
+    Q_INVOKABLE bool beginSession();
+    Q_INVOKABLE void finishSession();
     void saveSession(const QStringList &urls);
     void saveSessionTabs(const QVariantList &tabs);
     void saveInstructions(const QString &text);
@@ -129,6 +131,7 @@ signals:
     void browserPermissionsChanged();
     void tokenUsageChanged();
 private:
+    QVariantList normalizedSessionTabs(const QVariantList &tabs) const;
     QSettings settings;
     QPointer<BrowserSettings> m_browserSettings;
     bool m_privateMode = false;

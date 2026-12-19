@@ -13,7 +13,9 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QProcess>
 #include <QScopeGuard>
+#include <cstdlib>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QVariantList>
@@ -24,6 +26,53 @@ class BrowserPolishTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void interruptedSessionSurvivesProcessExit() {
+        const auto childPath = qEnvironmentVariable("WAYPOINT_TEST_INTERRUPTED_PROFILE");
+        if (!childPath.isEmpty()) {
+            Workspace store(childPath);
+            QVERIFY(!store.beginSession());
+            store.saveSessionTabs({
+                QVariantMap{{"url", "https://example.org/active"}, {"active", true}},
+                QVariantMap{{"url", "https://example.org/split"}, {"pinned", true}, {"split", true}},
+                QVariantMap{{"url", "file:///tmp/ignored"}}
+            });
+            // Bypass destructors and event processing just after checkpointing.
+            std::_Exit(17);
+        }
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("workspace.ini");
+        QProcess child;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("WAYPOINT_TEST_INTERRUPTED_PROFILE", path);
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(), {"interruptedSessionSurvivesProcessExit"});
+        QVERIFY2(child.waitForFinished(), qPrintable(child.errorString()));
+        QCOMPARE(child.exitCode(), 17);
+
+        Workspace guest(path);
+        guest.setPrivateMode(true);
+        QVERIFY(!guest.beginSession());
+        QVERIFY(guest.session().isEmpty());
+        QVERIFY(guest.sessionTabs().isEmpty());
+        guest.saveSession({"https://example.org/private"});
+        guest.finishSession();
+
+        Workspace recovered(path);
+        QVERIFY(recovered.beginSession());
+        const auto tabs = recovered.sessionTabs();
+        QCOMPARE(tabs.size(), 2);
+        QCOMPARE(tabs[0].toMap().value("url").toString(), QString("https://example.org/split"));
+        QVERIFY(tabs[0].toMap().value("split").toBool());
+        QVERIFY(tabs[1].toMap().value("active").toBool());
+        recovered.finishSession();
+        Workspace normal(path);
+        QVERIFY(!normal.beginSession());
+        QCOMPARE(normal.sessionTabs(), tabs);
+        normal.finishSession();
+    }
+
     void modelPickerCannotActivateMissingTools() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());

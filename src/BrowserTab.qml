@@ -82,7 +82,17 @@ WebEngineView {
         }
     }
     onRenderProcessTerminated: function (terminationStatus) {
+        handleRendererExit(terminationStatus)
+    }
+    function handleRendererExit(terminationStatus) {
         revision++
+        capturingMic = false
+        capturingCamera = false
+        capturingScreen = false
+        if (terminationStatus === WebEngineView.NormalTerminationStatus) {
+            documentChanged()
+            return
+        }
         crashed = true
         if (terminationStatus === WebEngineView.KilledTerminationStatus)
             crashStatus = qsTr("This tab was closed by the system to free memory.")

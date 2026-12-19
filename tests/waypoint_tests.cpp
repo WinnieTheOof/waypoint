@@ -10,6 +10,7 @@
 #include <QJSValue>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMetaEnum>
 #include <QMimeData>
 #include <QNetworkCookie>
 #include <QQmlApplicationEngine>
@@ -1277,6 +1278,9 @@ private slots:
             context->setContextProperty("profileDirectory", dir.path());
             context->setContextProperty("startupPages", QStringList());
         };
+        // The user can start fresh without ever loading the interrupted page.
+        QVERIFY(!workspace.beginSession());
+        workspace.saveSession({"http://127.0.0.1:1/interrupted"});
         configureWindow(engine, workspace, chatHistory, QDir(dir.path()).dirName());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -1285,6 +1289,20 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
+
+        {
+            auto *chooser = window->findChild<QObject *>("sessionRecoveryDialog");
+            QVERIFY(chooser);
+            QTRY_VERIFY(chooser->property("opened").toBool());
+            QCOMPARE(window->property("tabCount").toInt(), 0);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QVERIFY(chooser->property("opened").toBool());
+            auto *fresh = item(chooser->property("contentItem").value<QQuickItem *>(), "discardSession");
+            QVERIFY(fresh && QMetaObject::invokeMethod(fresh, "click"));
+            QTRY_VERIFY(!chooser->property("visible").toBool());
+            QCOMPARE(window->property("tabCount").toInt(), 1);
+            QVERIFY(workspace.sessionTabs().isEmpty());
+        }
 
         // A clean profile can browse without an installed CLI. Setup must never
         // submit the draft that prompted it, including after a successful retry.
@@ -2262,7 +2280,12 @@ private slots:
         QCOMPARE(queueBeforeEdit.size(), 1);
         QVERIFY(queueBeforeEdit.first().toMap().value("reviewPage").toBool());
         auto *editFollowup = item(companion, "editFollowup");
-        QVERIFY(editFollowup && editFollowup->isVisible());
+        auto *queueViewport = item(companion, "companionBodyScroll");
+        QVERIFY(editFollowup && queueViewport);
+        // Wait for the queued scroll after the task status and footer resize.
+        QTRY_VERIFY(editFollowup->isVisible() && editFollowup->isEnabled()
+                    && queueViewport->contains(editFollowup->mapToItem(queueViewport,
+                        QPointF(editFollowup->width() / 2, editFollowup->height() / 2))));
         clickItem(editFollowup);
         QTRY_COMPARE(prompt->property("text").toString(), QString("Check the page I was on"));
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
@@ -2370,6 +2393,7 @@ private slots:
         QTRY_VERIFY(activePage() && activePage()->property("url").toUrl() == QUrl(pinAddress));
         QCOMPARE(workspace.sessionTabs().first().toMap().value("url").toString(), pinAddress);
         QVERIFY(workspace.sessionTabs().first().toMap().value("pinned").toBool());
+        const auto reopenedPin = window->property("activeTabId");
 
         const auto openGroupPage = [&](const QString &path) {
             const auto count = window->property("tabCount").toInt();
@@ -3017,12 +3041,28 @@ private slots:
                                                   {"text", "Recorded clearance is 42 mm."}}}}
         });
         QCOMPARE(chatHistory.saveQueue(queueChat, restartQueue, {}), queueChat);
+        // Leave an ordinary page selected with the pinned page alongside it.
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, QVariant(outsideId))));
+        QVERIFY(window->setProperty("splitTabId", reopenedPin));
+        QVERIFY(window->property("splitVisible").toBool());
+        QTRY_VERIFY(workspace.sessionTabs().first().toMap().value("split").toBool());
         // Model a restart without keeping all the old WebEngine renderers alive
         // alongside their restored copies. Do not trigger another draft save.
         delete window;
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         ChatHistory restoredChats(chatsPath, true);
         QVERIFY(restoredChats.select(queueChat));
+        // Add a suspect page to the checkpoint to exercise selective recovery.
+        auto interruptedTabs = workspace.sessionTabs();
+        const auto activeRow = std::find_if(interruptedTabs.cbegin(), interruptedTabs.cend(), [](const QVariant &entry) {
+            return entry.toMap().value("active").toBool();
+        });
+        QVERIFY(activeRow != interruptedTabs.cend());
+        const auto primaryIndex = std::distance(interruptedTabs.cbegin(), activeRow);
+        QVERIFY(primaryIndex > 0);
+        const auto suspect = QString("http://127.0.0.1:1/skip-this");
+        interruptedTabs.append(QVariantMap{{"url", suspect}});
+        workspace.saveSessionTabs(interruptedTabs);
         Workspace restoredWorkspace(dir.filePath("workspace.ini"));
         QQmlApplicationEngine restoredEngine;
         configureWindow(restoredEngine, restoredWorkspace, restoredChats, QDir(dir.path()).dirName() + "-restored");
@@ -3030,6 +3070,24 @@ private slots:
         QVERIFY(!restoredEngine.rootObjects().isEmpty());
         auto *restoredWindow = qobject_cast<QQuickWindow *>(restoredEngine.rootObjects().first());
         QVERIFY(restoredWindow);
+        auto *recovery = restoredWindow->findChild<QObject *>("sessionRecoveryDialog");
+        QVERIFY(recovery);
+        QTRY_VERIFY(recovery->property("opened").toBool());
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), 0);
+        auto *recoveryContent = recovery->property("contentItem").value<QQuickItem *>();
+        QVERIFY(recoveryContent);
+        auto *omit = item(recoveryContent, QString("recoverTab-%1").arg(interruptedTabs.size() - 1));
+        QVERIFY(omit && QMetaObject::invokeMethod(omit, "click"));
+        QCOMPARE(recovery->property("selectedCount").toInt(), interruptedTabs.size() - 1);
+        auto *restore = item(recoveryContent, "restoreSession");
+        QVERIFY(restore && QMetaObject::invokeMethod(restore, "click"));
+        QTRY_VERIFY(!recovery->property("visible").toBool());
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), interruptedTabs.size() - 1);
+        QVERIFY(!restoredWorkspace.session().contains(suspect));
+        QCOMPARE(restoredWindow->property("activeIndex").toInt(), primaryIndex);
+        QVERIFY(restoredWindow->property("splitVisible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "toggleSplit"));
+        QTRY_VERIFY(!restoredWorkspace.sessionTabs().first().toMap().value("split").toBool());
         QCOMPARE(restoredWindow->property("tabCount").toInt(), restoredWorkspace.sessionTabs().size());
         const auto groups = restoredWindow->property("tabGroups").value<QJSValue>().toVariant().toList();
         QCOMPARE(groups.size(), 1);
@@ -3664,7 +3722,22 @@ private slots:
         QCOMPARE(richView->property("muted").toBool(), false);
 
         // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
-        richView->setProperty("crashed", true);
+        QTRY_VERIFY(!richView->property("loading").toBool());
+        const auto *meta = richView->metaObject();
+        const auto exits = meta->enumerator(meta->indexOfEnumerator("RenderProcessTerminationStatus"));
+        QVERIFY(exits.isValid());
+        const auto rendererExit = [&](const char *name) {
+            const int code = exits.keyToValue(name);
+            return code >= 0 && QMetaObject::invokeMethod(richView, "handleRendererExit", Q_ARG(QVariant, QVariant(code)));
+        };
+        QVERIFY(rendererExit("NormalTerminationStatus"));
+        QVERIFY(!richView->property("crashed").toBool());
+        richView->setProperty("capturingMic", true);
+        richView->setProperty("capturingCamera", true);
+        richView->setProperty("capturingScreen", true);
+        QVERIFY(rendererExit("CrashedTerminationStatus"));
+        QVERIFY(!richView->property("capturingMedia").toBool());
+        QVERIFY(richView->property("crashStatus").toString().contains("crashed"));
         auto *crashOverlay = item(qobject_cast<QQuickItem *>(richView), "tabCrashOverlay");
         QTRY_VERIFY(crashOverlay && crashOverlay->isVisible());
         auto *reloadCrashed = item(crashOverlay, "reloadCrashedTab");
