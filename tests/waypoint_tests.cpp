@@ -766,6 +766,18 @@ private slots:
 
         Workspace workspace(directory.filePath("workspace.ini"));
         const auto schedulePath = directory.filePath("routines.ini");
+        {
+            RoutineScheduler moved(workspace, schedulePath, true);
+            QVERIFY(moved.add("Move me", "Fixture", QDateTime::currentDateTime().addMSecs(300), 0));
+            const auto row = moved.routines().first().toMap();
+            const auto id = row.value("id").toString();
+            QVERIFY(moved.edit(id, "Moved", "Fixture", row.value("next").toLongLong(),
+                               QDateTime::currentMSecsSinceEpoch() + 60000, 60));
+            QTest::qWait(450);
+            QVERIFY(!moved.running());
+            QCOMPARE(moved.routines().first().toMap().value("state").toString(), QString("ready"));
+            moved.remove(id);
+        }
         QString oneOff;
         {
             AgentProviderRegistry providers(directory.path(), false);
@@ -1503,20 +1515,43 @@ private slots:
             auto *review = item(dashboard, "reviewWorkspaceContext");
             auto *agent = item(window->contentItem(), "companion");
             QVERIFY(review && agent);
+            QVERIFY(workspace.saveMemory({}, "Omit my profile note"));
             QVERIFY(QMetaObject::invokeMethod(review, "click"));
             QTRY_VERIFY(item(window->contentItem(), "attachWorkspaceContext"));
             auto *preview = item(window->contentItem(), "contextPreview");
             QVERIFY(preview && preview->property("text").toString().contains("Send the notes"));
+            QVERIFY(preview->property("text").toString().contains("Omit my profile note"));
+            for (const auto &key : {"notes", "meetings", "projects", "tasks"}) {
+                auto *box = item(window->contentItem(), QString("contextInclude-") + key);
+                QVERIFY(box && QMetaObject::invokeMethod(box, "click"));
+            }
+            auto *attach = item(window->contentItem(), "attachWorkspaceContext");
+            QVERIFY(!attach->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "contextInclude-tasks"), "click"));
+            QVERIFY(attach->isEnabled());
             QVERIFY(agent->property("attachedPages").value<QJSValue>().toVariant().toList().isEmpty());
             QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "attachWorkspaceContext"), "click"));
             QTRY_VERIFY(!item(window->contentItem(), "attachWorkspaceContext"));
             const auto sources = agent->property("attachedPages").value<QJSValue>().toVariant().toList();
             QCOMPARE(sources.size(), 1);
             QCOMPARE(sources.first().toMap().value("text").toString(), workspaceContext.preview());
+            QVariant draft;
+            QVERIFY(QMetaObject::invokeMethod(agent, "draftRequest", Q_RETURN_ARG(QVariant, draft),
+                                              Q_ARG(QVariant, QVariant("ask"))));
+            const auto request = draft.canConvert<QJSValue>() ? draft.value<QJSValue>().toVariant().toMap() : draft.toMap();
+            QVERIFY(!request.value("useMemory").toBool());
+            const auto attached = request.value("sources").toList();
+            QCOMPARE(attached.size(), 1);
+            const auto content = attached.first().toMap().value("text").toString();
+            QVERIFY(content.contains("Send the notes"));
+            QVERIFY(!content.contains("Omit my profile note"));
+            QVERIFY(!content.contains("Design review"));
+            QVERIFY(!content.contains("The team approved the layout."));
             QVERIFY(!window->property("companionRunning").toBool());
             meetings.setTaskDone("task1", true);
             QVERIFY(agent->property("attachedPages").value<QJSValue>().toVariant().toList().isEmpty());
             meetings.setTaskDone("task1", false);
+            QVERIFY(workspace.saveMemory({}, {}));
         }
         {
             const auto pinned = chatHistory.appendExchange({}, "Pinned conversation", "Answer");
@@ -1752,6 +1787,15 @@ private slots:
             "        assert 'Maximum radiator length is 280 mm.' in source['text']\n"
             "        answer = 'Read the mentioned chat.'\n"
             "    output.write_text(json.dumps(dict(answer=answer)))\n"
+            "    sys.exit(0)\n"
+            "if question == 'Read only the reviewed tasks':\n"
+            "    assert not input['user_memory']\n"
+            "    assert len(input['sources']) == 1\n"
+            "    source = input['sources'][0]\n"
+            "    assert set(source) == {'name', 'page', 'text'}\n"
+            "    assert 'Pack the prototype' in source['text']\n"
+            "    assert 'Ship to Finland' not in source['text'] and 'Socket AM5' not in source['text']\n"
+            "    output.write_text(json.dumps(dict(answer='Only the reviewed tasks arrived.')))\n"
             "    sys.exit(0)\n"
             "if question in ('Check scoped memory', 'Run my fit checklist', 'Check disabled memory'):\n"
             "    memory = input['user_memory']\n"
@@ -3216,6 +3260,15 @@ private slots:
         QCOMPARE(workspace.memory("Build adviser"), QString("Socket AM5."));
         auto *memoryToggle = item(companion, "includeSavedMemory");
         QTRY_VERIFY(memoryToggle && memoryToggle->isVisible() && memoryToggle->property("checked").toBool());
+        QVERIFY(meetings.addTask("Pack the prototype"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "attachWorkspaceContext",
+                                          Q_ARG(QVariant, QVariant(workspaceContext.preview()))));
+        QVERIFY(!memoryToggle->isVisible());
+        prompt->setProperty("text", "Read only the reviewed tasks");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
+                                  QString("Only the reviewed tasks arrived."), 12000);
+        QVERIFY(memoryToggle->isVisible() && memoryToggle->property("checked").toBool());
         prompt->setProperty("text", "Check scoped memory");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),

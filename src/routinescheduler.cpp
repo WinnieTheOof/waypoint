@@ -82,18 +82,47 @@ qsizetype RoutineScheduler::indexOf(const QString &id) const {
     return -1;
 }
 
+static bool validRoutine(const QString &name, const QString &question, int intervalMinutes) {
+    return !name.trimmed().isEmpty() && !question.trimmed().isEmpty()
+        && QList<int>{0, 60, 1440, 10080}.contains(intervalMinutes);
+}
+
 bool RoutineScheduler::add(const QString &name, const QString &question, const QDateTime &first, int intervalMinutes) {
-    if (!enabled || name.trimmed().isEmpty() || question.trimmed().isEmpty() || !first.isValid() ||
-        first <= QDateTime::currentDateTime() || !QList<int>{0, 60, 1440, 10080}.contains(intervalMinutes) ||
-        entries.size() >= 40)
+    if (!enabled || !validRoutine(name, question, intervalMinutes) || !first.isValid()
+        || first <= QDateTime::currentDateTime() || entries.size() >= 40)
         return false;
+    const auto previous = entries;
     entries.prepend(QVariantMap{
         {"id", QUuid::createUuid().toString(QUuid::Id128)}, {"name", name.simplified().left(120)},
         {"question", question.left(4000)}, {"instructions", workspace.instructions()},
         {"next", first.toMSecsSinceEpoch()}, {"interval", intervalMinutes},
         {"paused", false}, {"state", "ready"}
     });
-    const bool saved = persist();
+    const bool saved = persist(&previous);
+    arm();
+    return saved;
+}
+
+bool RoutineScheduler::edit(const QString &id, const QString &name, const QString &question,
+                            qint64 expectedNext, qint64 next, int intervalMinutes) {
+    const auto index = indexOf(id);
+    if (!enabled || index < 0 || currentId == id || !validRoutine(name, question, intervalMinutes))
+        return false;
+
+    // A scheduled run might have advanced while the editor was open.
+    auto row = entries.at(index).toMap();
+    if (expectedNext != row.value("next").toLongLong())
+        return false;
+    const bool stillInactive = next == expectedNext && (next == 0 || row.value("paused").toBool());
+    if (next < 0 || (next <= QDateTime::currentMSecsSinceEpoch() && !stillInactive))
+        return false;
+    const auto previous = entries;
+    row["name"] = name.simplified().left(120);
+    row["question"] = question.left(4000);
+    row["next"] = next;
+    row["interval"] = intervalMinutes;
+    entries[index] = row;
+    const bool saved = persist(&previous);
     arm();
     return saved;
 }
@@ -153,12 +182,17 @@ void RoutineScheduler::setProviderRegistry(AgentProviderRegistry *registry) {
     arm();
 }
 
-bool RoutineScheduler::persist() {
+bool RoutineScheduler::persist(const QVariantList *previous) {
     settings.setValue("routines", entries);
     settings.sync();
     writingFailed = settings.status() != QSettings::NoError;
-    if (writingFailed)
+    if (writingFailed) {
+        if (previous) {
+            entries = *previous;
+            settings.setValue("routines", entries);
+        }
         statusMessage = tr("Could not save routine state.");
+    }
     emit changed();
     return !writingFailed;
 }

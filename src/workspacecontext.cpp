@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <algorithm>
 
 namespace {
 constexpr auto header = "# Waypoint workspace\n\n"
@@ -35,14 +36,16 @@ WorkspaceContext::WorkspaceContext(const QString &directory, bool privateWindow,
     refresh();
 }
 
-QString WorkspaceContext::render() const {
+QString WorkspaceContext::render(bool *truncated) const {
+    const bool forAttachment = truncated != nullptr;
+    const auto include = [&](const QString &key) { return !forAttachment || !excluded.contains(key); };
     QStringList sections;
     const auto add = [&sections](const QString &heading, const QStringList &lines) {
         if (!lines.isEmpty())
             sections << "## " + heading + "\n\n" + lines.join('\n');
     };
     const auto memory = workspace.memory();
-    if (!memory.isEmpty())
+    if (include("notes") && !memory.isEmpty())
         add("Profile notes", {memory});
 
     QStringList highlights;
@@ -71,13 +74,14 @@ QString WorkspaceContext::render() const {
         if (!id.isEmpty() && !titles.contains(id))
             continue;
         const auto task = row.value("text").toString().simplified()
-                        + (id.isEmpty() ? QString() : " — " + titles.value(id));
+                        + (id.isEmpty() || !include("meetings") ? QString() : " — " + titles.value(id));
         if (!row.value("done").toBool())
             open << "- [ ] " + task;
         else
             done << "- [x] " + task;
     }
-    add("Open tasks", open);
+    if (include("tasks"))
+        add("Open tasks", open);
     QStringList projectLines;
     const auto list = projects.projects();
     for (const auto &value : list) {
@@ -86,12 +90,41 @@ QString WorkspaceContext::render() const {
         projectLines << "- " + row.value("name").toString().simplified()
                             + (description.isEmpty() ? QString() : " — " + description);
     }
-    add("Projects", projectLines);
-    add("Recent meeting highlights", highlights);
-    add("Completed tasks", done);
+    if (include("projects"))
+        add("Projects", projectLines);
+    if (include("meetings"))
+        add("Recent meeting highlights", highlights);
+    if (include("tasks"))
+        add("Completed tasks", done);
     if (sections.isEmpty())
         return {};
-    return QString::fromLatin1(header) + sections.join("\n\n") + "\n";
+
+    const QString prefix = QString::fromLatin1(header);
+    if (forAttachment) {
+        // Fit shorter sections first. Divide the remaining space among the
+        // larger ones, preserving the original order in the final document.
+        QList<QString *> bySize;
+        for (auto &section : sections)
+            bySize << &section;
+        std::sort(bySize.begin(), bySize.end(), [](const auto *a, const auto *b) {
+            return a->size() < b->size();
+        });
+        auto remaining = previewLimit - prefix.size() - 2 * (sections.size() - 1) - 1;
+        auto count = sections.size();
+        for (auto *section : bySize) {
+            const auto limit = remaining / count--;
+            if (section->size() > limit) {
+                *truncated = true;
+                auto cut = section->lastIndexOf('\n', limit);
+                // A long single note may not have a usable line break.
+                if (cut <= section->indexOf("\n\n") + 1)
+                    cut = limit - (section->at(limit - 1).isHighSurrogate() ? 1 : 0);
+                section->truncate(cut);
+            }
+            remaining -= section->size();
+        }
+    }
+    return prefix + sections.join("\n\n") + "\n";
 }
 
 bool WorkspaceContext::save(const QString &text) const {
@@ -119,7 +152,7 @@ void WorkspaceContext::update(bool force) {
     if (text != document || writeFailed != failed) {
         document = text;
         writeFailed = failed;
-        emit changed();
+        updatePreview();
     }
 }
 
@@ -127,8 +160,19 @@ void WorkspaceContext::refresh() {
     update(true);
 }
 
-QString WorkspaceContext::preview() const {
-    if (!truncated())
-        return document;
-    return document.left(document.lastIndexOf('\n', previewLimit));
+void WorkspaceContext::setIncluded(const QString &section, bool included) {
+    if (filePath.isEmpty() || excluded.contains(section) == !included)
+        return;
+    if (included)
+        excluded.remove(section);
+    else
+        excluded.insert(section);
+    updatePreview();
+}
+
+void WorkspaceContext::updatePreview() {
+    shortened = false;
+    excerpt = excluded.isEmpty() && document.size() <= previewLimit
+        ? document : render(&shortened);
+    emit changed();
 }

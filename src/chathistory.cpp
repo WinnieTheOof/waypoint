@@ -200,10 +200,13 @@ QString ChatHistory::saveQueue(const QString &id, const QVariantList &queue, con
         const auto attachments = request.value("sources").toList();
         for (const auto &attachment : attachments.sliced(0, qMin<qsizetype>(attachments.size(), 4))) {
             const auto source = attachment.toMap();
-            sources.append(QVariantMap{
+            QVariantMap savedSource{
                 {"name", source.value("name").toString().left(200)}, {"page", source.value("page").toString().left(4000)},
                 {"text", source.value("text").toString().left(12000)}
-            });
+            };
+            if (source.value("workspaceContext").toBool())
+                savedSource["workspaceContext"] = true;
+            sources.append(savedSource);
         }
         saved.append(QVariantMap{{"text", text}, {"mode", mode}, {"sources", sources}, {"reviewPage", reviewPage},
                                  {"includePage", request.value("includePage").toBool()},

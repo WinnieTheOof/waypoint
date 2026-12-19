@@ -18,6 +18,8 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QProcess>
 #include <QScopeGuard>
 #include <cstdlib>
@@ -114,6 +116,21 @@ private slots:
         QVERIFY(!read().contains("Only for Editor"));
         QCOMPARE(context.preview(), read());
         const auto saved = read();
+        context.setIncluded("notes", false);
+        context.setIncluded("meetings", false);
+        context.setIncluded("projects", false);
+        QVERIFY(context.preview().contains("Order parts"));
+        QVERIFY(!context.preview().contains("Planning"));
+        QVERIFY(!context.preview().contains("Start in May"));
+        QVERIFY(!context.preview().contains("New launch"));
+        QVERIFY(!context.preview().contains("Käytä suomea"));
+        context.setIncluded("tasks", false);
+        QVERIFY(context.preview().isEmpty());
+        context.refresh();
+        QCOMPARE(read(), saved);
+        context.setIncluded("notes", true);
+        QVERIFY(context.preview().contains("Käytä suomea"));
+        QVERIFY(!context.preview().contains("Order parts"));
         WorkspaceContext guest(dir.path(), true, store, recorder, library);
         guest.refresh();
         QVERIFY(guest.preview().isEmpty() && guest.path().isEmpty());
@@ -158,10 +175,49 @@ private slots:
         WorkspaceContext context(dir.path(), false, store, recorder, library);
         QVERIFY(context.truncated());
         QVERIFY(context.preview().size() <= 12000);
-        QVERIFY(context.preview().endsWith(QString(200, 'a')));
+        QVERIFY(context.preview().trimmed().endsWith(QString(200, 'a')));
+        library.createProject("Keep this section", "Project brief");
+        QVERIFY(context.preview().contains("Project brief"));
+        QVERIFY(context.preview().contains("- [ ] 0"));
+        QVERIFY(context.preview().size() <= 12000);
+        context.setIncluded("tasks", false);
+        QVERIFY(!context.truncated());
+        QVERIFY(!context.preview().contains("- [ ] 0"));
         QFile file(context.path());
         QVERIFY(file.open(QFile::ReadOnly));
         QVERIFY(file.readAll().contains("- [ ] 79"));
+    }
+
+    void routineEditsSurviveRestartAndRejectStaleSchedules() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        const auto path = dir.filePath("routines.ini");
+        const auto first = QDateTime::currentDateTime().addDays(1);
+        const auto next = first.addSecs(3600).toMSecsSinceEpoch();
+        QString id;
+        {
+            RoutineScheduler routines(store, path, true);
+            QVERIFY(routines.add("Daily", "Weather", first, 1440));
+            id = routines.routines().first().toMap().value("id").toString();
+            routines.toggle(id);
+            QVERIFY(routines.edit(id, "Weekly", "Forecast", first.toMSecsSinceEpoch(), next, 10080));
+            QVERIFY(!routines.edit(id, "Stale", "Old editor", first.toMSecsSinceEpoch(), next, 60));
+            QVERIFY(!routines.edit(id, "", "Invalid", next, next, 60));
+            QVERIFY(!routines.edit(id, "Test", "Invalid", next, next, 42));
+            QVERIFY(!routines.edit(id, "Test", "Invalid", next, 1, 60));
+        }
+        RoutineScheduler restored(store, path, true);
+        QCOMPARE(restored.routines().size(), 1);
+        const auto row = restored.routines().first().toMap();
+        QCOMPARE(row.value("id").toString(), id);
+        QCOMPARE(row.value("name").toString(), QString("Weekly"));
+        QCOMPARE(row.value("question").toString(), QString("Forecast"));
+        QCOMPARE(row.value("next").toLongLong(), next);
+        QCOMPARE(row.value("interval").toInt(), 10080);
+        QVERIFY(row.value("paused").toBool());
+        restored.remove(id);
+        QVERIFY(!restored.edit(id, "Gone", "No", next, next, 60));
     }
 
     void routineSearchAndStatusCombine() {
@@ -170,15 +226,20 @@ private slots:
         Workspace store(dir.filePath("workspace.ini"));
         const auto path = dir.filePath("routines.ini");
         QSettings seed(path, QSettings::IniFormat);
-        seed.setValue("routines", QVariantList{QVariantMap{{"name", "Old run"}, {"question", "Compare prices"},
+        seed.setValue("routines", QVariantList{QVariantMap{{"id", "past"}, {"name", "Old run"}, {"question", "Compare prices"},
                                                          {"state", "finished"}, {"next", 0}}});
         seed.sync();
         RoutineScheduler routines(store, path, true);
+        QVERIFY(routines.edit("past", "Updated run", "Compare prices", 0, 0, 0));
+        QCOMPARE(routines.routines().first().toMap().value("next").toLongLong(), 0);
+        QCOMPARE(routines.routines().first().toMap().value("state").toString(), QString("finished"));
         auto future = QDateTime::currentDateTime().addDays(1);
         QVERIFY(routines.add("Prices", "Check news", future, 60));
         QVERIFY(routines.add("Weekly", "Track prices", future, 60));
         routines.toggle(routines.routines().first().toMap().value("id").toString());
         QQmlEngine engine;
+        QQuickWindow window;
+        window.resize(720, 500);
         engine.rootContext()->setContextProperty("routineScheduler", &routines);
         QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/RoutinesPane.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
@@ -186,6 +247,11 @@ private slots:
             {"privateWindow", false}, {"shell", QVariantMap{{"setupDeferred", true}}}
         }));
         QVERIFY2(pane, qPrintable(component.errorString()));
+        auto *paneItem = qobject_cast<QQuickItem *>(pane.data());
+        QVERIFY(paneItem);
+        paneItem->setParentItem(window.contentItem());
+        paneItem->setSize(QSizeF(420, 500));
+        window.show();
         auto *search = pane->findChild<QObject *>("routineSearch");
         auto *filter = pane->findChild<QObject *>("routineFilter");
         auto *results = pane->findChild<QObject *>("routineResults");
@@ -200,6 +266,31 @@ private slots:
         QCOMPARE(results->property("count").toInt(), 0);
         filter->setProperty("currentIndex", 2);
         QCOMPARE(results->property("count").toInt(), 1);
+
+        const auto before = routines.routines().first();
+        QVERIFY(QMetaObject::invokeMethod(pane.data(), "openEditor", Q_ARG(QVariant, before)));
+        auto *editor = pane->findChild<QObject *>("routineEditor");
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->property("opened").toBool());
+        auto *form = editor->property("contentItem").value<QQuickItem *>();
+        QVERIFY(form);
+        auto *name = form->findChild<QObject *>("routineName");
+        auto *keep = form->findChild<QObject *>("keepRoutineTime");
+        auto *footer = editor->property("footer").value<QQuickItem *>();
+        QVERIFY(footer);
+        auto *save = footer->findChild<QObject *>("saveRoutine");
+        QVERIFY(name && keep && save);
+        QCOMPARE(name->property("text").toString(), QString("Weekly"));
+        QVERIFY(keep->property("checked").toBool());
+        name->setProperty("text", "Morning check");
+        QVERIFY(QMetaObject::invokeMethod(save, "click"));
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        const auto after = routines.routines().first().toMap();
+        QCOMPARE(after.value("name").toString(), QString("Morning check"));
+        QCOMPARE(after.value("id"), before.toMap().value("id"));
+        QCOMPARE(after.value("next"), before.toMap().value("next"));
+        QVERIFY(after.value("paused").toBool());
+        QCOMPARE(results->property("count").toInt(), 3);
     }
 
     void modelPickerCannotActivateMissingTools() {

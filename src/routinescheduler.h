@@ -24,6 +24,8 @@ public:
     QString notice() const { return statusMessage; }
 
     Q_INVOKABLE bool add(const QString &name, const QString &question, const QDateTime &first, int intervalMinutes);
+    Q_INVOKABLE bool edit(const QString &id, const QString &name, const QString &question,
+                          qint64 expectedNext, qint64 next, int intervalMinutes);
     Q_INVOKABLE void toggle(const QString &id);
     Q_INVOKABLE void remove(const QString &id);
     Q_INVOKABLE void runNow(const QString &id);
@@ -52,7 +54,7 @@ private:
     bool writingFailed = false;
 
     qsizetype indexOf(const QString &id) const;
-    bool persist();
+    bool persist(const QVariantList *previous = nullptr);
     void arm();
     void runDue();
     void start(qsizetype index, bool scheduled);

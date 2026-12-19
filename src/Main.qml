@@ -496,7 +496,7 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Waypoint updates this local file automatically. Attach the preview to share it when you send your next message.")
+                text: qsTr("Choose what to attach. This preview replaces saved memory for one message. The local file stays complete.")
             }
             TextField {
                 Layout.fillWidth: true
@@ -505,13 +505,32 @@ ApplicationWindow {
                 text: win.privateWindow ? "" : workspaceContext.path
                 Accessible.name: qsTr("Context file path")
             }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 4
+                Repeater {
+                    model: [
+                        { key: "tasks", label: qsTr("Tasks") },
+                        { key: "projects", label: qsTr("Projects") },
+                        { key: "notes", label: qsTr("Profile notes") },
+                        { key: "meetings", label: qsTr("Meeting points") }
+                    ]
+                    delegate: CheckBox {
+                        required property var modelData
+                        objectName: "contextInclude-" + modelData.key
+                        text: modelData.label
+                        checked: true
+                        onToggled: workspaceContext.setIncluded(modelData.key, checked)
+                    }
+                }
+            }
             Label {
                 visible: Boolean(text)
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: win.privateWindow ? "" : workspaceContext.failed
                     ? qsTr("Could not update the file. An older copy may remain on disk.")
-                    : workspaceContext.truncated ? qsTr("Only the beginning of the file fits in this attachment.") : ""
+                    : workspaceContext.truncated ? qsTr("Some sections were shortened to fit. Review the excerpt below.") : ""
             }
             ScrollView {
                 Layout.fillWidth: true
@@ -526,7 +545,8 @@ ApplicationWindow {
                     textFormat: TextEdit.PlainText
                     wrapMode: TextEdit.Wrap
                     text: win.privateWindow ? "" : workspaceContext.preview
-                    placeholderText: length ? "" : qsTr("Add a task, project or profile note to create your context file.")
+                    onTextChanged: cursorPosition = 0
+                    placeholderText: length ? "" : qsTr("No content selected. Choose another section or add a task or note.")
                 }
             }
             RowLayout {

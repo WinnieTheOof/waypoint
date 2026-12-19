@@ -37,6 +37,7 @@ Rectangle {
     property string resultText: ""
     property var trace: []
     property var attachedPages: []
+    readonly property bool hasWorkspaceContext: attachedPages.some(entry => entry.tabId === "workspace:context")
     property var sourceTabs: []
     property string sourceMessage: ""
     property bool mentionFeedback: false
@@ -622,7 +623,7 @@ Rectangle {
     }
 
     function clearWorkspaceContext(stale = false) {
-        if (!attachedPages.some(entry => entry.tabId === "workspace:context"))
+        if (!hasWorkspaceContext)
             return
         attachedPages = attachedPages.filter(entry => entry.tabId !== "workspace:context")
         if (stale)
@@ -708,9 +709,10 @@ Rectangle {
             includePage: includePage.checked,
             visiblePages: includePage.checked && selectedMode !== "operate" ? shell.visiblePageContext() : [],
             instructions: workspace.instructions,
-            useMemory: !shell.privateWindow && memoryAvailable && includeMemory.checked,
+            useMemory: !shell.privateWindow && !hasWorkspaceContext && memoryAvailable && includeMemory.checked,
             memoryOwner: workspace.selectedCompanion,
-            sources: attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
+            sources: attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text,
+                                                   workspaceContext: entry.tabId === "workspace:context" }))
         }
     }
 
@@ -833,9 +835,11 @@ Rectangle {
         prompt.text = request.text
         workflowMode = request.mode
         includePage.checked = request.includePage
-        includeMemory.checked = Boolean(request.useMemory)
+        if (!request.sources.some(entry => entry.workspaceContext))
+            includeMemory.checked = Boolean(request.useMemory)
         attachedPages = request.sources.map((entry, position) => ({
-            tabId: "queued:" + position, title: entry.name, page: entry.page, text: entry.text
+            tabId: entry.workspaceContext ? "workspace:context" : "queued:" + position,
+            title: entry.name, page: entry.page, text: entry.text
         }))
         prompt.forceActiveFocus()
     }
@@ -857,8 +861,9 @@ Rectangle {
         runUsesMemory = Boolean(request.useMemory) && !shell.privateWindow
         runMemoryOwner = request.memoryOwner || ""
         runMemory = runUsesMemory ? workspace.memoryContext(runMemoryOwner) : ""
-        runSources = request.sources
-        clearWorkspaceContext()
+        runSources = request.sources.map(entry => ({ name: entry.name, page: entry.page, text: entry.text }))
+        if (request.sources.some(entry => entry.workspaceContext))
+            clearWorkspaceContext()
         if (!shell.privateWindow && typeof companionExtras !== "undefined" && companionExtras && runMemoryOwner) {
             const filesText = companionExtras.filesContext(runMemoryOwner)
             if (filesText)
@@ -2575,7 +2580,7 @@ Rectangle {
             CheckBox {
                 id: includeMemory
                 objectName: "includeSavedMemory"
-                visible: !shell.privateWindow && pane.memoryAvailable
+                visible: !shell.privateWindow && pane.memoryAvailable && !pane.hasWorkspaceContext
                 checked: !shell.privateWindow
                 text: qsTr("Use saved memory")
             }

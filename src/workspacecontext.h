@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 
 class LibraryProjects;
 class Meetings;
@@ -19,8 +20,9 @@ public:
                      Meetings &meetings, LibraryProjects &projects);
     static bool isGeneratedFile(const QString &path);
     QString path() const { return filePath; }
-    QString preview() const;
-    bool truncated() const { return document.size() > previewLimit; }
+    QString preview() const { return excerpt; }
+    bool truncated() const { return shortened; }
+    Q_INVOKABLE void setIncluded(const QString &section, bool included);
     bool failed() const { return writeFailed; }
     Q_INVOKABLE void refresh();
 
@@ -29,7 +31,8 @@ signals:
 
 private:
     static constexpr int previewLimit = 12000;
-    QString render() const;
+    QString render(bool *truncated = nullptr) const;
+    void updatePreview();
     bool save(const QString &text) const;
     void update(bool force);
 
@@ -38,5 +41,8 @@ private:
     LibraryProjects &projects;
     QString filePath;
     QString document;
+    QString excerpt;
+    QSet<QString> excluded;
+    bool shortened = false;
     bool writeFailed = false;
 };
