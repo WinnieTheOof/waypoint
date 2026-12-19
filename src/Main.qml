@@ -116,6 +116,30 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function openDashboardMeeting(id) {
+        if (privateWindow)
+            return
+        openMeetings()
+        if (id)
+            meetingsPane.showEntry(id)
+    }
+
+    function setupRecording() {
+        if (privateWindow || meetings.state !== "idle")
+            return
+        meetingsPane.openRecorder()
+    }
+
+    function openDashboardLibrary(section, entry = null) {
+        if (privateWindow)
+            return
+        libraryMode = section
+        librarySection.currentIndex = librarySection.indexOfValue(section)
+        libraryFilter.clear()
+        selectedReport = entry
+        libraryVisible = true
+    }
+
     function openChats() {
         if (privateWindow)
             return
@@ -1244,10 +1268,7 @@ ApplicationWindow {
             } else if (kind === "url") {
                 win.openTab(payload.url, true, null)
             } else if (kind === "report") {
-                win.libraryMode = "reports"
-                librarySection.currentIndex = librarySection.indexOfValue("reports")
-                win.selectedReport = payload
-                win.libraryVisible = true
+                win.openDashboardLibrary("reports", payload)
             } else if (kind === "skill") {
                 win.useSkill(payload)
             } else if (kind === "route") {
@@ -1670,11 +1691,23 @@ ApplicationWindow {
                     }
                 }
 
+                Loader {
+                    id: dashboardLoader
+                    active: win.sessionReady && win.browserVisible && !win.libraryVisible && !win.page && !win.privateWindow
+                    width: win.splitVisible ? Math.floor(parent.width / 2) : parent.width
+                    height: parent.height
+                    sourceComponent: WorkspaceDashboard {
+                        shell: win
+                        recorder: meetings
+                        store: workspace
+                    }
+                }
+
                 ColumnLayout {
                     anchors.verticalCenter: parent.verticalCenter
                     x: (width < parent.width - 44 ? (win.splitVisible ? parent.width / 2 : parent.width) / 2 - width / 2 : 22)
                     width: Math.min((win.splitVisible ? parent.width / 2 : parent.width) - 44, 460)
-                    visible: !win.page && !win.libraryVisible
+                    visible: win.privateWindow && !win.page && !win.libraryVisible
                     spacing: 12
                     Label { text: "Waypoint"; color: theme.accent; font.pixelSize: 43; font.weight: Font.DemiBold }
                     Label {

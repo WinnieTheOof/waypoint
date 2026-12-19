@@ -4,6 +4,7 @@
 #include "reportexport.h"
 #include "resulttable.h"
 #include "tablifecycle.h"
+#include "theme.h"
 #include "workspace.h"
 
 #include <QDir>
@@ -105,6 +106,58 @@ private slots:
         QVERIFY(!registry.configured());
         QVERIFY(!dialog->property("notice").toString().isEmpty());
         QVERIFY(!apply->property("enabled").toBool());
+    }
+
+    void dashboardFollowsRecordingWithoutOpeningTheLibrary() {
+        QTemporaryDir directory;
+        Theme theme(directory.path());
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        QQmlComponent fixture(&engine);
+        fixture.setData(R"(
+            import QtQuick
+            QtObject {
+                property string state: "recording"
+                property string activeId: "current"
+                property string notice: ""
+                property int elapsed: 125
+                property bool captureActive: state !== "idle"
+                property var entries: [
+                    {id: "current", title: "Design review", state: "capturing"},
+                    {id: "past", title: "Team sync", summary: "Review mockups", state: "transcribed"}
+                ]
+                function pause() { state = "paused" }
+                function resume() { state = "recording" }
+                function finishRecording() { state = "idle" }
+            }
+        )", QUrl());
+        QScopedPointer<QObject> recorder(fixture.create());
+        QVERIFY2(recorder, qPrintable(fixture.errorString()));
+        const auto source = QFINDTESTDATA("../src/MeetingPanel.qml");
+        QQmlComponent component(&engine, QUrl::fromLocalFile(source));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QScopedPointer<QObject> panel(component.createWithInitialProperties({
+            {"recorder", QVariant::fromValue(recorder.data())}, {"compact", true}, {"width", 320}
+        }));
+        QVERIFY2(panel, qPrintable(component.errorString()));
+        QCOMPARE(panel->property("clock").toString(), QString("2:05"));
+        QVERIFY(panel->property("stacked").toBool());
+        auto *pause = panel->findChild<QObject *>("dashboardPause");
+        auto *save = panel->findChild<QObject *>("dashboardSave");
+        auto *details = panel->findChild<QObject *>("meetingDetails");
+        QVERIFY(pause && save && details);
+        QSignalSpy opened(panel.data(), SIGNAL(showMeeting(QString)));
+        QVERIFY(QMetaObject::invokeMethod(pause, "click"));
+        QCOMPARE(recorder->property("state").toString(), QString("paused"));
+        QVERIFY(QMetaObject::invokeMethod(pause, "click"));
+        QCOMPARE(recorder->property("state").toString(), QString("recording"));
+        QVERIFY(QMetaObject::invokeMethod(save, "click"));
+        QCOMPARE(recorder->property("state").toString(), QString("idle"));
+        QVERIFY(!panel->property("capturing").toBool());
+        QVERIFY(opened.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(details, "click"));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.at(0).at(0).toString(), QString("past"));
     }
 
     void universalSearchOnlyOffersSelectableTabs() {

@@ -97,6 +97,7 @@ private:
     void startPart();
     void stopPart(const QString &next);
     void combineParts();
+    void finishSavedAudio();
     void mediaFinished(int code, QProcess::ExitStatus exit);
     void startMedia(const QString &program, const QStringList &arguments);
     void continueSummary();

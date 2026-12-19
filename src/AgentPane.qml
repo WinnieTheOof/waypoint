@@ -9,6 +9,13 @@ Rectangle {
     color: shell.surface
     border.color: shell.edge
 
+    property bool dashboardExpanded: false
+    readonly property bool captureActive: !shell.privateWindow && meetings.captureActive
+    onCaptureActiveChanged: {
+        if (captureActive)
+            dashboardExpanded = true
+    }
+
     property string phase: "idle"
     property int generation: 0
     property int taskTab: -1
@@ -1669,6 +1676,15 @@ Rectangle {
                 }
             }
             ToolButton {
+                objectName: "toggleDashboard"
+                visible: !shell.privateWindow
+                text: pane.captureActive ? (meetings.state === "recording" ? "● " + meetingPanel.clock : meetingPanel.status)
+                    : qsTr("Dashboard")
+                Accessible.name: pane.dashboardExpanded ? qsTr("Hide dashboard") : qsTr("Show dashboard")
+                highlighted: pane.dashboardExpanded
+                onClicked: pane.dashboardExpanded = !pane.dashboardExpanded
+            }
+            ToolButton {
                 objectName: "newCompanionChat"
                 text: "+"
                 Accessible.name: qsTr("New chat")
@@ -1765,6 +1781,17 @@ Rectangle {
                 }
             }
             ToolButton { text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
+        }
+
+        MeetingPanel {
+            id: meetingPanel
+            objectName: "compactDashboard"
+            visible: pane.dashboardExpanded && !shell.privateWindow
+            compact: true
+            recorder: meetings
+            Layout.fillWidth: true
+            onShowMeeting: id => pane.shell.openDashboardMeeting(id)
+            onSetupRequested: pane.shell.setupRecording()
         }
 
         Label {

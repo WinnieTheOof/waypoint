@@ -354,6 +354,15 @@ void Meetings::importAudio(const QUrl &file, const QString &title) {
                           "audio.wav"});
 }
 
+void Meetings::finishSavedAudio() {
+    setPhase("idle", tr("Audio saved locally."));
+    if (!dictationId.isEmpty() && dictationId == selected) {
+        transcribe(selected, "auto", "");
+        if (phase != "transcribing")
+            dictationId.clear();
+    }
+}
+
 void Meetings::startMedia(const QString &program, const QStringList &arguments) {
     cancelled = false;
     process.setWorkingDirectory(directoryFor(selected));
@@ -404,12 +413,7 @@ void Meetings::mediaFinished(int code, QProcess::ExitStatus exit) {
             QFile::remove(directory.filePath(part));
         QFile::remove(directory.filePath("parts.txt"));
         parts.clear();
-        setPhase("idle", tr("Audio saved locally."));
-        if (!dictationId.isEmpty() && dictationId == selected) {
-            transcribe(selected, "auto", "");
-            if (phase != "transcribing")
-                dictationId.clear();
-        }
+        finishSavedAudio();
         return;
     }
 

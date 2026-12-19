@@ -13,6 +13,15 @@ ColumnLayout {
 
     spacing: 9
 
+    function showEntry(id) {
+        const index = meetings.entries.findIndex(entry => entry.id === id)
+        if (index < 0)
+            return
+        selectedId = id
+        detailMode.currentIndex = record?.summary ? 1 : 0
+        meetingList.positionViewAtIndex(index, ListView.Contain)
+    }
+
     function openRecorder(voiceOnly) {
         dictation = Boolean(voiceOnly)
         meetings.refreshDevices()
@@ -105,7 +114,7 @@ ColumnLayout {
             width: meetingList.width
             highlighted: modelData.id === pane.selectedId
             text: qsTr("%1 · %2").arg(modelData.title).arg(pane.meetingState(modelData.state))
-            onClicked: pane.selectedId = modelData.id
+            onClicked: { pane.selectedId = modelData.id; detailMode.currentIndex = 0 }
         }
         Label {
             anchors.centerIn: parent
@@ -178,6 +187,7 @@ ColumnLayout {
         contentWidth: availableWidth
         clip: true
         TextArea {
+            objectName: "meetingDetailText"
             readOnly: true
             selectByMouse: true
             textFormat: TextEdit.PlainText

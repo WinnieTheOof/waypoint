@@ -1225,6 +1225,13 @@ private slots:
         }
         ChatHistory chatHistory(chatsPath, true);
         RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
+        {
+            QSettings seed(dir.filePath("meetings/meetings.ini"), QSettings::IniFormat);
+            seed.setValue("records", QVariantList{QVariantMap{
+                {"id", "sample"}, {"title", "Design review"}, {"state", "transcribed"},
+                {"summary", "Try the new workspace on a smaller display."}
+            }});
+        }
         Meetings meetings(workspace, dir.filePath("meetings"), true);
         meetings.setProviderRegistry(&agentProviders);
         meetings.setModelPrefs(&modelPrefs);
@@ -1367,6 +1374,38 @@ private slots:
         }
         agentProviders.reset();
         window->setProperty("browserStatus", QString());
+
+        auto *dashboard = item(window->contentItem(), "workspaceDashboard");
+        QVERIFY(dashboard && dashboard->isVisible());
+        auto *toggle = item(window->contentItem(), "toggleDashboard");
+        auto *compact = item(window->contentItem(), "compactDashboard");
+        QVERIFY(toggle && compact && !compact->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+        QTRY_VERIFY(compact->isVisible());
+        workspace.saveReport("Laptop comparison", "Compare battery life and weight.");
+        QTRY_VERIFY(item(dashboard, "dashboard-meetings-0"));
+        if (const auto path = qEnvironmentVariable("WAYPOINT_DASHBOARD_SCREENSHOT"); !path.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(path));
+        }
+        QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+        QTRY_VERIFY(!compact->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(item(dashboard, "dashboard-meetings-0"), "click"));
+        QCOMPARE(window->property("libraryMode").toString(), QString("meetings"));
+        auto *detailText = item(window->contentItem(), "meetingDetailText");
+        QVERIFY(detailText);
+        QTRY_COMPARE(detailText->property("text").toString(), QString("Try the new workspace on a smaller display."));
+        window->setProperty("libraryVisible", false);
+        dashboard = item(window->contentItem(), "workspaceDashboard");
+        QVERIFY(dashboard);
+        QTRY_VERIFY(item(dashboard, "dashboard-reports-0"));
+        QVERIFY(QMetaObject::invokeMethod(item(dashboard, "dashboard-reports-0"), "click"));
+        QCOMPARE(window->property("libraryMode").toString(), QString("reports"));
+        QCOMPARE(engine.newQObject(window).property("selectedReport").property("title").toString(), QString("Laptop comparison"));
+        window->setProperty("libraryVisible", false);
+        window->setProperty("selectedReport", QVariant::fromValue(nullptr));
+        workspace.clearReports();
+        QTRY_VERIFY(item(window->contentItem(), "workspaceDashboard"));
 
         auto *address = item(window->contentItem(), "addressField");
         QVERIFY(address);
@@ -3287,6 +3326,11 @@ private slots:
         QVERIFY(!privateEngine.rootObjects().isEmpty());
         auto *privateWindow = qobject_cast<QQuickWindow *>(privateEngine.rootObjects().first());
         QVERIFY(privateWindow);
+        QVERIFY(!item(privateWindow->contentItem(), "workspaceDashboard"));
+        auto *privateToggle = item(privateWindow->contentItem(), "toggleDashboard");
+        auto *privatePanel = item(privateWindow->contentItem(), "compactDashboard");
+        QVERIFY(privateToggle && !privateToggle->isVisible());
+        QVERIFY(privatePanel && !privatePanel->isVisible());
         QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, QVariant(attachmentAddress + "private"))));
         QTRY_COMPARE(privatePicker.requested, QString("file"));
         const auto privateFile = alternateDirectory + "/private.txt";

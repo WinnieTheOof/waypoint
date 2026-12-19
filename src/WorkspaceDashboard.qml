@@ -1,0 +1,192 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ScrollView {
+    id: dashboard
+    objectName: "workspaceDashboard"
+    required property var shell
+    required property var recorder
+    required property var store
+    readonly property var recentMeetings: recorder.entries.filter(row => row.state !== "capturing").slice(0, 3)
+    readonly property var reports: store.reports.filter(row => !row.meetingId).slice(0, 3)
+    readonly property var recentPages: store.history.slice(0, 4)
+    readonly property color secondaryText: Qt.alpha(theme.foreground, 0.68)
+    property date today: new Date()
+    Timer {
+        interval: 60000
+        running: dashboard.visible
+        repeat: true
+        onTriggered: dashboard.today = new Date()
+    }
+    readonly property int gutter: width < 460 ? 14 : 32
+    contentWidth: availableWidth
+    contentHeight: body.implicitHeight + gutter * 2
+    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    clip: true
+
+    function meetingDetail(entry) {
+        if (entry.summary)
+            return entry.summary.replace(/\s+/g, " ").trim()
+        if (entry.state === "transcribed")
+            return qsTr("Transcript ready")
+        if (entry.state === "interrupted")
+            return qsTr("Recording interrupted")
+        return qsTr("Audio saved")
+    }
+
+    component Section: Rectangle {
+        id: card
+        required property string heading
+        required property var rows
+        required property string emptyText
+        required property string kind
+        signal browse()
+        signal selected(var entry)
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.alignment: Qt.AlignTop
+        implicitHeight: contents.implicitHeight + 22
+        radius: 12
+        color: dashboard.shell.surface
+        border.color: dashboard.shell.edge
+
+        ColumnLayout {
+            id: contents
+            x: 10
+            y: 8
+            width: parent.width - 20
+            spacing: 2
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 7
+                Label {
+                    Layout.fillWidth: true
+                    color: theme.foreground
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                    text: card.heading
+                    elide: Text.ElideRight
+                }
+                ToolButton {
+                    text: qsTr("View all")
+                    Accessible.name: card.heading + " · " + text
+                    onClicked: card.browse()
+                }
+            }
+            Label {
+                visible: !card.rows.length
+                Layout.fillWidth: true
+                Layout.leftMargin: 7
+                Layout.rightMargin: 7
+                Layout.bottomMargin: 10
+                text: card.emptyText
+                wrapMode: Text.Wrap
+                color: dashboard.secondaryText
+            }
+            Repeater {
+                model: card.rows
+                delegate: ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    objectName: "dashboard-" + card.kind + "-" + index
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    padding: 8
+                    Accessible.name: title.text
+                    onClicked: card.selected(modelData)
+                    contentItem: ColumnLayout {
+                        spacing: 4
+                        Label {
+                            id: title
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: modelData.title || modelData.url || card.heading
+                            font.weight: Font.Medium
+                            color: theme.foreground
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: card.kind === "meetings" ? dashboard.meetingDetail(modelData)
+                                : card.kind === "history" ? modelData.url : (modelData.body || "").replace(/\s+/g, " ").trim()
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                            color: dashboard.secondaryText
+                            font.pixelSize: 13
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ColumnLayout {
+        id: body
+        width: Math.min(900, Math.max(0, dashboard.availableWidth - 2 * dashboard.gutter))
+        x: (dashboard.availableWidth - width) / 2
+        y: dashboard.gutter
+        spacing: 16
+        RowLayout {
+            Layout.fillWidth: true
+            Label {
+                text: qsTr("Workspace")
+                font.pixelSize: body.width < 400 ? 25 : 32
+                font.weight: Font.DemiBold
+                color: theme.foreground
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+            Label {
+                visible: body.width > 410
+                color: dashboard.secondaryText
+                text: Qt.formatDate(dashboard.today, "dddd, d MMMM")
+            }
+        }
+        TextField {
+            objectName: "dashboardSearch"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            placeholderText: qsTr("Search the web")
+            onAccepted: dashboard.shell.navigate(text)
+        }
+        MeetingPanel {
+            Layout.fillWidth: true
+            recorder: dashboard.recorder
+            onShowMeeting: id => dashboard.shell.openDashboardMeeting(id)
+            onSetupRequested: dashboard.shell.setupRecording()
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: body.width < 610 ? 1 : 2
+            columnSpacing: 14
+            rowSpacing: 14
+            Section {
+                heading: qsTr("Meeting notes")
+                kind: "meetings"
+                rows: dashboard.recentMeetings
+                emptyText: qsTr("Record or import a meeting to see its notes here.")
+                onBrowse: dashboard.shell.openMeetings()
+                onSelected: entry => dashboard.shell.openDashboardMeeting(entry.id)
+            }
+            Section {
+                heading: qsTr("Saved reports")
+                kind: "reports"
+                rows: dashboard.reports
+                emptyText: qsTr("Save a comparison or research reply from chat to revisit it here.")
+                onBrowse: dashboard.shell.openDashboardLibrary("reports")
+                onSelected: entry => dashboard.shell.openDashboardLibrary("reports", entry)
+            }
+            Section {
+                Layout.columnSpan: parent.columns
+                heading: qsTr("Continue browsing")
+                kind: "history"
+                rows: dashboard.recentPages
+                emptyText: qsTr("Recent pages will appear here as you browse.")
+                onBrowse: dashboard.shell.openDashboardLibrary("history")
+                onSelected: entry => dashboard.shell.navigate(entry.url)
+            }
+        }
+    }
+}
