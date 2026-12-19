@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-19 — Codex — Context selection and routine editing on `dev/browser-usability-fixes`
+
+- Pushed the earlier Linux checkpoint `374483c` to `origin/dev/browser-usability-fixes`. `f6e20d4` adds four section controls, balanced preview lengths and a one-message saved-memory override in `WorkspaceContext`, `Main.qml` and `AgentPane.qml`. Queued source metadata survives persistence. `RoutinesPane.qml` and `RoutineScheduler` now edit schedules in place and preserve paused and unscheduled states.
+- `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` and `docker exec waypoint-build ctest --test-dir /home/builder/build` initially passed 10/11 suites. A completed-routine edit test ran against an older scheduler build. `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target browser_polish_tests` and `docker exec waypoint-build ctest --test-dir /home/builder/build -R '^browser_polish_tests$' --output-on-failure` passed. The repeated full build and test commands passed 11/11 suites in 79.73 s including the simulated request fixture. PDF extraction requires Poppler. Live Antigravity stayed off.
+- Inspected offscreen context and routine fixtures with `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material build/mac-tools/6.11.3/macos/bin/qml`. Next run [manual case 11](docs/manual-tests.md) on the ThinkPad and add per-routine history. No live AI or security review.
+
 ### 2026-12-19 — Codex — Workspace context on `dev/browser-usability-fixes`
 
 - `eb3f171` adds `WorkspaceContext`, a generated profile Markdown file, preview and explicit chat attachment. The dashboard lists pinned and recent chats. `RoutinesPane.qml` searches names and questions and filters by status. See [the comparison and roadmap](docs/workspace-roadmap.md).

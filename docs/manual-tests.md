@@ -148,6 +148,15 @@ A living manual test suite and pass tracker for verifying Waypoint end-to-end on
 
 ---
 
+### 11. Selective workspace context and schedule editing
+
+Use a disposable regular profile with fictional data. Keep requests unsent.
+
+1. Add a task, a project description and a profile note. Open **Context** from a new tab. Deselect notes, projects and meeting points. Verify that only tasks remain in the preview and the Markdown file retains everything. Deselect tasks too and verify that attachment is disabled.
+2. Select tasks and attach. Verify the draft survives, the saved-memory switch is hidden and no request starts. Remove the attachment and check that the original switch setting returns.
+3. With a configured test provider, create a routine due tomorrow and pause it. Rename it without moving the time, then edit the delay. Verify the local next-run time and pause state after a restart. Cancel a further edit and confirm no change. Remove the test routine while still paused.
+4. If there is a completed one-time routine, edit its name with **Leave unscheduled** checked. Verify that it stays under **Past**. Check both dialogs at the smallest window size.
+
 ## Test Run Log
 
 | Date | Branch / Commit | Machine / OS | Provider / Model | Test | Result | Notes |
