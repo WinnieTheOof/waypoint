@@ -8,7 +8,7 @@ cmake --install build --prefix ~/.local
 ~/.local/bin/waypoint
 ```
 
-You can also open **Waypoint** from the app launcher. Choose **Browse without AI** on first launch to open the full browser workspace. Waypoint remembers this choice for the profile and starts with the companion closed. You can still use the meeting dashboard. Scheduled research waits for provider setup. Overdue runs become eligible again once you choose a provider.
+You can also open **Waypoint** from the app launcher. Choose **Browse without AI** on first launch to open the full browser workspace. Waypoint remembers this choice for the profile and starts with the companion closed. You can still record and transcribe meetings locally. Scheduled research waits for provider setup. Overdue runs become eligible again once you choose a provider.
 
 To enable AI later, open **Companion → Set up AI**. To switch providers, click the provider name below **Companion**, open **Settings → Switch AI provider**, or press **Ctrl+K** and search for “switch provider”. The direct address is `waypoint://settings/providers`. A message you draft before setup stays in the composer so you can review it and press **Send** yourself. Install and sign in to the command-line tool separately and make sure it is on your desktop session’s `PATH`. **Re-check CLIs** detects installed programs without checking sign-in status. Select an installed tool and choose **Use provider**. For Codex, run `codex login` and verify with `codex login status`. Waypoint has its own browser profile, so sign into websites inside Waypoint as needed.
 
@@ -16,13 +16,21 @@ Use `waypoint --profile work` for a separate local profile, or `waypoint --priva
 
 When a page asks for a permission, Waypoint shows the site and the capability. For permissions that support saved decisions, select **Remember for this site** before allowing or blocking. Open **Library → Site permissions** and choose **Ask again** to clear a decision for future requests. Private windows ask without saving decisions, and delegated workers are denied site permission requests.
 
+## Recover tabs after an interruption
+
+With **Restore previous session** selected in Settings, a normal restart returns to the active regular tab and its split partner. Waypoint saves web addresses, pinning and groups. Private windows and temporary worker tabs stay out of the saved session. Blank tabs, page contents, form entries and scroll positions are not saved.
+
+If Waypoint closed unexpectedly, it asks which tabs to reload before opening saved pages. Uncheck any suspect pages and choose **Restore selected**, or choose **Start fresh** to discard the saved tabs. Closing the window without choosing keeps the recovery list for next time. The blank page and homepage startup options bypass recovery.
+
+If only one tab stops responding, use **Reload tab** on that page. Other tabs can stay open.
+
 ## Work with the companion
 
 Describe the outcome and press **Enter** or **Send**. In the default **Auto** mode, the companion can answer from your context, propose a page action, research the public web, or draft a plan for parallel workers. Review browser actions and worker plans before they start. Use the mode picker to choose a workflow yourself. **Shift+Enter** adds a new line in the composer.
 
 - **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.
 - Use **Companion menu → Switch companion** to create or choose a named set of instructions, set a custom badge/color avatar, and attach local reference files or folders for that companion. **Attach sources** adds page excerpts from open tabs to a question or research synthesis. The delegated workers read their assigned pages separately.
-- Choose **Model** next to **Permissions** in the composer (or visit `waypoint://settings/models`) to pick a model and, where supported, reasoning effort for the current chat or as the profile default. Private windows keep model choices only for that session.
+- Click the model name next to **Permissions** in the composer (or visit `waypoint://settings/models`) to pick a model and, where supported, reasoning effort for the current chat or as the profile default. Private windows keep model choices only for that session.
 - Type `@` and part of a tab or saved chat title in the companion composer. Use **↑** and **↓** to select a result, then **Enter** to attach an excerpt. **Esc** dismisses the picker. Tab mentions leave your current page open, and chat mentions use recent exchanges from the selected chat.
 - **Auto**, **Ask**, **Research**, and **Delegate across tabs** include an excerpt of the visible browser page by default in regular profiles. In split view the same control includes both visible pages. Clear **Include the visible page** or **Include both visible pages** to send only the sources you attach. Private windows start with this control cleared. Choosing **Operate** explicitly gives the companion access to its starting page. It can inspect additional tabs you approve.
 - To send a passage, select it in the page, open **Attach sources**, choose the tab, and click **Attach selected text**. Clear the visible-page control to use the selected passage as its page context.

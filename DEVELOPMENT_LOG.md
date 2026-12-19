@@ -12,6 +12,18 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-19 — Codex — Linux session recovery on `dev/browser-usability-fixes`
+
+- `47a887c` checkpoints regular tab and split selection in `Workspace`, records interrupted sessions and offers selective restore before loading saved tabs. Private and worker tabs stay out. `BrowserTab.qml` clears capture state on renderer exit. `AgentPane.qml` keeps the queued Edit control in view after footer resizing. The integration test checks the pointer target before clicking.
+- `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` and `docker exec waypoint-build ctest --test-dir /home/builder/build` passed 11/11 suites in 75.68 s including provider search, switching, draft and queue handling, selective restore and simulated renderer exits. A child process exited without cleanup after saving tabs. A new workspace recovered the checkpoint. PDF extraction skipped because Poppler is absent. Live Antigravity was left off. A repeat with `docker exec waypoint-build ctest --test-dir /home/builder/build -R '^(waypoint_tests|browser_polish_tests)$'` passed 2/2 in 61.94 s.
+- Next run Linux desktop cases 1 and 10 in [manual tests](docs/manual-tests.md), including a force quit of a disposable profile. Recovery saves web addresses and tab layout, excluding page state and unsent form input. These changes are local to the Linux branch. Live provider and security review work remains deferred.
+
+### 2026-12-19 — Codex — Linux provider switching on `dev/browser-usability-fixes`
+
+- `63c1770` adds a provider switch under the companion name, a Settings link, and Ctrl+K search. Adapted the shared provider setup from `59d9937` without bringing over the Mac build or dashboard. Active requests keep their provider, and queued messages in existing chats pause for review if the provider changes.
+- `docker exec waypoint-build cmake -S /src -B /home/builder/build -G Ninja` and `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` passed. The first `docker exec waypoint-build ctest --test-dir /home/builder/build` passed the simulated Codex-to-Claude switch, then failed on the queued Edit click in `windowLoadsAndAnswersTheKeyboard` (10/11 suites). The combined run above covers subsequent changes to search and the queue. No live requests or security review.
+- See the recovery entry for the scroll fix and final checks. No push.
+
 ### 2026-12-18 — Codex — macOS planning on `dev/browser-usability-fixes`
 
 - `d16e9f0` added the [macOS roadmap](docs/macos-roadmap.md) and linked it from the README and feature matrix. Proposed Apple silicon first, a shared Qt UI, Finder launch as the first milestone and direct distribution. No platform support has shipped.
