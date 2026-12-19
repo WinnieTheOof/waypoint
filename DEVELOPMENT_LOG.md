@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-19 — Codex — Dashboard follow-ups on `dev/browser-usability-fixes`
+
+- `d2a9def` brings the new-tab dashboard and companion recording panel to Linux. `baeb235` uses local whisper.cpp after saving a recording if a model is configured. `Meetings` extracts short decision and discussion excerpts and up to eight suggested tasks. `FollowUpPanel.qml` adds personal tasks, source links, completion and dismissal. Manual provider notes remain separate.
+- `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` and `docker exec waypoint-build env WAYPOINT_DASHBOARD_SCREENSHOT=/home/builder/build/dashboard-tasks.png ctest --test-dir /home/builder/build` ran with synthetic audio and fake tools. First run passed meeting checks, then timed out in the independent worker handoff (10/11 suites). Added a page-title check before resuming the worker and separate Finnish and Swedish tests. The repeat build and test commands passed 11/11 suites in 79.82 s. PDF extraction skipped for missing Poppler and the live Antigravity test stayed off. Inspected the Linux dashboard capture and 320 px and 840 px local Qt fixtures.
+- Next run case 7 in [manual tests](docs/manual-tests.md) with a real speech model and consented recording. No microphone, live AI requests or security review during development. Tasks are part of meeting data for profile resets.
+
 ### 2026-12-19 — Codex — Linux session recovery on `dev/browser-usability-fixes`
 
 - `47a887c` checkpoints regular tab and split selection in `Workspace`, records interrupted sessions and offers selective restore before loading saved tabs. Private and worker tabs stay out. `BrowserTab.qml` clears capture state on renderer exit. `AgentPane.qml` keeps the queued Edit control in view after footer resizing. The integration test checks the pointer target before clicking.

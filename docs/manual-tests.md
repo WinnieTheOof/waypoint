@@ -117,6 +117,9 @@ A living manual test suite and pass tracker for verifying Waypoint end-to-end on
 - Audio source selector works for microphone, desktop audio, or both (e.g. capturing audio played from a phone or call).
 - Recording starts, shows live status, and stops cleanly.
 - Offline `whisper.cpp` transcription produces an accurate transcript without requiring cloud upload.
+- Choose a local model. Record a short decision and an explicit commitment such as “We approved the design. Sam will send the link on Friday.” Stop and save. Check the new tab for key points and a suggested task. Verify the source link, completion, reopening and dismissal across restarts.
+- Add a personal task, then delete the source meeting. Only its linked tasks should disappear. Verify private windows show no dashboard data.
+- Turn automatic transcription off and save a second recording. Verify it stays as audio until **Transcribe**. Test cancellation, missing models, retries and dictation separately.
 - Generating AI meeting notes summarizes the transcript cleanly and saves to the meeting entry.
 
 ---
@@ -158,3 +161,4 @@ A living manual test suite and pass tracker for verifying Waypoint end-to-end on
 | 2026-12-18 | `main` `8707323` | ThinkPad, Omarchy Linux x86-64 | Antigravity CLI · medium | 7. Meetings audio capture & offline transcription | **Passed** | Captured audio from phone and transcribed locally with `whisper.cpp`. |
 | 2026-12-18 | `dev/browser-usability-fixes` | Linux desktop | Any | 8–9. Browser controls and saved comparisons | Pending | Added for the next desktop pass. Check live sharing and narrow-window layouts. |
 | 2026-12-19 | `dev/browser-usability-fixes` | Linux desktop | Local tools | 1 and 10. Provider controls and session recovery | Pending | Check desktop shortcuts, launch and recovery using a disposable profile. |
+| 2026-12-19 | Desktop preview | Local speech model | Offline | 7. Automated transcription and dashboard tasks | Pending | Check real speech, cancellation and task accuracy. |
