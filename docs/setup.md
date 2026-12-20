@@ -26,6 +26,8 @@ If only one tab stops responding, use **Reload tab** on that page. Other tabs ca
 
 ## Work with the companion
 
+Regular **Operate** tasks and individual delegated workers can reuse the selected CLI between steps. Private windows keep one process per request. See [Operate sessions](operate-sessions.md) for the Codex configuration choice, compatibility fallback, timing checks and opt-out.
+
 Describe the outcome and press **Enter** or **Send**. In the default **Auto** mode, the companion can answer from your context, propose a page action, research the public web, or draft a plan for parallel workers. Review browser actions and worker plans before they start. Use the mode picker to choose a workflow yourself. **Shift+Enter** adds a new line in the composer.
 
 - **Operate** starts a browser task. Describe the outcome in your own words. Waypoint can inspect a live page, propose a click, type into a standard text field, choose a dropdown option, scroll, open a page in a new tab, or switch to an existing tab. Approve a step and the companion inspects the result before proposing the next step. Use **Stop task** to end it.

@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-20 — Codex — Reuse Operate sessions on `dev/browser-usability-fixes`
+
+- `2bfa073` extends [#15](https://github.com/WinnieTheOof/waypoint/issues/15) to Antigravity, Claude, Codex and Gemini. `OperateSession`, `Backend`, `AgentPane.qml` and `BrowseWorker.qml` scope processes to individual tasks. Private windows keep one-shot requests. The provider dialog offers a per-profile opt-in for Codex versions that cannot ignore local configuration. [Protocol and timing notes](docs/operate-sessions.md).
+- `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` and `docker exec waypoint-build ctest --test-dir /home/builder/build` passed 11/11 initially and after the timing and configuration changes (94.14 s). A process teardown warning prompted a final rebuild and rerun. All 11 suites passed in 93.36 s without the warning. Poppler extraction and live Antigravity were skipped. `docker exec waypoint-build env WAYPOINT_SESSION_TIMING=1 /home/builder/build/multi_provider_tests persistentOperate idleOperateProcessExpiresBetweenApprovals legacyCodexFallsBackOnlyBeforeDispatch` passed with simulated CLIs. One process handled three turns for each provider. Tested cancellation, crash without replay, idle expiry, handshake fallback and settings reset.
+- Inspected the dialog with `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material build/mac-tools/6.11.3/macos/bin/qml build/ProviderWarmFixture.qml` and verified cancel, switching providers, confirmation and private visibility with `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material build/mac-tools/6.11.3/macos/bin/qml build/ProviderWarmChecks.qml` using local fixtures. Next, when the owner is ready, run the timing comparison on a desktop. No live requests, latency or cache claims, or security review.
+
 ### 2026-12-19 — Codex — Context selection and routine editing on `dev/browser-usability-fixes`
 
 - Pushed the earlier Linux checkpoint `374483c` to `origin/dev/browser-usability-fixes`. `f6e20d4` adds four section controls, balanced preview lengths and a one-message saved-memory override in `WorkspaceContext`, `Main.qml` and `AgentPane.qml`. Queued source metadata survives persistence. `RoutinesPane.qml` and `RoutineScheduler` now edit schedules in place and preserve paused and unscheduled states.
