@@ -220,6 +220,43 @@ private slots:
         QVERIFY(!restored.edit(id, "Gone", "No", next, next, 60));
     }
 
+    void interruptedRoutinesReconcileTheirOwnJournalEntries() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("routines.ini");
+        const auto profile = dir.filePath("workspace.ini");
+        QVariantMap first{{"id", "first"}, {"name", "Same"}, {"question", "Compare prices"},
+                          {"next", 0}, {"state", "running"}, {"companion", "Scout"},
+                          {"run", QVariantMap{{"runId", "a"}, {"provider", "claude"}, {"scheduled", true}}}};
+        auto second = first;
+        second["id"] = "second";
+        second["run"] = QVariantMap{{"runId", "b"}, {"provider", "gemini"}, {"scheduled", false}};
+        {
+            QSettings seed(path, QSettings::IniFormat);
+            seed.setValue("routines", QVariantList{first, second});
+            Workspace store(profile);
+            store.recordRun("Compare prices", "research", "finished", "Older task without an ID");
+            second["state"] = "finished";
+            store.recordRoutineRun(second, "Already stored");
+        }
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            Workspace store(profile);
+            RoutineScheduler scheduler(store, path, true);
+            QCOMPARE(scheduler.routines().size(), 2);
+            QCOMPARE(scheduler.routines().first().toMap().value("state").toString(), QString("interrupted"));
+            QCOMPARE(scheduler.routines().last().toMap().value("state").toString(), QString("finished"));
+            QVERIFY(!scheduler.running());
+            QCOMPARE(store.runs().size(), 3);
+            const auto interrupted = store.runs().first().toMap();
+            QCOMPARE(interrupted.value("routineId").toString(), QString("first"));
+            QCOMPARE(interrupted.value("provider").toString(), QString("claude"));
+            QCOMPARE(interrupted.value("state").toString(), QString("interrupted"));
+            QCOMPARE(store.runs().at(1).toMap().value("runId").toString(), QString("b"));
+            QVERIFY(!store.runs().last().toMap().contains("routineId"));
+            QVERIFY(store.reports().isEmpty());
+        }
+    }
+
     void routineSearchAndStatusCombine() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -235,12 +272,14 @@ private slots:
         QCOMPARE(routines.routines().first().toMap().value("state").toString(), QString("finished"));
         auto future = QDateTime::currentDateTime().addDays(1);
         QVERIFY(routines.add("Prices", "Check news", future, 60));
+        store.saveCompanion("Scout", "Do not copy this instruction");
         QVERIFY(routines.add("Weekly", "Track prices", future, 60));
         routines.toggle(routines.routines().first().toMap().value("id").toString());
         QQmlEngine engine;
         QQuickWindow window;
         window.resize(720, 500);
         engine.rootContext()->setContextProperty("routineScheduler", &routines);
+        engine.rootContext()->setContextProperty("workspace", &store);
         QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/RoutinesPane.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         const QScopedPointer<QObject> pane(component.createWithInitialProperties({
@@ -267,7 +306,16 @@ private slots:
         filter->setProperty("currentIndex", 2);
         QCOMPARE(results->property("count").toInt(), 1);
 
+        search->setProperty("text", "scout");
+        QCOMPARE(results->property("count").toInt(), 1);
         const auto before = routines.routines().first();
+        auto run = before.toMap();
+        run["state"] = "finished";
+        store.recordRoutineRun(run, "Own report");
+        auto unrelated = run;
+        unrelated["id"] = "different";
+        store.recordRoutineRun(unrelated, "Same name, different routine");
+        store.recordRun("Track prices", "research", "finished", "No routine ID");
         QVERIFY(QMetaObject::invokeMethod(pane.data(), "openEditor", Q_ARG(QVariant, before)));
         auto *editor = pane->findChild<QObject *>("routineEditor");
         QVERIFY(editor);
@@ -291,6 +339,26 @@ private slots:
         QCOMPARE(after.value("next"), before.toMap().value("next"));
         QVERIFY(after.value("paused").toBool());
         QCOMPARE(results->property("count").toInt(), 3);
+        const auto id = after.value("id");
+        QVERIFY(QMetaObject::invokeMethod(pane.data(), "openHistory", Q_ARG(QVariant, id)));
+        auto *history = pane->findChild<QObject *>("routineHistoryDialog");
+        QVERIFY(history);
+        QTRY_VERIFY(history->property("opened").toBool());
+        auto *content = history->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        auto *historyList = content->findChild<QObject *>("routineHistoryList");
+        QVERIFY(historyList);
+        QCOMPARE(historyList->property("count").toInt(), 1);
+        run["state"] = "failed";
+        store.recordRoutineRun(run, "Provider exited");
+        QCOMPARE(historyList->property("count").toInt(), 2);
+        routines.remove(id.toString());
+        QTRY_VERIFY(!history->property("visible").toBool());
+        QCOMPARE(historyList->property("count").toInt(), 0);
+        QVERIFY(pane->setProperty("privateWindow", true));
+        const auto otherId = routines.routines().first().toMap().value("id");
+        QVERIFY(QMetaObject::invokeMethod(pane.data(), "openHistory", Q_ARG(QVariant, otherId)));
+        QVERIFY(!history->property("visible").toBool());
     }
 
     void modelPickerCannotActivateMissingTools() {

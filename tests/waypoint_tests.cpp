@@ -766,6 +766,11 @@ private slots:
 
         Workspace workspace(directory.filePath("workspace.ini"));
         const auto schedulePath = directory.filePath("routines.ini");
+        const auto claude = directory.filePath("claude");
+        QVERIFY(write(claude, "#!/bin/sh\nexit 1\n"));
+        QVERIFY(QFile::setPermissions(claude, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        ChatHistory chats(directory.filePath("chats.ini"), true);
+        workspace.saveCompanion("Scout", "Fixture instructions");
         {
             RoutineScheduler moved(workspace, schedulePath, true);
             QVERIFY(moved.add("Move me", "Fixture", QDateTime::currentDateTime().addMSecs(300), 0));
@@ -783,8 +788,10 @@ private slots:
             AgentProviderRegistry providers(directory.path(), false);
             RoutineScheduler scheduler(workspace, schedulePath, true);
             scheduler.setProviderRegistry(&providers);
+            scheduler.setChatHistory(&chats);
             QVERIFY(scheduler.add("Once", "Summarize fixture sources", QDateTime::currentDateTime().addMSecs(250), 0));
             oneOff = scheduler.routines().first().toMap().value("id").toString();
+            workspace.selectCompanion({});
             scheduler.toggle(oneOff);
             QTest::qWait(350);
             QCOMPARE(workspace.reports().size(), 0);
@@ -800,15 +807,52 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, 6000);
             QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Scheduled result"));
             QCOMPARE(scheduler.routines().first().toMap().value("next").toLongLong(), 0);
+            const auto journal = workspace.runs().first().toMap();
+            QCOMPARE(journal.value("routineId").toString(), oneOff);
+            QVERIFY(journal.value("scheduled").toBool());
+            QVERIFY(!journal.contains("instructions"));
+            QCOMPARE(journal.value("companion").toString(), QString("Scout"));
+            const auto chat = chats.chat(journal.value("chatId").toString());
+            QCOMPARE(chat.value("companion").toString(), QString("Scout"));
+            QCOMPARE(chat.value("routineId").toString(), oneOff);
         }
         RoutineScheduler reopened(workspace, schedulePath, true);
         QCOMPARE(reopened.routines().first().toMap().value("id").toString(), oneOff);
         QCOMPARE(reopened.routines().first().toMap().value("state").toString(), QString("finished"));
         QVERIFY(reopened.add("Hourly", "Summarize fixture sources", QDateTime::currentDateTime().addSecs(3600), 60));
         const auto recurring = reopened.routines().first().toMap();
-        reopened.runNow(recurring.value("id").toString());
+        AgentProviderRegistry registry(directory.path(), false);
+        ModelPrefs prefs(directory.path(), false);
+        QVERIFY(prefs.saveDefaultsForProvider("codex", {{"model", "fixture-model"}}));
+        reopened.setProviderRegistry(&registry);
+        reopened.setModelPrefs(&prefs);
+        reopened.setChatHistory(&chats);
+        const auto recurringId = recurring.value("id").toString();
+        reopened.runNow(recurringId);
+        QVERIFY(reopened.running());
+        // Switching before either worker finishes must not redirect their sources.
+        QVERIFY(registry.setActiveProvider("claude"));
         QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 2, 6000);
         QCOMPARE(reopened.routines().first().toMap().value("next"), recurring.value("next"));
+        const auto manual = workspace.runs().first().toMap();
+        QCOMPARE(manual.value("routineId").toString(), recurringId);
+        QVERIFY(!manual.value("scheduled").toBool());
+        QCOMPARE(manual.value("provider").toString(), QString("codex"));
+        QCOMPARE(manual.value("model").toString(), QString("fixture-model"));
+        QCOMPARE(chats.chat(manual.value("chatId").toString()).value("provider").toString(), QString("codex"));
+
+        reopened.runNow(recurringId);
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.running(), 5000);
+        const auto failed = workspace.runs().first().toMap();
+        QCOMPARE(failed.value("state").toString(), QString("failed"));
+        QCOMPARE(failed.value("provider").toString(), QString("claude"));
+        QVERIFY(failed.value("runId") != manual.value("runId"));
+        reopened.runNow(recurringId);
+        reopened.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.running(), 5000);
+        QCOMPARE(workspace.runs().size(), 4);
+        QCOMPARE(workspace.runs().first().toMap().value("state").toString(), QString("stopped"));
+        QCOMPARE(workspace.reports().size(), 2);
     }
 
     void recognizesMeetingLinks() {

@@ -33,8 +33,9 @@ RoutineScheduler::RoutineScheduler(Workspace &store, const QString &path, bool a
             return;
         const auto row = entries[index].toMap();
         const auto question = row.value("question").toString();
-        const auto providerId = providerRegistry ? providerRegistry->activeProvider() : AgentProvider::defaultProviderId();
-        const auto modelOpts = modelPrefs ? modelPrefs->defaultsForProvider(providerId) : QVariantMap{};
+        // The synthesis receives the same settings as both research workers.
+        const auto modelOpts = row.value("run").toMap();
+        const auto providerId = modelOpts.value("provider").toString();
         QJsonObject request{
             {"question", "Write a concise routine report from this supplied research. Cite sources, "
                          "mention uncertainty, and distinguish confirmed facts.\n\n" + question},
@@ -64,7 +65,23 @@ RoutineScheduler::RoutineScheduler(Workspace &store, const QString &path, bool a
         for (auto &entry : entries) {
             auto row = entry.toMap();
             if (row.value("state") == "running") {
-                row.insert("state", "interrupted");
+                // A crash can land between writing the journal and updating the schedule.
+                const auto runId = row.value("run").toMap().value("runId").toString();
+                const auto history = workspace.runs();
+                const auto saved = std::find_if(history.cbegin(), history.cend(), [&](const QVariant &item) {
+                    const auto run = item.toMap();
+                    return !runId.isEmpty() && run.value("routineId") == row.value("id") && run.value("runId") == runId;
+                });
+                if (saved == history.cend()) {
+                    row["state"] = "interrupted";
+                    row["last"] = QDateTime::currentMSecsSinceEpoch();
+                    workspace.recordRoutineRun(row, tr("Waypoint closed before this routine finished."));
+                } else {
+                    row["state"] = saved->toMap().value("state");
+                    row["last"] = QDateTime::fromString(saved->toMap().value("date").toString(), Qt::ISODate)
+                                      .toMSecsSinceEpoch();
+                }
+                row.remove("run");
                 entry = row;
                 interrupted = true;
             }
@@ -95,6 +112,7 @@ bool RoutineScheduler::add(const QString &name, const QString &question, const Q
     entries.prepend(QVariantMap{
         {"id", QUuid::createUuid().toString(QUuid::Id128)}, {"name", name.simplified().left(120)},
         {"question", question.left(4000)}, {"instructions", workspace.instructions()},
+        {"companion", workspace.selectedCompanion()},
         {"next", first.toMSecsSinceEpoch()}, {"interval", intervalMinutes},
         {"paused", false}, {"state", "ready"}
     });
@@ -135,9 +153,10 @@ void RoutineScheduler::toggle(const QString &id) {
     const auto next = row.value("next").toLongLong();
     if (next <= 0)
         return;
+    const auto previous = entries;
     row["paused"] = !row.value("paused").toBool();
     entries[index] = row;
-    persist();
+    persist(&previous);
     arm();
 }
 
@@ -145,8 +164,9 @@ void RoutineScheduler::remove(const QString &id) {
     const auto index = indexOf(id);
     if (!enabled || index < 0 || currentId == id)
         return;
+    const auto previous = entries;
     entries.removeAt(index);
-    persist();
+    persist(&previous);
     arm();
 }
 
@@ -237,26 +257,34 @@ void RoutineScheduler::start(qsizetype index, bool scheduled) {
     timer.stop();
     if (providerRegistry && providerRegistry->setupDeferred())
         return;
+    const auto previous = entries;
     auto row = entries[index].toMap();
     currentId = row.value("id").toString();
     if (scheduled) {
         const qint64 interval = row.value("interval").toInt() * 60000LL;
         const auto first = row.value("next").toLongLong();
         const auto now = QDateTime::currentMSecsSinceEpoch();
-        // Advance before contacting Codex so a crash cannot replay this occurrence.
+        // Advance before contacting the provider so a crash cannot replay this occurrence.
         row["next"] = interval > 0 ? first + ((now - first) / interval + 1) * interval : 0;
-    }
-    row["state"] = "running";
-    entries[index] = row;
-    statusMessage = tr("Running %1…").arg(row.value("name").toString());
-    if (!persist()) {
-        currentId.clear();
-        emit changed();
-        return;
     }
     const auto providerId = providerRegistry ? providerRegistry->activeProvider() : AgentProvider::defaultProviderId();
     auto modelOpts = modelPrefs ? modelPrefs->defaultsForProvider(providerId) : QVariantMap{};
     modelOpts.insert(QStringLiteral("provider"), providerId);
+    auto run = modelOpts;
+    run["runId"] = QUuid::createUuid().toString(QUuid::Id128);
+    run["startedAt"] = QDateTime::currentMSecsSinceEpoch();
+    run["scheduled"] = scheduled;
+    row["run"] = run;
+    row["state"] = "running";
+    entries[index] = row;
+    statusMessage = tr("Running %1…").arg(row.value("name").toString());
+    if (!persist(&previous)) {
+        currentId.clear();
+        emit changed();
+        return;
+    }
+    if (currentId.isEmpty())
+        return;
     research.start(row.value("question").toString(), {}, row.value("instructions").toString(), {}, modelOpts);
 }
 
@@ -269,7 +297,9 @@ void RoutineScheduler::finish(const QString &state, const QString &answer) {
     currentId.clear();
     row["state"] = state;
     row["last"] = QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
-    entries[index] = row;
+    auto completed = row;
+    completed.remove("run");
+    entries[index] = completed;
     statusMessage = state == "finished" ? tr("Saved a routine report to the library.") : answer;
     QString routineChatId;
     if (state == "finished") {
@@ -278,13 +308,15 @@ void RoutineScheduler::finish(const QString &state, const QString &answer) {
             if (!routineChatId.isEmpty()) {
                 chatHistory->rename(routineChatId, row.value("name").toString());
                 chatHistory->markRoutine(routineChatId, routineId);
+                chatHistory->setCompanion(routineChatId, row.value("companion").toString());
+                chatHistory->setProvider(routineChatId, row.value("run").toMap().value("provider").toString());
                 if (chatHistory->selected() != routineChatId)
                     chatHistory->setUnread(routineChatId, true);
             }
         }
         workspace.saveReport(row.value("name").toString(), answer, routineChatId);
     }
-    workspace.recordRun(row.value("question").toString(), "research", state, answer, routineChatId);
+    workspace.recordRoutineRun(row, answer, routineChatId);
     persist();
     arm();
 }

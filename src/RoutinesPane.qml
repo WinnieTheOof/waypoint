@@ -11,6 +11,28 @@ ColumnLayout {
     property var editing: null
     readonly property var intervals: [0, 60, 1440, 10080]
 
+    function openHistory(id) {
+        if (privateWindow || !id || !routineScheduler.routines.some(row => row.id === id))
+            return
+        history.routineId = id
+        history.open()
+        historyList.positionViewAtBeginning()
+    }
+
+    function runInfo(entry) {
+        const parts = []
+        if (entry.scheduled !== undefined)
+            parts.push(entry.scheduled ? qsTr("Scheduled") : qsTr("Manual"))
+        if (entry.provider)
+            parts.push(typeof agentProviders === "undefined" ? entry.provider
+                : agentProviders.providerDetails(entry.provider).name || entry.provider)
+        if (entry.model)
+            parts.push(entry.model)
+        if (entry.companion)
+            parts.push(entry.companion)
+        return parts.join(" · ")
+    }
+
     function openEditor(row) {
         if (privateWindow || row.state === "running")
             return
@@ -53,6 +75,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Label {
             text: qsTr("Research routines")
+            wrapMode: Text.Wrap
             font.pixelSize: 19
             font.weight: Font.DemiBold
             Layout.fillWidth: true
@@ -62,20 +85,27 @@ ColumnLayout {
             text: qsTr("New routine")
             onClicked: pane.openDraft("")
         }
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: Boolean(notice.text) || stopButton.visible
+        Label {
+            id: notice
+            Layout.fillWidth: true
+            text: pane.privateWindow ? qsTr("Routines are available in your regular browser profile.")
+                : pane.shell.setupDeferred ? qsTr("Research routines wait until you set up an AI provider.")
+                : routineScheduler.notice
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+        }
         Button {
-            visible: routineScheduler.running
+            id: stopButton
+            visible: !pane.privateWindow && routineScheduler.running
             text: qsTr("Stop routine")
             onClicked: routineScheduler.stop()
         }
-    }
-    Label {
-        Layout.fillWidth: true
-        visible: Boolean(text)
-        text: pane.privateWindow ? qsTr("Routines are available in your regular browser profile.")
-            : pane.shell.setupDeferred ? qsTr("Research routines wait until you set up an AI provider.")
-            : routineScheduler.notice
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
     }
 
     RowLayout {
@@ -86,7 +116,7 @@ ColumnLayout {
             objectName: "routineSearch"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            placeholderText: qsTr("Search names and questions")
+            placeholderText: qsTr("Search routines or companions")
             Accessible.name: placeholderText
             Keys.onEscapePressed: clear()
         }
@@ -116,6 +146,7 @@ ColumnLayout {
                     return false
                 return !query || row.name.toLocaleLowerCase().includes(query)
                     || row.question.toLocaleLowerCase().includes(query)
+                    || (row.companion || "").toLocaleLowerCase().includes(query)
             })
         }
         delegate: Frame {
@@ -124,12 +155,34 @@ ColumnLayout {
             width: list.width
             ColumnLayout {
                 anchors.fill: parent
-                Label {
+                RowLayout {
                     Layout.fillWidth: true
-                    text: row.modelData.name
-                    textFormat: Text.PlainText
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Label {
+                            Layout.fillWidth: true
+                            text: row.modelData.name
+                            textFormat: Text.PlainText
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: Boolean(text)
+                            text: row.modelData.companion || ""
+                            textFormat: Text.PlainText
+                            opacity: 0.75
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                    }
+                    ToolButton {
+                        objectName: "routineHistory-" + row.modelData.id
+                        text: qsTr("History")
+                        Accessible.name: qsTr("Run history for %1").arg(row.modelData.name)
+                        onClicked: pane.openHistory(row.modelData.id)
+                    }
                 }
                 Label {
                     Layout.fillWidth: true
@@ -142,7 +195,8 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: row.modelData.paused ? qsTr("Paused") :
+                    text: row.modelData.state === "running" ? qsTr("Running")
+                        : row.modelData.paused ? qsTr("Paused") :
                         row.modelData.next > 0
                             ? qsTr("%1 · Next run %2").arg(pane.stateLabel(row.modelData.state))
                                 .arg(new Date(row.modelData.next).toLocaleString(Qt.locale(), Locale.ShortFormat))
@@ -191,6 +245,125 @@ ColumnLayout {
                 onClicked: {
                     search.clear()
                     filter.currentIndex = 0
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: history
+        objectName: "routineHistoryDialog"
+        property string routineId: ""
+        readonly property var routine: routineId && !pane.privateWindow
+            ? routineScheduler.routines.find(row => row.id === routineId) : null
+        onRoutineChanged: {
+            if (!routine && visible)
+                Qt.callLater(() => { if (!history.routine) history.close() })
+        }
+        onClosed: routineId = ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: parent ? Math.min(540, parent.width - 30) : 540
+        height: parent ? Math.min(600, parent.height - 30) : 540
+        modal: true
+        title: qsTr("Run history")
+        standardButtons: Dialog.Close
+        contentItem: ColumnLayout {
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: history.routine?.name || ""
+                textFormat: Text.PlainText
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                opacity: 0.75
+                text: qsTr("Select a run to see its question and result. This list draws from your last 60 tasks.")
+            }
+            ListView {
+                id: historyList
+                objectName: "routineHistoryList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+                model: history.routine ? workspace.runs.filter(run => run.routineId === history.routineId) : []
+                delegate: ItemDelegate {
+                    id: runRow
+                    required property var modelData
+                    width: historyList.width
+                    Accessible.name: [statusLabel.text, timeLabel.text, sourceLabel.text, preview.text].join(" ")
+                    onClicked: {
+                        const entry = modelData
+                        history.close()
+                        pane.shell.openDashboardLibrary("runs", entry)
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Rectangle {
+                                implicitWidth: 7
+                                implicitHeight: 7
+                                radius: 4
+                                color: runRow.modelData.state === "finished" ? "#3eae85"
+                                    : runRow.modelData.state === "failed" ? "#e16b58"
+                                    : Qt.alpha(statusLabel.palette.text, 0.45)
+                            }
+                            Label {
+                                id: statusLabel
+                                Layout.fillWidth: true
+                                text: pane.stateLabel(runRow.modelData.state)
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                id: timeLabel
+                                text: new Date(runRow.modelData.startedAt || runRow.modelData.date)
+                                    .toLocaleString(Qt.locale(), Locale.ShortFormat)
+                                font.pixelSize: 12
+                                opacity: 0.8
+                            }
+                        }
+                        Label {
+                            id: sourceLabel
+                            Layout.fillWidth: true
+                            text: pane.runInfo(runRow.modelData)
+                            textFormat: Text.PlainText
+                            visible: Boolean(text)
+                            font.pixelSize: 12
+                            opacity: 0.8
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            id: preview
+                            Layout.fillWidth: true
+                            text: runRow.modelData.body
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: 1
+                            color: Qt.alpha(statusLabel.palette.text, 0.15)
+                        }
+                    }
+                }
+                Label {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    visible: historyList.count === 0
+                    text: qsTr("No recent runs for this routine.")
                 }
             }
         }

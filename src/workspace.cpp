@@ -746,11 +746,9 @@ bool Workspace::removeWorkflow(const QString &id) {
     return true;
 }
 
-void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
-                          const QString &chatId) {
-    if (goal.trimmed().isEmpty())
-        return;
-    remember("runs", {
+static QVariantMap journalEntry(const QString &goal, const QString &mode, const QString &state,
+                                const QString &result, const QString &chatId) {
+    return {
         {"title", goal.simplified().left(160)},
         {"goal", goal.left(4000)},
         {"mode", mode},
@@ -758,7 +756,28 @@ void Workspace::recordRun(const QString &goal, const QString &mode, const QStrin
         {"chatId", chatId},
         {"body", result.left(32000)},
         {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}
-    }, 60);
+    };
+}
+
+void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
+                          const QString &chatId) {
+    if (!goal.trimmed().isEmpty())
+        remember("runs", journalEntry(goal, mode, state, result, chatId), 60);
+}
+
+void Workspace::recordRoutineRun(const QVariantMap &routine, const QString &result, const QString &chatId) {
+    auto entry = journalEntry(routine.value("question").toString(), "research",
+                              routine.value("state").toString(), result, chatId);
+    entry["routineId"] = routine.value("id");
+    entry["routineName"] = routine.value("name");
+    entry["companion"] = routine.value("companion").toString();
+    // Never copy the saved instructions into the task journal.
+    const auto run = routine.value("run").toMap();
+    for (const auto *key : {"runId", "provider", "model", "effort", "scheduled", "startedAt"})
+        if (run.contains(key))
+            entry[key] = run.value(key);
+    remember("runs", entry, 60);
+    settings.sync();
 }
 
 QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
