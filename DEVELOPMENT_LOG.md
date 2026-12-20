@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-20 — Codex — Visible page sharing on `dev/browser-usability-fixes`
+
+- `e76831c` adds `PageContextControl.qml` and updates `Main.qml` and `AgentPane.qml`. Split pages have separate titles. Clearing the selection drops tab identity, address and excerpts from new requests, including Delegate. Explicit Operate still has an active target. Queued and attached sources keep their own context.
+- Passed `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` and `docker exec waypoint-build ctest --test-dir /home/builder/build` (11/11, 93.51 s). The window fixture exercised split titles, removing pages, draft metadata in five modes and the request to a simulated provider. No routine dialog binding warnings. Poppler extraction and live Antigravity skipped. Passed `build/mac-tools/6.11.3/macos/bin/qmllint src/PageContextControl.qml` and inspected the 342 px sample with `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material build/mac-tools/6.11.3/macos/bin/qml build/PagePreviewFixture.qml`.
+- Next check keyboard navigation and title updates in a real split on the ThinkPad. Live AI and security review remain deferred.
+
 ### 2026-12-20 — Codex — Research history and provider consistency on `dev/browser-usability-fixes`
 
 - Verified GitHub received `97268b5` and the private Mac checkpoint `4f87001`. `5211178` pins provider and model through synthesis, preserves companion attribution in chats and journal entries, and records interruptions without replaying completed occurrences. `RoutinesPane.qml` filters history by ID and searches companion names. `RoutineScheduler` restores the previous schedule on failed writes.
