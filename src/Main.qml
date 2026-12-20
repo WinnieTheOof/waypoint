@@ -724,13 +724,14 @@ ApplicationWindow {
         return Boolean(row) && (!row.ownerChat || row.ownerChat === companion.chatId)
     }
     function visiblePageContext() {
-        if (!browserVisible || libraryVisible)
+        if (viewEpoch <= 0 || !browserVisible || libraryVisible)
             return []
         const ids = splitVisible ? [activeTabId, splitTabId] : [activeTabId]
         return ids.map(id => {
             const view = tabPage(id)
             return view && workspace.isWebUrl(view.url) ? {
-                id, url: String(view.url), revision: view.revision
+                id, url: String(view.url), revision: view.revision,
+                title: (view.title || String(view.url).split(/[?#]/)[0]).slice(0, 180)
             } : null
         }).filter(Boolean)
     }

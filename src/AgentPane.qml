@@ -703,15 +703,22 @@ Rectangle {
     }
 
     function draftRequest(selectedMode) {
+        // Explicit Operate targets the active tab. Other modes receive only
+        // the pages selected at send or queue time, including their URLs.
+        const operate = selectedMode === "operate"
+        const pages = includePage.checked && !operate ? shell.visiblePageContext() : []
+        const active = operate && shell.page ? {
+            id: shell.activeTabId, url: String(shell.page.url), revision: shell.page.revision
+        } : pages[0]
         return {
             text: prompt.text.trim(),
             mode: selectedMode,
             browserPermissions: shell.browserPermissions,
-            tabId: shell.page ? shell.activeTabId : -1,
-            pageUrl: shell.page ? String(shell.page.url) : "",
-            revision: shell.page?.revision ?? -1,
+            tabId: active?.id ?? -1,
+            pageUrl: active?.url || "",
+            revision: active?.revision ?? -1,
             includePage: includePage.checked,
-            visiblePages: includePage.checked && selectedMode !== "operate" ? shell.visiblePageContext() : [],
+            visiblePages: pages,
             instructions: workspace.instructions,
             useMemory: !shell.privateWindow && !hasWorkspaceContext && memoryAvailable && includeMemory.checked,
             memoryOwner: workspace.selectedCompanion,
@@ -2581,13 +2588,15 @@ Rectangle {
                 onActivated: pane.loadWorkflow(pane.matchingSkills[currentIndex])
             }
 
-            CheckBox {
+            PageContextControl {
                 id: includePage
-                objectName: "includePageContext"
-                visible: shell.browserVisible && !shell.libraryVisible
+                Layout.fillWidth: true
                 checked: !shell.privateWindow
-                text: shell.splitVisible && !shell.libraryVisible
-                    ? qsTr("Include both visible pages") : qsTr("Include the visible page")
+                operating: (pane.workflowMode || (pane.running ? pane.requestMode : modePicker.currentValue)) === "operate"
+                pages: {
+                    const visible = shell.visiblePageContext()
+                    return operating ? visible.filter(page => page.id === shell.activeTabId) : visible
+                }
             }
 
             CheckBox {

@@ -2284,6 +2284,12 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
         QTRY_VERIFY(window->property("splitVisible").toBool());
         QVERIFY(includePage->property("checked").toBool());
+        const auto pageTitle = [&](int index) {
+            auto *label = item(companion, QString("contextPageTitle-%1").arg(index));
+            return label && label->isVisible() ? label->property("text").toString() : QString();
+        };
+        QTRY_VERIFY(!pageTitle(0).isEmpty() && !pageTitle(1).isEmpty());
+        QVERIFY(pageTitle(0) != pageTitle(1));
         prompt->setProperty("text", "Compare visible pages");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Read both visible pages."), 12000);
@@ -2299,7 +2305,22 @@ private slots:
                      qPrintable(companion->property("status").toString() + " " + response));
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
-        includePage->setProperty("checked", false);
+        auto *removePages = item(companion, "removeVisiblePages");
+        QVERIFY(removePages && removePages->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(removePages, "click"));
+        QVERIFY(!includePage->property("checked").toBool());
+        QTRY_VERIFY(pageTitle(0).isEmpty() && pageTitle(1).isEmpty());
+        for (const auto &mode : {"auto", "ask", "research", "delegate", "operate"}) {
+            QVariant draft;
+            QVERIFY(QMetaObject::invokeMethod(companion, "draftRequest", Q_RETURN_ARG(QVariant, draft),
+                                              Q_ARG(QVariant, QVariant(QString::fromLatin1(mode)))));
+            const auto context = draft.value<QJSValue>().toVariant().toMap();
+            QVERIFY(context.contains("pageUrl"));
+            QVERIFY(context.value("visiblePages").toList().isEmpty());
+            const bool operates = QString::fromLatin1(mode) == "operate";
+            QCOMPARE(context.value("pageUrl").toString().isEmpty(), !operates);
+            QCOMPARE(context.value("tabId").toInt() >= 0, operates);
+        }
         prompt->setProperty("text", "Answer without visible pages");
         QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Visible pages excluded."), 12000);
@@ -2310,6 +2331,7 @@ private slots:
         QTRY_COMPARE(window->property("tabCount").toInt(), 1);
         QCOMPARE(window->property("activeTabId").toInt(), survivingTab);
         QCOMPARE(window->property("splitTabId").toInt(), -1);
+        QTRY_VERIFY(!pageTitle(0).isEmpty() && pageTitle(1).isEmpty());
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(window->property("tabCount").toInt(), 2);
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
