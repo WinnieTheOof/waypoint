@@ -1,5 +1,7 @@
 #pragma once
 
+#include "operatesession.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -13,6 +15,7 @@
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool allowCodexSessionConfig MEMBER allowCodexSessionConfig)
     Q_PROPERTY(QString answer READ answer NOTIFY changed)
     Q_PROPERTY(QString findText READ findText NOTIFY changed)
     Q_PROPERTY(QUrl proposal READ proposal NOTIFY changed)
@@ -27,7 +30,7 @@ class Backend : public QObject {
 
 public:
     explicit Backend(QObject *parent = nullptr);
-    bool busy() const { return process.state() != QProcess::NotRunning; }
+    bool busy() const { return session.busy() || process.state() != QProcess::NotRunning; }
     QString findText() const { return pageSearch; }
     QJsonArray assignments() const { return browserAssignments; }
     QString route() const { return responseRoute; }
@@ -44,6 +47,7 @@ public:
     Q_INVOKABLE void ask(const QString &question, const QUrl &page, const QString &content);
     Q_INVOKABLE void askWithContext(const QJsonObject &request);
     Q_INVOKABLE void stop();
+    Q_INVOKABLE void endOperateSession();
     Q_INVOKABLE void clearProposal();
 
 signals:
@@ -54,6 +58,12 @@ signals:
 private:
     QTemporaryDir directory;
     QProcess process;
+    OperateSession session;
+    bool allowCodexSessionConfig = false;
+    AgentProvider::Invocation fallback;
+    QByteArray unsupportedKey;
+    void startOneShot(const AgentProvider::Invocation &invocation);
+    void finishTurn();
     QTimer timeout;
     QTimer elapsedTimer;
     QString response;

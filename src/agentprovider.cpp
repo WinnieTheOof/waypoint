@@ -438,6 +438,18 @@ QProcessEnvironment AgentProvider::sanitizedEnvironment() {
     return clean;
 }
 
+bool AgentProvider::codexConfigPresent() {
+    const auto home = qEnvironmentVariable("HOME");
+    return home.isEmpty() || QFileInfo::exists(home + "/.codex/config.toml");
+}
+
+QStringList AgentProvider::codexServerArguments() {
+    return {"app-server", "--listen", "stdio://", "-c", "model_provider=\"openai\"",
+            "-c", "sandbox_mode=\"read-only\"", "-c", "mcp_servers={}",
+            "-c", "web_search=\"disabled\"", "-c", "features.hooks=false",
+            "--disable", "plugins", "--disable", "shell_tool"};
+}
+
 AgentProvider::Invocation AgentProvider::prepareInvocation(const QString &providerId, const QString &prompt,
                                                            const QByteArray &schemaBytes, const QString &schemaFilePath,
                                                            const QString &replyFilePath, bool research,
@@ -746,6 +758,7 @@ void AgentProviderRegistry::loadFromDisk() {
         m_activeProvider = saved;
     m_configured = settings.value(QStringLiteral("configured"), false).toBool();
     m_setupDeferred = !m_configured && settings.value(QStringLiteral("setupDeferred"), false).toBool();
+    m_allowCodexSessionConfig = !m_privateMode && settings.value("allowCodexSessionConfig", false).toBool();
 }
 
 void AgentProviderRegistry::persist() const {
@@ -757,6 +770,7 @@ void AgentProviderRegistry::persist() const {
     settings.setValue(QStringLiteral("activeProvider"), m_activeProvider);
     settings.setValue(QStringLiteral("configured"), m_configured);
     settings.setValue(QStringLiteral("setupDeferred"), m_setupDeferred);
+    settings.setValue("allowCodexSessionConfig", m_allowCodexSessionConfig);
     settings.sync();
 }
 
@@ -774,6 +788,14 @@ QString AgentProviderRegistry::activeProviderName() const {
 
 bool AgentProviderRegistry::configured() const {
     return m_configured;
+}
+
+void AgentProviderRegistry::setAllowCodexSessionConfig(bool allowed) {
+    if (m_privateMode || m_allowCodexSessionConfig == allowed)
+        return;
+    m_allowCodexSessionConfig = allowed;
+    persist();
+    emit changed();
 }
 
 bool AgentProviderRegistry::needsOnboarding() const {
@@ -845,6 +867,7 @@ QVariantList AgentProviderRegistry::effortsForProvider(const QString &providerId
 }
 
 void AgentProviderRegistry::reset() {
+    m_allowCodexSessionConfig = false;
     m_activeProvider = AgentProvider::defaultProviderId();
     m_configured = false;
     m_setupDeferred = false;

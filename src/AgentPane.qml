@@ -381,6 +381,9 @@ Rectangle {
     }
 
     function clearActiveChatAfterReset() {
+        generation++
+        settle.stop()
+        responseDeadline.stop()
         draftTimer.stop()
         heldFollowups = {}
         followups = []
@@ -390,6 +393,7 @@ Rectangle {
         conversation = []
         earlierTableExpanded = false
         phase = "idle"
+        backend.stop()
         goal = ""
         resultText = ""
         status = ""
@@ -1084,6 +1088,7 @@ Rectangle {
     }
 
     function stopWith(message, journal = true) {
+        backend.endOperateSession()
         clearTargetHighlight()
         settle.stop()
         responseDeadline.stop()
@@ -1147,6 +1152,13 @@ Rectangle {
         })
     }
 
+    Binding {
+        target: backend
+        property: "allowCodexSessionConfig"
+        value: !pane.shell.privateWindow && typeof agentProviders !== "undefined"
+            && Boolean(agentProviders?.allowCodexSessionConfig)
+    }
+
     function askModel(data) {
         const modelOpts = activeModelOptions(runProvider)
         if (mode === "research") {
@@ -1170,6 +1182,7 @@ Rectangle {
             effort: modelOpts.effort || "",
             browser_role: automatic ? "auto" : "",
             operate_tab: mode === "operate",
+            operate_session: mode === "operate" && !shell.privateWindow ? String(generation) : "",
             result_table: true,
             browser_state: data && mode === "operate" ? {
                 page: data.url, text: data.text, controls: data.controls,

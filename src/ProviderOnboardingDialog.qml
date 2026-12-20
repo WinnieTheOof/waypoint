@@ -35,7 +35,10 @@ Dialog {
         selectedProvider = current?.id || list.find(entry => entry.installed)?.id || ""
     }
 
-    onOpened: refresh(registry?.activeProvider || "")
+    onOpened: {
+        refresh(registry?.activeProvider || "")
+        codexConfig.checked = Boolean(registry?.allowCodexSessionConfig)
+    }
 
     function capabilitySummary(entry) {
         const parts = []
@@ -151,6 +154,24 @@ Dialog {
             }
         }
 
+        ColumnLayout {
+            visible: !dialog.privateWindow && dialog.selectedProvider === "codex" && dialog.selectedInstalled
+                && Boolean(dialog.registry?.codexConfigPresent || dialog.registry?.allowCodexSessionConfig)
+            Layout.fillWidth: true
+            spacing: 0
+            CheckBox {
+                id: codexConfig
+                objectName: "allowCodexSessionConfig"
+                text: qsTr("Reuse Codex with my local configuration")
+            }
+            Label {
+                Layout.fillWidth: true
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                text: qsTr("Faster browser steps can use your Codex settings, including custom instructions and integrations. Enable only if you trust this configuration.")
+            }
+        }
+
         Label {
             Layout.fillWidth: true
             text: dialog.selectedInstalled
@@ -184,6 +205,8 @@ Dialog {
                 enabled: dialog.selectedInstalled
                 onClicked: {
                     if (dialog.registry && dialog.registry.completeOnboarding(dialog.selectedProvider)) {
+                        if (dialog.selectedProvider === "codex" && !dialog.privateWindow)
+                            dialog.registry.allowCodexSessionConfig = codexConfig.checked
                         dialog.providerSelected(dialog.selectedProvider)
                         dialog.close()
                     } else {

@@ -1702,6 +1702,8 @@ private slots:
             "    with (Path(sys.argv[0]).parent / 'fixture-errors').open('a') as errors:\n"
             "        traceback.print_exception(kind, value, trace, file=errors)\n"
             "sys.excepthook = crash\n"
+            "if sys.argv[1:2] == ['app-server']:\n"
+            "    sys.exit(2)  # Legacy CLI fixture only implements exec.\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
             "schema = json.loads(Path(sys.argv[sys.argv.index('--output-schema') + 1]).read_text())\n"

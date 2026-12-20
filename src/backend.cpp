@@ -75,7 +75,14 @@ Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvi
     timeout.setInterval(120000);
     connect(&timeout, &QTimer::timeout, this, [this] {
         timedOut = true;
-        process.kill();
+        if (session.busy()) {
+            session.close();
+            response = tr("%1 timed out before finishing. Try a faster model or lower reasoning effort.")
+                .arg(AgentProvider::displayName(activeProviderId));
+            finishTurn();
+        } else {
+            process.kill();
+        }
     });
     elapsedTimer.setInterval(1000);
     connect(&elapsedTimer, &QTimer::timeout, this, [this] {
@@ -85,6 +92,20 @@ Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvi
         }
         ++elapsedSecs;
         emit changed();
+    });
+    connect(&session, &OperateSession::activity, this, &Backend::handleAntigravityEvent);
+    connect(&session, &OperateSession::unsupported, this, [this] {
+        startOneShot(fallback);
+    });
+    connect(&session, &OperateSession::result, this, [this](const QJsonObject &reply, const QJsonObject &usage,
+                                                             const QString &error) {
+        unsupportedKey.clear();
+        reportedUsage = usage;
+        if (error.isEmpty())
+            applyStructuredReply(reply);
+        else
+            response = error;
+        finishTurn();
     });
     connect(&process, &QProcess::stateChanged, this, &Backend::changed);
     connect(&process, &QProcess::readyReadStandardOutput, this, &Backend::readEvents);
@@ -96,21 +117,12 @@ Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvi
 
     connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
-            timeout.stop();
-            elapsedTimer.stop();
-            elapsedSecs = 0;
-            activityText.clear();
             response = AgentProvider::startErrorMessage(activeProviderId);
-            emit changed();
-            emit completed();
+            finishTurn();
         }
     });
     connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        timeout.stop();
-        elapsedTimer.stop();
         readEvents();
-        elapsedSecs = 0;
-        activityText.clear();
         if (cancelled) {
             response = tr("Stopped.");
         } else if (timedOut) {
@@ -138,25 +150,34 @@ Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvi
                 applyStructuredReply(parsed.reply);
             }
         }
-        if (!reportedUsage.isEmpty()) {
-            if (!reportedUsage.contains(QStringLiteral("provider")))
-                reportedUsage.insert(QStringLiteral("provider"), activeProviderId);
-            auto category = usageCategory;
-            if (category == "auto") {
-                if (responseRoute == "operate")
-                    category = "browser";
-                else if (responseRoute == "delegate")
-                    category = "delegated";
-                else if (responseRoute == "research")
-                    category = "research";
-                else
-                    category = "chat";
-            }
-            emit tokenUsage(category, usageChat, reportedUsage.toVariantMap());
-        }
-        emit changed();
-        emit completed();
+        finishTurn();
     });
+}
+
+void Backend::finishTurn() {
+    timeout.stop();
+    elapsedTimer.stop();
+    elapsedSecs = 0;
+    activityText.clear();
+    fallback = {};
+    if (!reportedUsage.isEmpty()) {
+        if (!reportedUsage.contains(QStringLiteral("provider")))
+            reportedUsage.insert(QStringLiteral("provider"), activeProviderId);
+        auto category = usageCategory;
+        if (category == "auto") {
+            if (responseRoute == "operate")
+                category = "browser";
+            else if (responseRoute == "delegate")
+                category = "delegated";
+            else if (responseRoute == "research")
+                category = "research";
+            else
+                category = "chat";
+        }
+        emit tokenUsage(category, usageChat, reportedUsage.toVariantMap());
+    }
+    emit changed();
+    emit completed();
 }
 
 void Backend::applyStructuredReply(const QJsonObject &reply) {
@@ -315,6 +336,13 @@ void Backend::askWithContext(const QJsonObject &request) {
         return;
     validReply = false;
     tableData.clear();
+    const auto task = request.value("operate_session").toString();
+    const auto browserRole = request.value("browser_role").toString();
+    const bool research = request.value("research").toBool();
+    const bool persistent = !task.isEmpty() && !research && qEnvironmentVariableIntValue("WAYPOINT_DISABLE_WARM_SESSIONS") != 1
+        && (browserRole == "worker" || (browserRole.isEmpty() && request.value("operate_tab").toBool()));
+    if (!persistent)
+        endOperateSession();
     if (!directory.isValid()) {
         response = tr("Could not create a temporary workspace.");
         emit changed();
@@ -322,8 +350,6 @@ void Backend::askWithContext(const QJsonObject &request) {
         return;
     }
 
-    const bool research = request.value("research").toBool();
-    const auto browserRole = request.value("browser_role").toString();
     const bool automatic = browserRole == "auto";
     QFile schema(directory.filePath("schema.json"));
     const QByteArray planSchema = R"({"type":"object","properties":{"answer":{"type":"string"},"assignments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"objective":{"type":"string"},"url":{"type":"string"}},"required":["name","objective","url"],"additionalProperties":false}}},"required":["answer","assignments"],"additionalProperties":false})";
@@ -512,6 +538,8 @@ void Backend::askWithContext(const QJsonObject &request) {
     } else {
         prompt += "Use only the supplied data and do not call external tools. ";
     }
+    if (persistent)
+        prompt += "Only the latest browser_state describes the current page. Never reuse earlier control IDs. ";
     prompt += '\n' + QJsonDocument(input).toJson(QJsonDocument::Compact);
 
     const QString requestedProvider = request.value("provider").toString().trimmed();
@@ -541,9 +569,6 @@ void Backend::askWithContext(const QJsonObject &request) {
     replyFilePath = invocation.replyFilePath;
     stdoutBuffer.clear();
     stdoutTruncated = false;
-    process.setProcessEnvironment(invocation.environment);
-    process.setWorkingDirectory(directory.path());
-    process.setStandardErrorFile(QProcess::nullDevice());
     cancelled = false;
     timedOut = false;
     antigravityResultReceived = false;
@@ -575,14 +600,49 @@ void Backend::askWithContext(const QJsonObject &request) {
     countedSearchSteps.clear();
     elapsedSecs = 0;
     activityText = tr("Waiting for %1…").arg(AgentProvider::shortName(activeProviderId));
+    if (persistent) {
+        const auto key = QJsonDocument(QJsonArray{task, usageChat, question, browserRole, providerId, model, effort,
+                                                  providerId == "codex" && allowCodexSessionConfig,
+                                                  QString::fromUtf8(outputSchema)}).toJson(QJsonDocument::Compact);
+        if (unsupportedKey != key) {
+            fallback = invocation;
+            unsupportedKey = key;
+            elapsedTimer.start();
+            timeout.start(invocation.timeoutMs);
+            session.submit(invocation, directory.path(), key, outputSchema, model, effort, allowCodexSessionConfig);
+            emit changed();
+            return;
+        }
+    }
+    startOneShot(invocation);
+}
+
+void Backend::startOneShot(const AgentProvider::Invocation &invocation) {
+    process.setProcessEnvironment(invocation.environment);
+    process.setWorkingDirectory(directory.path());
+    process.setStandardErrorFile(QProcess::nullDevice());
     pendingPrompt = invocation.stdinPayload;
     elapsedTimer.start();
     timeout.start(invocation.timeoutMs);
     process.start(invocation.program, invocation.arguments);
 }
 
+void Backend::endOperateSession() {
+    if (!session.busy()) {
+        session.close();
+        unsupportedKey.clear();
+    }
+}
+
 void Backend::stop() {
-    if (busy()) {
+    const bool pending = session.busy();
+    session.close();
+    unsupportedKey.clear();
+    if (pending) {
+        cancelled = true;
+        response = tr("Stopped.");
+        finishTurn();
+    } else if (busy()) {
         cancelled = true;
         process.kill();
     }

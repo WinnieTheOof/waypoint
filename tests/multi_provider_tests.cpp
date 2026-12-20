@@ -260,6 +260,186 @@ class MultiProviderTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void persistentOperate_data() {
+        QTest::addColumn<QString>("provider");
+        for (const auto &id : AgentProvider::providerIds())
+            QTest::newRow(qPrintable(id)) << id;
+    }
+
+    void persistentOperate() {
+        QFETCH(QString, provider);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile script(QFINDTESTDATA("operate_provider.py"));
+        QVERIFY(script.open(QFile::ReadOnly));
+        QVERIFY(writeExecutable(dir.filePath(AgentProvider::binaryName(provider)), script.readAll()));
+        const auto oldPath = qgetenv("PATH");
+        const auto oldHome = qgetenv("HOME");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", oldPath);
+            qputenv("HOME", oldHome);
+        });
+        qputenv("PATH", dir.path().toUtf8() + ":" + oldPath);
+        qputenv("HOME", dir.path().toUtf8());
+
+        Backend backend;
+        QSignalSpy done(&backend, &Backend::completed);
+        QSignalSpy tokens(&backend, &Backend::tokenUsage);
+        QJsonObject request{{"provider", provider}, {"question", "Find the fixture"},
+                            {"model", "fixture-1"}, {"effort", "high"}, {"operate_tab", true},
+                            {"operate_session", "run-1"}, {"usage_chat", "chat-a"}};
+        const auto log = dir.filePath("events");
+        const auto run = [&](const QString &page, int turn, const QString &action = "click") {
+            done.clear();
+            tokens.clear();
+            request["browser_state"] = QJsonObject{{"page", page}, {"action", action}};
+            backend.askWithContext(request);
+            QVERIFY(backend.busy());
+            QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
+            QVERIFY(!backend.busy());
+            QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+            QCOMPARE(backend.answer(), QString("turn %1 on %2").arg(turn).arg(page));
+            QCOMPARE(backend.action().value("target").toInt(), turn);
+            QCOMPARE(tokens.count(), 1);
+            QCOMPARE(tokens.first().at(1).toString(), request.value("usage_chat").toString());
+            const auto usage = tokens.first().at(2).toMap();
+            QCOMPARE(usage.value("input_tokens").toInt(), turn * 10);
+            QCOMPARE(usage.value("provider").toString(), provider);
+        };
+        run("first", 1);
+        run("second", 2);
+        run("third", 3, "done");
+        const auto first = readLogLines(log);
+        QCOMPARE(first.size(), 4); // One launch, three distinct prompts.
+        for (const auto &event : first)
+            QCOMPARE(event.value("pid"), first.first().value("pid"));
+        run("after-done", 1);
+        request["model"] = "fixture-2";
+        run("new-model", 1);
+        request["usage_chat"] = "chat-b";
+        run("new-chat", 1);
+        request["operate_session"] = "run-2";
+        run("new-task", 1);
+        backend.endOperateSession();
+        run("explicit-close", 1);
+        request["browser_role"] = "worker";
+        request["operate_tab"] = false;
+        run("worker", 1);
+        run("worker-next", 2);
+        QCOMPARE(tokens.first().at(0).toString(), QString("delegated"));
+
+        auto before = readLogLines(log).size();
+        for (const auto &failure : {"crash", "oversize", "wait"}) {
+            done.clear();
+            request["browser_state"] = QJsonObject{{"page", "failure"}, {failure, true}};
+            backend.askWithContext(request);
+            if (QString(failure) == "wait") {
+                QTRY_VERIFY(readLogLines(log).size() > before);
+                backend.stop();
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
+            QVERIFY(!backend.succeeded());
+            QVERIFY(!backend.busy());
+            const auto events = readLogLines(log);
+            QCOMPARE(events.last().value("kind").toString(), QString("turn"));
+            QCOMPARE(events.size() - before, failure == QString("crash") ? 1 : 2);
+            before = events.size();
+        }
+        run("after-cancel", 1, "done");
+    }
+
+    void idleOperateProcessExpiresBetweenApprovals() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile script(QFINDTESTDATA("operate_provider.py"));
+        QVERIFY(script.open(QFile::ReadOnly));
+        const auto tool = dir.filePath("claude");
+        QVERIFY(writeExecutable(tool, script.readAll()));
+        const auto payload = QJsonDocument(QJsonObject{
+            {"browser_state", QJsonObject{{"page", "approval"}}}
+        }).toJson(QJsonDocument::Compact);
+        auto inv = AgentProvider::prepareInvocation("claude", "Fixture\n" + QString::fromUtf8(payload),
+                                                    "{}", {}, {}, false, {}, {});
+        inv.program = tool;
+        OperateSession session(35);
+        QSignalSpy result(&session, &OperateSession::result);
+        for (int step = 1; step <= 2; ++step) {
+            session.submit(inv, dir.path(), "same-task", "{}", {}, {}, false);
+            QTRY_COMPARE_WITH_TIMEOUT(result.size(), step, 5000);
+            QVERIFY(!session.busy());
+            QCOMPARE(result.last().first().toJsonObject().value("answer").toString(), QString("turn 1 on approval"));
+            QTest::qWait(100);
+        }
+        QCOMPARE(result.size(), 2);
+    }
+
+    void legacyCodexFallsBackOnlyBeforeDispatch() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto log = dir.filePath("legacy.jsonl");
+        const auto oldPath = qgetenv("PATH");
+        const auto oldHome = qgetenv("HOME");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", oldPath);
+            qputenv("HOME", oldHome);
+        });
+        qputenv("PATH", dir.path().toUtf8() + ":" + oldPath);
+        qputenv("HOME", dir.path().toUtf8());
+        QVERIFY(QDir().mkpath(dir.filePath(".codex")));
+        QFile config(dir.filePath(".codex/config.toml"));
+        QVERIFY(config.open(QFile::WriteOnly));
+        config.close();
+        AgentProviderRegistry registry(dir.path(), false);
+        QVERIFY(registry.codexConfigPresent());
+        QVERIFY(!registry.allowCodexSessionConfig());
+        registry.setAllowCodexSessionConfig(true);
+        QVERIFY(AgentProviderRegistry(dir.path(), false).allowCodexSessionConfig());
+        AgentProviderRegistry guest(dir.path(), true);
+        guest.setAllowCodexSessionConfig(true);
+        QVERIFY(!guest.allowCodexSessionConfig());
+        auto script = fakeCodexScript(log);
+        script.replace("prompt = sys.stdin.read()",
+                       "if sys.argv[1] == 'app-server':\n"
+                       "    assert '--ignore-user-config' in sys.argv\n"
+                       "    event = json.loads(sys.stdin.readline())\n"
+                       "    assert event['method'] == 'initialize'\n"
+                       "    with open(LOG_PATH, 'a') as log: print(json.dumps({'bin':'unsupported'}), file=log)\n"
+                       "    sys.exit(2)\n"
+                       "prompt = sys.stdin.read()");
+        QVERIFY(writeExecutable(dir.filePath("codex"), script));
+        Backend backend;
+        QSignalSpy done(&backend, &Backend::completed);
+        for (int step = 1; step <= 2; ++step) {
+            backend.askWithContext({{"question", "Find the filter"}, {"operate_tab", true},
+                                    {"operate_session", "legacy"}, {"provider", "codex"}});
+            QTRY_COMPARE_WITH_TIMEOUT(done.count(), step, 5000);
+            QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+            QCOMPARE(backend.answer(), QString("Codex click"));
+        }
+        const auto events = readLogLines(log);
+        QCOMPARE(events.size(), 3);
+        QCOMPARE(events.first().value("bin").toString(), QString("unsupported"));
+        QCOMPARE(events.last().value("bin").toString(), QString("codex"));
+
+        QFile modern(QFINDTESTDATA("operate_provider.py"));
+        QVERIFY(modern.open(QFile::ReadOnly));
+        QVERIFY(writeExecutable(dir.filePath("codex"), modern.readAll()));
+        QVERIFY(backend.setProperty("allowCodexSessionConfig", registry.allowCodexSessionConfig()));
+        for (int step = 1; step <= 2; ++step) {
+            backend.askWithContext({{"question", "Find the filter"}, {"operate_tab", true},
+                                    {"operate_session", "configured"}, {"provider", "codex"},
+                                    {"model", "fixture-1"}, {"effort", "high"},
+                                    {"browser_state", QJsonObject{{"page", "configured"},
+                                                                  {"action", step == 1 ? "click" : "done"}}}});
+            QTRY_COMPARE_WITH_TIMEOUT(done.count(), step + 2, 5000);
+            QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+            QCOMPARE(backend.action().value("target").toInt(), step);
+        }
+        registry.reset();
+        QVERIFY(!registry.allowCodexSessionConfig());
+        QVERIFY(!AgentProviderRegistry(dir.path(), false).allowCodexSessionConfig());
+    }
+
     void registryOnboardingPersistencePrivateAndReset() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
