@@ -334,7 +334,8 @@ private slots:
             request["browser_state"] = QJsonObject{{"page", "failure"}, {failure, true}};
             backend.askWithContext(request);
             if (QString(failure) == "wait") {
-                QTRY_VERIFY(readLogLines(log).size() > before);
+                // Launch and prompt receipt are separate events during an RPC handshake.
+                QTRY_COMPARE_WITH_TIMEOUT(readLogLines(log).size(), before + 2, 5000);
                 backend.stop();
             }
             QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
