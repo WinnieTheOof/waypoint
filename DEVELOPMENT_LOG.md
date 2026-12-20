@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-20 — Codex — Research history and provider consistency on `dev/browser-usability-fixes`
+
+- Verified GitHub received `97268b5` and the private Mac checkpoint `4f87001`. `5211178` pins provider and model through synthesis, preserves companion attribution in chats and journal entries, and records interruptions without replaying completed occurrences. `RoutinesPane.qml` filters history by ID and searches companion names. `RoutineScheduler` restores the previous schedule on failed writes.
+- Passed `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint_core`, `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint_tests`, `docker exec waypoint-build env QT_QPA_PLATFORM=offscreen /home/builder/build/waypoint_tests scheduledResearchSavesOneReportAndRestoresState`, then `docker exec waypoint-build cmake --build /home/builder/build --parallel 1` and `docker exec waypoint-build ctest --test-dir /home/builder/build` (11/11, 93.77 s). Fixed a dialog-close binding loop in the log. `docker exec waypoint-build env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /home/builder/build/browser_polish_tests routineSearchAndStatusCombine interruptedRoutinesReconcileTheirOwnJournalEntries` passed without warnings. Inspected sample runs with `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material build/mac-tools/6.11.3/macos/bin/qml build/HistoryFixture.qml`.
+- Next verify history navigation, same-name routines and archived chats on a desktop. The next full build will include the corrected dialog. Live checks remain deferred.
+
 ### 2026-12-20 — Codex — Reuse Operate sessions on `dev/browser-usability-fixes`
 
 - `2bfa073` extends [#15](https://github.com/WinnieTheOof/waypoint/issues/15) to Antigravity, Claude, Codex and Gemini. `OperateSession`, `Backend`, `AgentPane.qml` and `BrowseWorker.qml` scope processes to individual tasks. Private windows keep one-shot requests. The provider dialog offers a per-profile opt-in for Codex versions that cannot ignore local configuration. [Protocol and timing notes](docs/operate-sessions.md).
