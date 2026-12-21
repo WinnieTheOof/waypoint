@@ -49,6 +49,35 @@ Rectangle {
     property int sourceGeneration: 0
     property int sourceTab: -1
     property var conversation: []
+    property bool expandedReplies: false
+    readonly property bool hasLongReplies: conversation.some(turn => turn.role === "assistant" && turn.text.length > 1800)
+    readonly property var displayedTurns: conversation.map(turn =>
+        (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n"
+            + (turn.role === "assistant" && !expandedReplies ? shortReply(turn.text) : turn.text))
+
+    // Use verbatim excerpts and retain links from the omitted middle. The
+    // conversation, clipboard, saved reports and requests still use full text.
+    function shortReply(text) {
+        if (text.length <= 1800)
+            return text
+        let start = text.lastIndexOf("\n", 480)
+        if (start < 220)
+            start = Math.max(360, text.lastIndexOf(" ", 480))
+        let end = text.indexOf("\n", text.length - 680)
+        if (end < 0 || end > text.length - 380)
+            end = text.length - 600
+        const head = text.slice(0, start).trim()
+        const tail = text.slice(end).trim()
+        const links = (text.match(/https?:\/\/[^\s<>\x22\x27]+/gi) || [])
+            .filter(link => !head.includes(link) && !tail.includes(link))
+        return [head, "…", tail].concat(Array.from(new Set(links))).join("\n\n")
+    }
+
+    function saveReadingPosition() {
+        if (shell.privateWindow || !chatId || running || !hasLongReplies || followups.length)
+            return
+        chatHistory.saveReadingPosition(chatId, expandedReplies, transcriptScroll.fraction(), conversation.length)
+    }
     property bool earlierTableExpanded: false
     readonly property var replyTable: conversation[conversation.length - 1]?.table || {}
     readonly property bool latestTurnHasTable: Boolean(replyTable?.rows?.length)
@@ -336,6 +365,8 @@ Rectangle {
             return true
         if (saveCurrent && draftTimer.running)
             persistDraft()
+        if (saveCurrent)
+            saveReadingPosition()
         draftTimer.stop()
         if (!shell.privateWindow && !chatHistory.select(id))
             return false
@@ -351,6 +382,8 @@ Rectangle {
         chatId = id
         chatTitle = entry.title || ""
         conversation = entry.turns || []
+        expandedReplies = Boolean(entry.expandedReplies)
+        transcriptScroll.restore(!run && !followups.length ? entry.readingFraction ?? 1 : 1)
         earlierTableExpanded = false
         phase = run ? "delegated" : "idle"
         mode = run ? "delegate" : "operate"
@@ -396,6 +429,8 @@ Rectangle {
         chatId = ""
         chatTitle = ""
         conversation = []
+        expandedReplies = false
+        transcriptScroll.restore(1)
         earlierTableExpanded = false
         phase = "idle"
         backend.stop()
@@ -1866,13 +1901,28 @@ Rectangle {
             onClicked: pane.shell.reviewAgentMatches()
         }
 
-        Label {
-            visible: Boolean(text)
+        RowLayout {
+            visible: Boolean(chatHeading.text) || expandReplies.visible
             Layout.fillWidth: true
-            text: pane.running ? pane.goal : pane.chatTitle
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            font.weight: Font.Medium
+            Label {
+                id: chatHeading
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: pane.running ? pane.goal : pane.chatTitle
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                font.weight: Font.Medium
+            }
+            ToolButton {
+                id: expandReplies
+                objectName: "expandChatReplies"
+                visible: pane.hasLongReplies && !pane.running
+                text: pane.expandedReplies ? qsTr("Collapse replies") : qsTr("Show full replies")
+                onClicked: {
+                    pane.expandedReplies = !pane.expandedReplies
+                    transcriptScroll.restore(pane.expandedReplies ? 0 : 1)
+                }
+            }
         }
 
         ScrollView {
@@ -1904,8 +1954,7 @@ Rectangle {
                     textFormat: TextEdit.PlainText
                     background: null
                     text: {
-                        const turns = pane.conversation.map(turn =>
-                            (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
+                        const turns = pane.displayedTurns.slice()
                         if (pane.phase === "delegated" && browserTeam) {
                             if (browserTeam.phase === "approval" || browserTeam.phase === "revising") {
                                 turns.push(browserTeam.planText())
@@ -2008,6 +2057,7 @@ Rectangle {
                     spacing: 4
                     visible: !pane.running && Boolean(pane.resultText)
                     ToolButton {
+                        objectName: "copyChatResult"
                         text: qsTr("Copy result")
                         font.pixelSize: 12
                         topPadding: 3
@@ -2517,10 +2567,35 @@ Rectangle {
                     }
                 }
             }
+            property real pendingFraction: -1
+            function fraction() {
+                if (pendingFraction >= 0)
+                    return pendingFraction
+                const range = contentHeight - availableHeight
+                return range > 0 ? Math.max(0, Math.min(1, contentItem.contentY / range)) : 1
+            }
+            function restore(value) {
+                pendingFraction = value
+                settleReading.restart()
+                Qt.callLater(transcriptScroll.scrollToLatestReply)
+            }
+            Timer {
+                id: settleReading
+                interval: 120
+                onTriggered: {
+                    if (transcriptScroll.visible) {
+                        transcriptScroll.scrollToLatestReply()
+                        transcriptScroll.pendingFraction = -1
+                    }
+                }
+            }
+            onVisibleChanged: if (visible && pendingFraction >= 0) settleReading.restart()
             function scrollToLatestReply() {
                 const flickable = transcriptScroll?.contentItem
-                if (flickable)
-                    flickable.contentY = Math.max(0, transcriptScroll.contentHeight - transcriptScroll.availableHeight)
+                if (flickable) {
+                    const target = !pane.running && !pane.followups.length && pendingFraction >= 0 ? pendingFraction : 1
+                    flickable.contentY = target * Math.max(0, transcriptScroll.contentHeight - transcriptScroll.availableHeight)
+                }
             }
             onContentHeightChanged: Qt.callLater(transcriptScroll.scrollToLatestReply)
             onAvailableHeightChanged: {

@@ -8,6 +8,7 @@
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 QString threadKey(const QString &id) {
@@ -231,6 +232,20 @@ QString ChatHistory::saveQueue(const QString &id, const QVariantList &queue, con
     return save(entry) ? entry.value("id").toString() : QString();
 }
 
+bool ChatHistory::saveReadingPosition(const QString &id, bool expanded, double fraction, int turnCount) {
+    if (!enabled || !validId(id) || !std::isfinite(fraction) || turnCount < 1)
+        return false;
+    auto entry = editableChat(id, {});
+    if (entry.value("turns").toList().size() != turnCount)
+        return false;
+    // Reading a reply must not reorder recent conversations or clear unread markers.
+    entry["expandedReplies"] = expanded;
+    entry["readingFraction"] = std::clamp(fraction, 0.0, 1.0);
+    settings.setValue(threadKey(id), entry);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
 QString ChatHistory::appendExchange(const QString &id, const QString &question, const QString &answer,
                                     const QString &draft, const QVariantMap &table) {
     if (question.trimmed().isEmpty() || answer.trimmed().isEmpty())
@@ -247,6 +262,7 @@ QString ChatHistory::appendExchange(const QString &id, const QString &question, 
         reply["table"] = normalized;
     turns.append(reply);
     entry["turns"] = turns;
+    entry.remove("readingFraction");
     entry["draft"] = draft.left(4000);
     return save(entry) ? entry.value("id").toString() : QString();
 }

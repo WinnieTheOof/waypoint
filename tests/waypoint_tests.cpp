@@ -1,4 +1,5 @@
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#include <QClipboard>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -1925,6 +1926,42 @@ private slots:
             QTRY_VERIFY(prompt->hasActiveFocus());
             QCOMPARE(prompt->property("text").toString(), QString("What did Alpha cost?"));
             QVERIFY(!window->property("companionRunning").toBool());
+            const auto answer = QString("Opening paragraph.\n\n") + QString("More detail about design. ").repeated(75)
+                + "\nPrivate middle marker\nhttps://example.org/evidence\n"
+                + QString("Other evidence. ").repeated(120) + "\n\nClosing recommendation.";
+            const auto longChat = chatHistory.appendExchange({}, "Review the design", answer);
+            QVERIFY(!longChat.isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(longChat))));
+            auto *expand = item(window->contentItem(), "expandChatReplies");
+            auto *transcript = item(window->contentItem(), "chatTranscript");
+            auto *copy = item(window->contentItem(), "copyChatResult");
+            auto *scroll = item(window->contentItem(), "companionBodyScroll");
+            QVERIFY(expand && transcript && copy && scroll);
+            QTRY_VERIFY(expand->isVisible());
+            const auto compactText = transcript->property("text").toString();
+            QVERIFY(compactText.contains("Opening paragraph.") && compactText.contains("Closing recommendation."));
+            QVERIFY(compactText.contains("https://example.org/evidence"));
+            QVERIFY(!compactText.contains("Private middle marker"));
+            QVERIFY(QMetaObject::invokeMethod(copy, "click"));
+            QCOMPARE(QGuiApplication::clipboard()->text(), answer);
+            expand->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_VERIFY(transcript->property("text").toString().contains(answer));
+            auto *flick = scroll->property("contentItem").value<QQuickItem *>();
+            QVERIFY(flick);
+            QTRY_VERIFY(scroll->property("pendingFraction").toReal() < 0);
+            QTRY_VERIFY(flick->property("contentHeight").toReal() - flick->height() > 350);
+            flick->setProperty("contentY", 310);
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(savedChat))));
+            QVERIFY(chatHistory.chat(longChat).value("expandedReplies").toBool());
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(longChat))));
+            QTRY_VERIFY(scroll->property("pendingFraction").toReal() < 0);
+            QTRY_VERIFY(qAbs(flick->property("contentY").toReal() - 310) < 10);
+            QVERIFY(transcript->property("text").toString().contains(answer));
+            QVERIFY(QMetaObject::invokeMethod(expand, "click"));
+            QCOMPARE(transcript->property("text").toString(), compactText);
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(savedChat))));
+            QVERIFY(chatHistory.remove(longChat));
             window->resize(originalSize);
         }
         QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);

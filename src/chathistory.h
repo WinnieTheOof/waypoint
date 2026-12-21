@@ -25,6 +25,7 @@ public:
     Q_INVOKABLE bool select(const QString &id);
     Q_INVOKABLE QString createChat();
     Q_INVOKABLE QString saveDraft(const QString &id, const QString &draft);
+    Q_INVOKABLE bool saveReadingPosition(const QString &id, bool expanded, double fraction, int turnCount);
     Q_INVOKABLE QString saveQueue(const QString &id, const QVariantList &queue, const QString &draft);
     Q_INVOKABLE QString appendExchange(const QString &id, const QString &question, const QString &answer,
                                        const QString &draft = {}, const QVariantMap &table = {});

@@ -26,6 +26,31 @@ class ChatKnowledgeTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void readingProgressDoesNotResortOrReviveChats() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("chats.ini");
+        QString id;
+        {
+            ChatHistory chats(path, true);
+            id = chats.appendExchange({}, "Question", "Reply");
+            const auto updated = chats.chat(id).value("updated");
+            QVERIFY(!chats.saveReadingPosition(id, true, 0.6, 1));
+            QVERIFY(!chats.saveReadingPosition(id, true, qQNaN(), 2));
+            QVERIFY(chats.saveReadingPosition(id, true, 0.6, 2));
+            QCOMPARE(chats.chat(id).value("updated"), updated);
+        }
+        ChatHistory restored(path, true);
+        ChatHistory off(path, false);
+        QVERIFY(!off.saveReadingPosition(id, false, 0.2, 2));
+        QCOMPARE(restored.chat(id).value("readingFraction").toDouble(), 0.6);
+        QVERIFY(restored.chat(id).value("expandedReplies").toBool());
+        QCOMPARE(restored.appendExchange(id, "More", "Another reply"), id);
+        QVERIFY(!restored.chat(id).contains("readingFraction"));
+        QVERIFY(restored.remove(id));
+        QVERIFY(!restored.saveReadingPosition(id, false, 0.4, 4));
+        QVERIFY(restored.chat(id).isEmpty());
+    }
+
     void chatHistoryFiltersMarkersUnreadAndBackwardCompatibility() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

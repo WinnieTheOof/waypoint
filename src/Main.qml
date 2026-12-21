@@ -1340,6 +1340,7 @@ ApplicationWindow {
             workspace.finishSession()
         }
         companion.persistDraft()
+        companion.saveReadingPosition()
         companion.cancel()
         delegatedRuns.pauseAll()
         meetings.cancelWork()
