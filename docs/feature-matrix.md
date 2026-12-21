@@ -8,7 +8,7 @@ The [workspace continuity roadmap](workspace-roadmap.md) compares memory, routin
 
 Waypoint is now a standalone Linux app that embeds Chromium through Qt WebEngine. The older extension descriptions below record the prior prototype and research decisions. This table describes the native application.
 
-The [macOS roadmap](macos-roadmap.md) tracks the proposed port and its release checks. The implementation status below applies to Linux. No macOS build has been verified.
+The [December 21 workspace comparison](workspace-comparison.md) covers the shared sidebar, dashboard draft, meeting search and starter skills, with Linux launch instructions. The table below tracks Linux. An Apple silicon preview passed local launch and rendering checks. See the [macOS roadmap](macos-roadmap.md) for the port's scope.
 
 | Surface | Native status |
 | --- | --- |

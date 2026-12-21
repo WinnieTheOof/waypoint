@@ -12,6 +12,13 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-21 · Codex · Shared workspace on `dev/browser-usability-fixes`
+
+- `37252d6` ports the sidebar, Chat/Web draft, meeting search, starter skills and compact layout from the [Strawberry walkthrough](docs/workspace-comparison.md). Kept Linux provider switching, queue checks, crash recovery and audio device selection. `da323bb` adds the opt-in synthetic Operate test. No live providers were requested during this port.
+- Configured with `docker exec waypoint-build cmake -S /src -B /home/builder/build -G Ninja`. GCC ran out of memory compiling the large window test on the 2 GB builder at both `docker exec waypoint-build cmake --build /home/builder/build --parallel 2` and `docker exec waypoint-build cmake --build /home/builder/build --parallel 1`. After `d95bcf7`, repeated configuration and the serial build passed. Only `tests/waypoint_tests.cpp` uses `-O0` for GCC Release. The app and core retain `-O3`.
+- `docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-failure` passed 11/11 suites in 100.52 seconds, including the offscreen window test. The PDF test skipped because Poppler was unavailable. Five live provider checks remained off. The container could not initialize an OpenGL context.
+- Next, check the drawer, keyboard focus and fractional scaling on a Linux desktop using the [launch instructions](docs/workspace-comparison.md#try-it-on-linux).
+
 ### 2026-12-20 — Codex — Visible page sharing on `dev/browser-usability-fixes`
 
 - `e76831c` adds `PageContextControl.qml` and updates `Main.qml` and `AgentPane.qml`. Split pages have separate titles. Clearing the selection drops tab identity, address and excerpts from new requests, including Delegate. Explicit Operate still has an active target. Queued and attached sources keep their own context.
