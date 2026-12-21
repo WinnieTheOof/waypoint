@@ -10,6 +10,7 @@ ColumnLayout {
     property var pendingRemoval: null
     property var editing: null
     readonly property var intervals: [0, 60, 1440, 10080]
+    readonly property var frequencies: [qsTr("Once"), qsTr("Every hour"), qsTr("Every 24 hours"), qsTr("Every week")]
 
     function openHistory(id) {
         if (privateWindow || !id || !routineScheduler.routines.some(row => row.id === id))
@@ -46,15 +47,14 @@ ColumnLayout {
         addRoutine.open()
     }
 
-    function openDraft(question) {
-        if (privateWindow || !shell.requireProvider())
+    function openDraft(question, name = "", minutes = 0) {
+        if (privateWindow)
             return
-        const title = question.trim().split("\n")[0]
         editing = null
         keepTime.checked = false
         delayField.value = 5
-        interval.currentIndex = 0
-        nameField.text = title.slice(0, 100)
+        interval.currentIndex = Math.max(0, intervals.indexOf(minutes))
+        nameField.text = name || question.trim().split("\n")[0].slice(0, 100)
         questionField.text = question.trim()
         scheduleMessage.text = ""
         addRoutine.open()
@@ -81,6 +81,7 @@ ColumnLayout {
             Layout.fillWidth: true
         }
         Button {
+            objectName: "newRoutine"
             visible: !pane.privateWindow
             text: qsTr("New routine")
             onClicked: pane.openDraft("")
@@ -129,9 +130,97 @@ ColumnLayout {
         }
     }
 
+    component Example: ItemDelegate {
+        id: example
+        required property int minutes
+        required property string question
+        readonly property string frequency: pane.frequencies[pane.intervals.indexOf(minutes)]
+        readonly property color accent: pane.shell.profileAccent || palette.highlight
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        padding: 14
+        Accessible.name: text + " · " + frequency
+        Accessible.description: question
+        background: Rectangle {
+            radius: 12
+            color: Qt.alpha(exampleTitle.color, example.down ? 0.14 : example.hovered ? 0.09 : 0.05)
+            border.color: example.visualFocus ? example.accent : Qt.alpha(exampleTitle.color, 0.16)
+        }
+        contentItem: ColumnLayout {
+            spacing: 5
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    id: exampleTitle
+                    Layout.fillWidth: true
+                    text: example.text
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    text: example.frequency
+                    font.pixelSize: 12
+                    opacity: 0.8
+                }
+                Label { text: "›"; font.pixelSize: 20; color: example.accent }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: example.question
+                opacity: 0.78
+                wrapMode: Text.Wrap
+            }
+        }
+        onClicked: pane.openDraft(question, text, minutes)
+    }
+
+    ScrollView {
+        id: examples
+        objectName: "routineExamples"
+        visible: !pane.privateWindow && !routineScheduler.routines.length
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        contentWidth: availableWidth
+        clip: true
+        ColumnLayout {
+            width: examples.availableWidth
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Start with an example")
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Edit the question and timing before scheduling. Each run uses your AI provider.")
+                wrapMode: Text.Wrap
+            }
+            Example {
+                objectName: "browserUpdatesExample"
+                text: qsTr("Browser updates")
+                minutes: 10080
+                question: qsTr("Summarize changes in Firefox and Chromium from the past week. Link to release notes and flag changes that affect Linux users.")
+            }
+            Example {
+                objectName: "scienceBriefingExample"
+                text: qsTr("Science briefing")
+                minutes: 1440
+                question: qsTr("Find three science stories from the past 24 hours. Explain each finding in one sentence and link to the original research.")
+            }
+            Example {
+                objectName: "notesComparisonExample"
+                text: qsTr("Compare note-taking apps")
+                minutes: 0
+                question: qsTr("Compare three open-source note-taking apps for Linux. Check offline editing, Markdown export and sync options against their documentation.")
+            }
+        }
+    }
+
     ListView {
         id: list
         objectName: "routineResults"
+        visible: !pane.privateWindow && routineScheduler.routines.length > 0
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
@@ -234,13 +323,12 @@ ColumnLayout {
         }
         ColumnLayout {
             anchors.centerIn: parent
-            visible: list.count === 0 && !pane.privateWindow
+            visible: list.count === 0
             Label {
-                text: routineScheduler.routines.length ? qsTr("No matching routines.") : qsTr("No routines scheduled.")
+                text: qsTr("No matching routines.")
             }
             Button {
                 Layout.alignment: Qt.AlignHCenter
-                visible: routineScheduler.routines.length > 0
                 text: qsTr("Clear filters")
                 onClicked: {
                     search.clear()
@@ -408,11 +496,13 @@ ColumnLayout {
                 objectName: "saveRoutine"
                 DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 highlighted: true
-                text: pane.editing ? qsTr("Save changes") : qsTr("Schedule")
-                enabled: Boolean(nameField.text.trim() && questionField.text.trim())
+                text: pane.editing ? qsTr("Save changes") : pane.shell.setupDeferred ? qsTr("Set up AI") : qsTr("Schedule")
+                enabled: !pane.privateWindow && Boolean(nameField.text.trim() && questionField.text.trim())
                 onClicked: {
                     const minutes = pane.intervals[interval.currentIndex]
                     const row = pane.editing
+                    if (!row && !pane.shell.requireProvider())
+                        return
                     const saved = row
                         ? routineScheduler.edit(row.id, nameField.text, questionField.text, row.next,
                                                 addRoutine.nextTime, minutes)
@@ -491,9 +581,10 @@ ColumnLayout {
                 }
                 ComboBox {
                     id: interval
+                    objectName: "routineInterval"
                     visible: addRoutine.nextTime > 0
                     Layout.fillWidth: true
-                    model: [qsTr("Once"), qsTr("Every hour"), qsTr("Every 24 hours"), qsTr("Every week")]
+                    model: pane.frequencies
                 }
                 Label {
                     objectName: "nextRoutineTime"

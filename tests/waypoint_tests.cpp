@@ -1496,6 +1496,29 @@ private slots:
             QTRY_VERIFY(!picker->property("visible").toBool());
             QVERIFY(agentProviders.setupDeferred());
             QVERIFY(!window->property("companionVisible").toBool());
+            // Browsing examples and editing a draft needs no CLI. Setup must leave it unscheduled.
+            QVERIFY(QMetaObject::invokeMethod(window, "openDashboardLibrary",
+                Q_ARG(QVariant, QVariant("routines")), Q_ARG(QVariant, QVariant())));
+            auto *example = item(window->contentItem(), "browserUpdatesExample");
+            auto *editor = window->findChild<QObject *>("routineEditor");
+            QVERIFY(example && example->isVisible() && editor);
+            QVERIFY(QMetaObject::invokeMethod(example, "click"));
+            QTRY_VERIFY(editor->property("opened").toBool());
+            QVERIFY(!picker->property("visible").toBool());
+            auto *question = item(window->contentItem(), "routineQuestion");
+            auto *schedule = item(window->contentItem(), "saveRoutine");
+            QVERIFY(question && schedule);
+            question->setProperty("text", "My unscheduled question");
+            QVERIFY(QMetaObject::invokeMethod(schedule, "click"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            QVERIFY(QMetaObject::invokeMethod(skip, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QVERIFY(editor->property("opened").toBool());
+            QCOMPARE(question->property("text").toString(), QString("My unscheduled question"));
+            QVERIFY(QMetaObject::invokeMethod(editor, "reject"));
+            QTRY_VERIFY(!editor->property("visible").toBool());
+            QVERIFY(routines.routines().isEmpty());
+            window->setProperty("libraryVisible", false);
             QVERIFY(QMetaObject::invokeMethod(window, "toggleCompanion"));
             auto *draft = item(window->contentItem(), "prompt");
             auto *send = item(window->contentItem(), "sendCompanionMessage");
@@ -1703,6 +1726,7 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(routinesButton, "click"));
             QTRY_VERIFY(!drawer->property("visible").toBool());
             QCOMPARE(window->property("libraryMode").toString(), QString("routines"));
+            capture("routines");
             QVERIFY(QMetaObject::invokeMethod(window, "openSkills", Q_ARG(QVariant, QVariant())));
             auto *skills = item(window->contentItem(), "skillList");
             QTRY_VERIFY(skills && skills->isVisible() && skills->property("count").toInt() > 0);

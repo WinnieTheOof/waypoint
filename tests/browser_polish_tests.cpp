@@ -257,6 +257,78 @@ private slots:
         }
     }
 
+    void routineExamplesAreDraftsUntilScheduled() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        const auto path = dir.filePath("routines.ini");
+        RoutineScheduler routines(store, path, true);
+        QQmlEngine engine;
+        QQuickWindow window;
+        window.resize(720, 500);
+        engine.rootContext()->setContextProperty("routineScheduler", &routines);
+        engine.rootContext()->setContextProperty("workspace", &store);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/RoutinesPane.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        auto shell = engine.evaluate("({ setupDeferred: false, requireProvider: () => true })");
+        const QScopedPointer<QObject> pane(component.createWithInitialProperties({
+            {"privateWindow", false}, {"shell", QVariant::fromValue(shell)}
+        }));
+        QVERIFY2(pane, qPrintable(component.errorString()));
+        auto *root = qobject_cast<QQuickItem *>(pane.data());
+        QVERIFY(root);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(340, 420));
+        window.show();
+        auto *examples = root->findChild<QQuickItem *>("routineExamples");
+        auto *editor = root->findChild<QObject *>("routineEditor");
+        QVERIFY(examples && examples->isVisible() && editor);
+        auto *form = editor->property("contentItem").value<QQuickItem *>();
+        auto *footer = editor->property("footer").value<QQuickItem *>();
+        QVERIFY(form && footer);
+        auto *name = form->findChild<QObject *>("routineName");
+        auto *question = form->findChild<QObject *>("routineQuestion");
+        auto *interval = form->findChild<QObject *>("routineInterval");
+        auto *save = footer->findChild<QObject *>("saveRoutine");
+        QVERIFY(name && question && interval && save);
+
+        const QList<QPair<QString, int>> presets{
+            {"notesComparisonExample", 0}, {"scienceBriefingExample", 1440}, {"browserUpdatesExample", 10080}
+        };
+        for (const auto &[id, minutes] : presets) {
+            auto *example = examples->findChild<QQuickItem *>(id);
+            QVERIFY(example);
+            QCOMPARE(example->property("minutes").toInt(), minutes);
+            QVERIFY(QMetaObject::invokeMethod(example, "click"));
+            QTRY_VERIFY(editor->property("opened").toBool());
+            QCOMPARE(name->property("text"), example->property("text"));
+            QCOMPARE(question->property("text"), example->property("question"));
+            QCOMPARE(interval->property("currentText"), example->property("frequency"));
+            QVERIFY(routines.routines().isEmpty());
+            if (minutes == 10080)
+                break;
+            QVERIFY(QMetaObject::invokeMethod(editor, "reject"));
+            QTRY_VERIFY(!editor->property("visible").toBool());
+            QVERIFY(routines.routines().isEmpty());
+        }
+        name->setProperty("text", "Weekly browser check");
+        question->setProperty("text", "What changed this week?");
+        QVERIFY(QMetaObject::invokeMethod(save, "click"));
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        QVERIFY(!examples->isVisible());
+        QCOMPARE(routines.routines().size(), 1);
+        const auto saved = routines.routines().first().toMap();
+        QCOMPARE(saved.value("name").toString(), QString("Weekly browser check"));
+        QCOMPARE(saved.value("question").toString(), QString("What changed this week?"));
+        QCOMPARE(saved.value("interval").toInt(), 10080);
+        QVERIFY(saved.value("next").toLongLong() > QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(!routines.running() && store.runs().isEmpty());
+        routines.remove(saved.value("id").toString());
+        QTRY_VERIFY(examples->isVisible());
+        root->setProperty("privateWindow", true);
+        QVERIFY(!examples->isVisible());
+    }
+
     void routineSearchAndStatusCombine() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -303,6 +375,8 @@ private slots:
         }
         search->setProperty("text", "Weekly");
         QCOMPARE(results->property("count").toInt(), 0);
+        auto *examples = pane->findChild<QQuickItem *>("routineExamples");
+        QVERIFY(examples && !examples->isVisible());
         filter->setProperty("currentIndex", 2);
         QCOMPARE(results->property("count").toInt(), 1);
 
