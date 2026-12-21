@@ -1666,10 +1666,19 @@ private slots:
         QVERIFY(address);
         {
             const QSize originalSize = window->size();
-            const auto capture = [&](const QString &name) {
+            const auto capture = [&](const QString &name, QQuickItem *accentButton = nullptr) {
                 const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR");
-                if (!folder.isEmpty())
-                    QVERIFY(window->grabWindow().save(QDir(folder).filePath(name + ".png")));
+                if (folder.isEmpty())
+                    return;
+                const auto shot = window->grabWindow();
+                QVERIFY(shot.save(QDir(folder).filePath(name + ".png")));
+                if (accentButton) {
+                    // Sample the rendered fill inside the left padding, clear of text and corners.
+                    const auto point = accentButton->mapToScene(QPointF(8, accentButton->height() / 2));
+                    const auto pixel = (point * shot.devicePixelRatio()).toPoint();
+                    QVERIFY(shot.valid(pixel));
+                    QCOMPARE(shot.pixelColor(pixel).rgb(), theme.accent().rgb());
+                }
             };
             auto *toggle = item(window->contentItem(), "toggleActivitySidebar");
             auto *send = item(window->contentItem(), "sendCompanionMessage");
@@ -1709,7 +1718,7 @@ private slots:
             QTRY_VERIFY(draft->isVisible());
             QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
             QTest::qWait(180);
-            capture("workspace");
+            capture("workspace", edit);
             draft->forceActiveFocus();
             QTest::keyClick(window, Qt::Key_End);
             QTest::keyClick(window, Qt::Key_X);
@@ -1719,6 +1728,11 @@ private slots:
             QVERIFY(webMode && chatMode);
             QVERIFY(QMetaObject::invokeMethod(webMode, "click"));
             QTRY_VERIFY(!draft->isVisible());
+            QVERIFY(!edit->isEnabled());
+            auto *search = item(window->contentItem(), "dashboardSearch");
+            QVERIFY(search && search->hasActiveFocus());
+            search->setProperty("text", "sample search");
+            QTRY_VERIFY(edit->isEnabled());
             QVERIFY(QMetaObject::invokeMethod(chatMode, "click"));
             QTRY_VERIFY(draft->hasActiveFocus());
             QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?x"));

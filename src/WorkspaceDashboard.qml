@@ -227,11 +227,21 @@ ScrollView {
                     }
                     Item { Layout.fillWidth: true }
                     Button {
+                        id: composerAction
                         objectName: "reviewDashboardDraft"
-                        highlighted: true
+                        // The Material elevation effect may disappear on the software renderer.
+                        background: Rectangle {
+                            implicitWidth: 96
+                            implicitHeight: 40
+                            radius: height / 2
+                            color: composerAction.enabled ? theme.accent : dashboard.shell.edge
+                            border.color: theme.accentForeground
+                            border.width: composerAction.visualFocus || composerAction.down ? 2
+                                : composerAction.hovered && composerAction.enabled ? 1 : 0
+                        }
                         contentItem: Label {
-                            text: parent.text
-                            color: parent.enabled ? theme.accentForeground : dashboard.secondaryText
+                            text: composerAction.text
+                            color: composerAction.enabled ? theme.accentForeground : dashboard.secondaryText
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             font.weight: Font.DemiBold
