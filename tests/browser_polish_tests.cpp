@@ -257,6 +257,45 @@ private slots:
         }
     }
 
+    void transcriptSearchStaysLocalAndDropsStaleMatches() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        const auto data = dir.filePath("meetings");
+        const auto first = QString(32, 'a');
+        const auto second = QString(32, 'b');
+        const auto voice = QString(32, 'c');
+        QVariantList rows;
+        for (const auto &id : {first, second, voice}) {
+            const auto folder = QDir(data).filePath(id);
+            QVERIFY(QDir().mkpath(folder));
+            QFile text(QDir(folder).filePath("transcript.txt"));
+            QVERIFY(text.open(QIODevice::WriteOnly));
+            QVERIFY(text.write(id == second ? "Only second" : "Sällsynt") > 0);
+            rows.append(QVariantMap{{"id", id}, {"dictation", id == voice}, {"state", "transcribed"}});
+        }
+        QSettings seed(data + "/meetings.ini", QSettings::IniFormat);
+        seed.setValue("records", rows);
+        seed.sync();
+        Meetings off(store, data, false);
+        off.searchTranscripts("second");
+        QVERIFY(!off.searchingTranscripts() && off.transcriptMatches().isEmpty());
+        Meetings meetings(store, data, true);
+        meetings.searchTranscripts("second");
+        meetings.searchTranscripts(" SÄLLSYNT ");
+        QTRY_COMPARE(meetings.transcriptMatches(), QStringList{first});
+        meetings.searchTranscripts("second");
+        QVERIFY(meetings.transcriptMatches().isEmpty());
+        QTRY_COMPARE(meetings.transcriptMatches(), QStringList{second});
+        meetings.remove(second);
+        QTRY_VERIFY(!meetings.searchingTranscripts());
+        QVERIFY(meetings.transcriptMatches().isEmpty());
+        meetings.searchTranscripts("Sällsynt");
+        meetings.reset();
+        QVERIFY(!meetings.searchingTranscripts());
+        QVERIFY(meetings.transcriptMatches().isEmpty());
+    }
+
     void eventAgentsReviewOnlyNewMatchesInThisProfile() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

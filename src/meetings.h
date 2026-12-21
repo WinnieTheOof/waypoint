@@ -2,6 +2,7 @@
 
 #include "backend.h"
 #include <QElapsedTimer>
+#include <QFutureWatcher>
 #include <QProcess>
 #include <QSettings>
 #include <QTimer>
@@ -15,6 +16,8 @@ class Meetings : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
     Q_PROPERTY(QVariantList tasks READ tasks NOTIFY changed)
+    Q_PROPERTY(QStringList transcriptMatches READ transcriptMatches NOTIFY transcriptSearchChanged)
+    Q_PROPERTY(bool searchingTranscripts READ searchingTranscripts NOTIFY transcriptSearchChanged)
     Q_PROPERTY(bool autoTranscribe READ autoTranscribe WRITE setAutoTranscribe NOTIFY changed)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY changed)
     Q_PROPERTY(QString state READ state NOTIFY changed)
@@ -56,6 +59,9 @@ public:
     Q_INVOKABLE void recover(const QString &id);
     Q_INVOKABLE void transcribe(const QString &id, const QString &language, const QString &terms);
     Q_INVOKABLE QString transcript(const QString &id) const;
+    Q_INVOKABLE void searchTranscripts(const QString &query);
+    QStringList transcriptMatches() const { return matchedIds; }
+    bool searchingTranscripts() const { return searchDelay.isActive() || search.isRunning(); }
     Q_INVOKABLE void play(const QString &id) const;
     Q_INVOKABLE void summarize(const QString &id);
     Q_INVOKABLE void cancelWork();
@@ -64,6 +70,7 @@ public:
 
 signals:
     void changed();
+    void transcriptSearchChanged();
     void elapsedChanged();
     void dictated(const QString &words);
     void firstTranscript(const QString &id, const QString &title, const QString &text);
@@ -83,6 +90,12 @@ private:
     QElapsedTimer segmentClock;
     QVariantList records;
     QVariantList followUps;
+    QTimer searchDelay;
+    QFutureWatcher<QStringList> search;
+    QString searchQuery;
+    QStringList matchedIds;
+    void refreshSearch();
+    void scanTranscripts();
     void saveTranscriptDetails(const QString &text);
     QVariantList audioDevices;
     QString selected;

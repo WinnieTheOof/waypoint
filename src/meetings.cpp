@@ -9,9 +9,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QPromise>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QUuid>
 #include <utility>
 #include <algorithm>
@@ -31,11 +33,28 @@ bool hasAudio(const QString &path) {
     // All Waypoint recordings are PCM wave files. A header alone is not a recording.
     return QFileInfo(path).size() > 128;
 }
+
+QString readTranscript(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink() || QFileInfo(info.absolutePath()).isSymLink())
+        return {};
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(2000000)) : QString();
+}
 }
 
 Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObject *parent)
     : QObject(parent), workspace(store), root(directory),
       settings(QDir(directory).filePath("meetings.ini"), QSettings::IniFormat), enabled(active) {
+    searchDelay.setSingleShot(true);
+    searchDelay.setInterval(200);
+    connect(&searchDelay, &QTimer::timeout, this, &Meetings::scanTranscripts);
+    connect(&search, &QFutureWatcher<QStringList>::finished, this, [this] {
+        if (search.isCanceled())
+            return;
+        matchedIds = search.result();
+        emit transcriptSearchChanged();
+    });
     clock.setInterval(1000);
     stopTimeout.setSingleShot(true);
     stopTimeout.setInterval(4500);
@@ -249,6 +268,8 @@ void Meetings::saveTranscriptDetails(const QString &text) {
     }
     records[index] = row;
     saveRecords();
+    if (!searchQuery.isEmpty())
+        refreshSearch();
     if (first && !row.value("dictation").toBool() && settings.status() == QSettings::NoError)
         emit firstTranscript(row.value("id").toString(), row.value("title").toString(), text);
 }
@@ -599,10 +620,55 @@ void Meetings::transcribe(const QString &id, const QString &language, const QStr
 }
 
 QString Meetings::transcript(const QString &id) const {
-    if (indexOf(id) < 0)
+    if (!enabled || indexOf(id) < 0 || !QRegularExpression("^[a-zA-Z0-9_-]+$").match(id).hasMatch())
         return {};
-    QFile file(QDir(directoryFor(id)).filePath("transcript.txt"));
-    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(2000000)) : QString();
+    return readTranscript(QDir(directoryFor(id)).filePath("transcript.txt"));
+}
+
+void Meetings::searchTranscripts(const QString &query) {
+    const auto next = enabled ? query.trimmed() : QString();
+    if (next == searchQuery)
+        return;
+    searchQuery = next;
+    refreshSearch();
+}
+
+void Meetings::refreshSearch() {
+    searchDelay.stop();
+    search.cancel();
+    search.setFuture({});
+    matchedIds.clear();
+    if (!searchQuery.isEmpty() && !records.isEmpty())
+        searchDelay.start();
+    emit transcriptSearchChanged();
+}
+
+void Meetings::scanTranscripts() {
+    QList<QPair<QString, QString>> files;
+    static const QRegularExpression validId("^[a-zA-Z0-9_-]+$");
+    for (const auto &value : std::as_const(records)) {
+        const auto row = value.toMap();
+        const auto id = row.value("id").toString();
+        if (row.value("state") == "transcribed" && !row.value("dictation").toBool() && validId.match(id).hasMatch())
+            files.append({id, QDir(directoryFor(id)).filePath("transcript.txt")});
+    }
+
+    // The worker never touches the profile object. Read one file at a time and
+    // return IDs only, so changing a query or closing the pane drops old results.
+    QPromise<QStringList> promise;
+    promise.start();
+    search.setFuture(promise.future());
+    QThreadPool::globalInstance()->start([files, query = searchQuery, promise = std::move(promise)]() mutable {
+        QStringList results;
+        for (const auto &[id, path] : files) {
+            if (promise.isCanceled())
+                break;
+            if (readTranscript(path).contains(query, Qt::CaseInsensitive))
+                results.append(id);
+        }
+        promise.addResult(std::move(results));
+        promise.finish();
+    });
 }
 
 void Meetings::play(const QString &id) const {
@@ -710,6 +776,8 @@ void Meetings::remove(const QString &id) {
         dictationId.clear();
     workspace.removeMeetingReport(id);
     saveRecords();
+    if (!searchQuery.isEmpty())
+        refreshSearch();
     setPhase("idle", tr("Meeting removed."));
 }
 
@@ -724,6 +792,7 @@ void Meetings::reset() {
     summaryBackend.stop();
     records.clear();
     followUps.clear();
+    searchTranscripts({});
     selected.clear();
     parts.clear();
     partFile.clear();

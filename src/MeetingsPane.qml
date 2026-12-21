@@ -9,7 +9,7 @@ ColumnLayout {
     property string selectedId: ""
     readonly property var listedMeetings: {
         const query = meetingSearch.text.trim().toLowerCase()
-        return query ? meetings.entries.filter(entry =>
+        return query ? meetings.entries.filter(entry => meetings.transcriptMatches.includes(entry.id) ||
             [entry.title, entry.summary, ...(entry.keyPoints || [])].some(value =>
                 String(value || "").toLowerCase().includes(query))) : meetings.entries
     }
@@ -19,7 +19,26 @@ ColumnLayout {
 
     spacing: 9
 
-    function showEntry(id) {
+    onVisibleChanged: meetings.searchTranscripts(visible ? meetingSearch.text : "")
+
+    function selectPassage(id, phrase) {
+        if (!phrase || record?.id !== id)
+            return
+        const start = transcriptText.toLowerCase().indexOf(phrase.toLowerCase())
+        if (start < 0)
+            return
+        detailMode.currentIndex = 0
+        Qt.callLater(() => {
+            if (pane.record?.id !== id || detailMode.currentIndex !== 0)
+                return
+            detail.select(start, start + phrase.length)
+            const y = detail.positionToRectangle(start).y
+            const viewport = detailScroll.contentItem
+            viewport.contentY = Math.max(0, Math.min(y - viewport.height / 3, viewport.contentHeight - viewport.height))
+        })
+    }
+
+    function showEntry(id, phrase = "") {
         const index = meetings.entries.findIndex(entry => entry.id === id)
         if (index < 0)
             return
@@ -27,6 +46,7 @@ ColumnLayout {
         selectedId = id
         detailMode.currentIndex = record?.summary ? 1 : 0
         meetingList.positionViewAtIndex(index, ListView.Contain)
+        selectPassage(id, phrase)
     }
 
     function openSpeechSettings() {
@@ -123,7 +143,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         visible: !shell.privateWindow && meetings.entries.length > 0
-        placeholderText: qsTr("Search meeting titles, notes and key points")
+        placeholderText: qsTr("Search meetings, notes and transcripts")
+        onTextChanged: if (pane.visible) meetings.searchTranscripts(text)
         selectByMouse: true
         Keys.onEscapePressed: clear()
     }
@@ -138,10 +159,15 @@ ColumnLayout {
         model: pane.listedMeetings
         delegate: ItemDelegate {
             required property var modelData
+            objectName: "meetingResult-" + modelData.id
             width: meetingList.width
             highlighted: modelData.id === pane.selectedId
             text: qsTr("%1 · %2").arg(modelData.title).arg(pane.meetingState(modelData.state))
-            onClicked: { pane.selectedId = modelData.id; detailMode.currentIndex = 0 }
+            onClicked: {
+                pane.selectedId = modelData.id
+                detailMode.currentIndex = 0
+                pane.selectPassage(modelData.id, meetingSearch.text.trim())
+            }
         }
         Label {
             anchors.centerIn: parent
@@ -149,7 +175,8 @@ ColumnLayout {
             width: parent.width
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
-            text: meetings.entries.length ? qsTr("No matching meetings.") : qsTr("Record a meeting or import existing audio.")
+            text: meetings.searchingTranscripts ? qsTr("Searching transcripts…")
+                : meetings.entries.length ? qsTr("No matching meetings.") : qsTr("Record a meeting or import existing audio.")
         }
     }
 
@@ -214,15 +241,18 @@ ColumnLayout {
         TabButton { text: qsTr("Notes"); enabled: Boolean(pane.record?.summary) }
     }
     ScrollView {
+        id: detailScroll
         visible: Boolean(pane.record)
         Layout.fillWidth: true
         Layout.fillHeight: true
         contentWidth: availableWidth
         clip: true
         TextArea {
+            id: detail
             objectName: "meetingDetailText"
             readOnly: true
             selectByMouse: true
+            persistentSelection: true
             textFormat: TextEdit.PlainText
             wrapMode: TextEdit.Wrap
             text: detailMode.currentIndex === 1 && pane.record?.summary ? pane.record.summary : pane.transcriptText

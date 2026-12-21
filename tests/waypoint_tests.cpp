@@ -1444,6 +1444,9 @@ private slots:
                 {"id", "task1"}, {"text", "Alex will test the workspace."}, {"meetingId", "sample"}, {"done", false}
             }});
         }
+        QVERIFY(QDir().mkpath(dir.filePath("meetings/sample")));
+        QVERIFY(write(dir.filePath("meetings/sample/transcript.txt"),
+                      "We discussed the cobalt prototype. Alex will test the workspace."));
         Meetings meetings(workspace, dir.filePath("meetings"), true);
         routines.watchMeetings(meetings);
         meetings.setProviderRegistry(&agentProviders);
@@ -1721,6 +1724,14 @@ private slots:
             meetingSearch->setProperty("text", QString::fromLatin1(query));
             QTRY_COMPARE(meetingList->property("count").toInt(), 1);
         }
+        meetingSearch->setProperty("text", "COBALT");
+        QTRY_COMPARE(meetingList->property("count").toInt(), 1);
+        QTRY_VERIFY(item(window->contentItem(), "meetingResult-sample"));
+        QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "meetingResult-sample"), "click"));
+        QTRY_COMPARE(detailText->property("selectedText").toString(), QString("cobalt"));
+        QVERIFY(QMetaObject::invokeMethod(window, "openAgentSource", Q_ARG(QVariant, QVariant("sample")),
+                                          Q_ARG(QVariant, QVariant("Alex will test the workspace."))));
+        QTRY_COMPARE(detailText->property("selectedText").toString(), QString("Alex will test the workspace."));
         meetingSearch->setProperty("text", "unmatched term");
         QTRY_COMPARE(meetingList->property("count").toInt(), 0);
         QVERIFY(!detailText->isVisible());

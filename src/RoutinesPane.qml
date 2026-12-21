@@ -390,9 +390,18 @@ ColumnLayout {
                         onClicked: routineScheduler.dismiss(row.modelData.id)
                     }
                     ToolButton {
-                        visible: Boolean(row.modelData.pendingId) && row.modelData.trigger === "meeting"
+                        visible: Boolean(row.modelData.pendingId) && row.modelData.trigger !== "task"
                         text: qsTr("View meeting")
-                        onClicked: pane.shell.openDashboardMeeting(row.modelData.pendingId)
+                        onClicked: {
+                            const rule = row.modelData
+                            if (rule.trigger === "followUp") {
+                                const task = meetings.tasks.find(item => item.id === rule.pendingId)
+                                if (task)
+                                    pane.shell.openAgentSource(task.meetingId, task.text)
+                            } else {
+                                pane.shell.openAgentSource(rule.pendingId, rule.keyword)
+                            }
+                        }
                     }
                     ToolButton {
                         text: row.modelData.paused ? qsTr("Resume") : qsTr("Pause")

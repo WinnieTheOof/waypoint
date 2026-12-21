@@ -135,6 +135,13 @@ ApplicationWindow {
             meetingsPane.showEntry(id)
     }
 
+    function openAgentSource(id, phrase) {
+        if (privateWindow || !id)
+            return
+        openMeetings()
+        meetingsPane.showEntry(id, phrase)
+    }
+
     function openSpeechSettings() {
         if (!privateWindow && meetings.state === "idle")
             meetingsPane.openSpeechSettings()
