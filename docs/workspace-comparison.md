@@ -6,7 +6,7 @@ The 21 December 2026 walkthrough of Strawberry 1.1.3 on Mac showed how easily a 
 | --- | --- |
 | Chats, tabs and shortcuts share a sidebar. | Use the sidebar to search, resume a chat or open Routines, Skills and Meetings. At narrow widths, use the menu button to open the drawer. |
 | A new tab starts with a composer. | Close the companion, type in **Chat**, switch to **Web** and back, then choose **Open chat**. The draft stays unsent for review. |
-| Routines suggests starting points. | In a regular profile with no routines, select an example and edit the question and timing. Cancel to leave the schedule empty. |
+| Routines suggests starting points. | In a regular profile with no routines, edit a timed example or a meeting agent. Cancel to keep the list empty. Use **Calendar** for timed runs and **Needs review** for agent suggestions. |
 | Meetings has search and Skills offers starter kits. | Find a meeting by title, notes, key points or a phrase in its transcript. An empty Skills library opens on examples you can review and copy. |
 
 ## Try it on Linux

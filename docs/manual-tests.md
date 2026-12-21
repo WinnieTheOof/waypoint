@@ -162,6 +162,7 @@ Use a disposable regular profile with fictional data. Keep requests unsent.
 1. In a fresh profile, choose **Browse without AI**. Open **Routines** at the narrowest window size. Use Tab and Enter to open each timed example and check the suggested frequency.
 2. Edit the question and choose **Set up AI**. Cancel setup and verify the edited draft remains open. Cancel the draft and confirm the list is still empty.
 3. With a configured test provider, choose the weekly example and set a start delay of 1,440 minutes. Select **Schedule** once. Check that one item appears. Filter by an unrelated term and check for **Clear filters**. Remove the test item before it runs and confirm the examples return.
+4. Create an hourly routine with the first run tomorrow. Choose **Calendar**, select tomorrow and check the first local time and run count. Pause the routine, confirm its calendar entries disappear, then find it under **Paused** and remove it.
 
 ### 13. Proactive agents
 

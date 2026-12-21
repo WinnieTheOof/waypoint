@@ -123,6 +123,8 @@ Edit the name, question, start delay and recurrence. If you chose **Browse witho
 
 When due, Waypoint uses its public-search workers and saves the result in **Reports** and **Task history**. You can pause, resume, remove, or run a routine immediately. **Run now** keeps the next scheduled time. Waypoint runs these routines while the regular profile is open. If a scheduled time passes while it is closed, Waypoint runs the most recent missed occurrence when it next opens that profile.
 
+Choose **Calendar** in the **All routines** filter for the next seven local dates, starting today. Dots mark days with upcoming runs. Select a day to see the schedule in time order. Repeated runs show the first time and the number of runs that day. Search narrows the list for that date. Paused routines and event-driven agents have no scheduled time on the calendar.
+
 ## Set up a proactive agent
 
 Open **Routines → New agent** in a regular profile. Give the agent a name and a question for public web research. You can start with **After a Linux meeting** when the list is empty.
