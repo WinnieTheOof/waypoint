@@ -91,6 +91,8 @@ Use **Operate** (or **Auto**) to let the companion interact with signed-in sites
 
 ## Find and continue chats
 
+Long companion replies open with excerpts from the beginning and end, plus web links from the omitted section. Choose **Show full replies** to read the whole conversation. **Copy result**, reports and follow-ups keep the full answer. Switching chats or closing Waypoint saves the expanded view and relative reading position for long replies in your regular profile. New answers and queued work take priority over a saved scroll position.
+
 Use **New chat** in the companion to start a thread. Waypoint saves finished exchanges and drafts in the current Linux profile and reopens the most recent selection. It includes up to three recent exchanges as context when you send a follow-up. Tab and transcript attachments can be selected again after reopening a thread. In private windows, chat and drafts stay in memory.
 
 Open **Library → Chats** or press **Ctrl+Shift+J**. Search titles, messages and drafts, filter by companion, **Unread**, or **Routines**, then select a result to preview it or choose **Open chat**. Opening an unread chat clears its unread marker automatically, and the chat actions menu offers **Mark as read / unread**, pin, rename, and confirmed deletion. Use **Archive chat** to move an inactive conversation out of the list and **Archived** to find and restore it. Separately saved reports and task history entries have their own storage.
@@ -134,22 +136,31 @@ Open **Routines → New agent** in a regular profile. Give the agent a name and 
 | After a meeting is transcribed | The meeting title and its first successful transcript, including imported audio. |
 | When I add a task | The text of a new task you enter on the dashboard. |
 | When a meeting suggests a task | The text of each follow-up extracted from the first transcript. |
+| 15 minutes before a calendar event | The event title when it enters the reminder window in a linked local calendar. This trigger always requires review. |
 
 Add a phrase to narrow matches. For example, an agent watching meeting follow-ups for `Linux` could ask “Which Linux browser releases changed screen sharing this month? Link to release notes.” Matching ignores case. Leave the phrase empty to match every new event of the selected type. Dictation, repeat transcriptions and previously saved items do not trigger agents.
 
 Select **Create agent**. By default, you can review a match from the new-tab dashboard, the compact dashboard beside chat, or **Routines → Needs review**. Check the source and saved question, then choose **Run research** or **Dismiss**. You can create a review-only agent before configuring AI. A run uses the saved question and public sources. Waypoint does not attach the task, meeting, keyword or companion instructions.
 
-**Run automatically** opts this agent into public research with the named provider while the profile is open. Each run uses the provider's allowance for two researchers and a final report. Each agent can start one automatic run per hour. A match during that hour or while another provider is selected waits for review. Waypoint keeps one outstanding suggestion per agent and combines further matches by keeping the first. A queued match left on restart also waits for review.
+For transcript and task agents, **Run automatically** opts the agent into public research with the named provider while the profile is open. Each run uses the provider's allowance for two researchers and a final report. Each agent can start one automatic run per hour. A match during that hour or while another provider is selected waits for review. Waypoint keeps one outstanding suggestion per agent and combines further matches by keeping the first. A queued match left on restart also waits for review.
 
 Find results in **Reports** or open the agent's **History**. Pause or edit an agent to clear its outstanding suggestion. Completing or removing a matched task or deleting the source meeting clears its suggestion too. Use **Stop routine** to interrupt research already in progress.
+
+## Upcoming meetings
+
+Open **Meetings → Upcoming → Choose calendar file** in a regular profile. Select a local `.ics` calendar and review the next seven days in local time. Choose **Link calendar** to remember its path for this profile or **Cancel** to discard the preview. Waypoint checks the file every minute while open. Use **Refresh** after replacing an export. An exported file reflects the source calendar as of its last export.
+
+The new-tab dashboard and compact dashboard show a reminder during the 15 minutes before a meeting. **Set up recording** copies the title into the recording dialog. You still choose audio sources and start recording yourself. **New agent** opens a draft for future calendar matches. The event title stays on this device when the agent researches its saved question. **Disconnect** forgets the link, reminders and pending calendar suggestions and keeps the original file. Clearing meeting data also disconnects the calendar.
+
+Waypoint reads a subset of [iCalendar events and recurrence rules](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3). It supports timed single events, daily intervals and weekly series with weekday lists, exclusions, moved instances and cancellations. Use UTC, local time or a time zone recognized by the system. All-day events, unknown time zones and unsupported series such as monthly rules are skipped. The file limit is 2 MB and 5,000 event records. The preview lists up to 200 occurrences and flags skipped entries. Account sign-in and remote calendar subscriptions are still planned.
 
 ## Meeting notes and dictation
 
 Open **Library → Meetings** to record or import audio. Choose the microphone, desktop output, or both, and start recording. Waypoint places a recording indicator in the tab strip while capture is active. You can pause, resume, stop and save, or discard the recording. Recognized Meet, Zoom and Teams pages offer a recording setup button.
 
-Search checks titles, notes and key points immediately, then scans saved meeting transcripts locally after a short pause. Select a result to highlight the first matching passage. Dictation is excluded from transcript search. An agent suggestion's **View meeting** opens its source and selects the matching phrase or extracted follow-up when present.
+The **Meetings** tab lists transcribed meetings. **Recordings** includes saved audio and interrupted captures. Search checks titles, notes and key points immediately, then scans saved meeting transcripts locally after a short pause. Select a result to highlight the first matching passage. Dictation is excluded from transcript search. An agent suggestion's **View meeting** opens its source and selects the matching phrase or extracted follow-up when present.
 
-On the new-tab dashboard, **Tasks** collects personal reminders and suggested follow-ups. Type a task and press Enter to add it. Check an item to finish it, open **Done** to bring it back, or use **×** to dismiss it. The arrow beside a suggestion opens the source meeting.
+On the new-tab dashboard, **Tasks** collects personal reminders and suggested follow-ups. Type a task and press Enter to add it. Check an item to finish it, open **Done** to bring it back, or use **⋯ → Remove task** to dismiss it. The arrow beside a suggestion opens the source passage. Choose **⋯ → Create skill** to reuse a task. Edit the title, steps, scope and mode before saving. Cancel to leave the task and skill library untouched.
 
 In **Meetings → Speech settings**, select a local whisper.cpp model. **Transcribe new recordings automatically** is on by default. After **Stop and save**, leave Waypoint open while it processes the recording. You can cancel transcription and retry later. Imports still require **Transcribe** and dictation goes to the chat draft.
 

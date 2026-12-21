@@ -172,6 +172,18 @@ Use a disposable regular profile with fictional data. Keep requests unsent.
 4. With a configured test provider, open an editable **After a Linux meeting** example. Verify that automatic runs start unchecked. Import synthetic speech with a matching title and transcribe it. Check the compact dashboard. Retranscribe the same meeting and check for duplicate suggestions. Check that a private window shows none.
 5. For an authorized provider test, opt into automatic research with a dedicated test agent. Check the first new match saves a report and a history entry. Verify a second match within an hour waits for review. Switch providers and verify the new provider receives no automatic run. Remove the test agents.
 
+### 14. Upcoming meetings and reusable tasks
+
+1. Create a test calendar export with two timed meetings and a weekly series. Use a meeting starting within 15 minutes. Open **Meetings → Upcoming**, select the file through the desktop portal and cancel the preview. Reopen the profile and verify no calendar was linked.
+2. Create a review-only calendar agent matching the first event title. Link the file. Verify the reminder on both dashboards, one pending research suggestion and no automatic provider use. **Set up recording** should only open setup with the meeting title. Cancel before capture.
+3. Replace the file with an export cancelling the first event. Refresh and check the reminder and suggestion disappear. Disconnect, reopen the browser and verify the source file still exists. Check private windows show no calendar information.
+4. On a dashboard follow-up choose **⋯ → Create skill**. Check the draft, cancel, then try saving a version with any personal details removed. Verify the original task remains, the skill appears under **Saved skills**, and no message is sent.
+
+### 15. Compact companion replies
+
+1. Open a chat with a reply longer than 1,800 characters and a source link in the middle. Confirm the preview includes the opening, ending and link. Use **Copy result** and verify the middle is present in the copied text.
+2. Focus **Show full replies** with Tab, press Space, scroll halfway down and switch chats. Return to the long reply and check the same passage is visible. Repeat after a clean restart and a resize. Confirm pending approvals and follow-ups stay visible.
+
 ## Test Run Log
 
 | Date | Branch / Commit | Machine / OS | Provider / Model | Test | Result | Notes |
