@@ -20,4 +20,4 @@ bin/build
 ./build/waypoint --profile workspace-review
 ```
 
-At 720 pixels wide, check that the address field, provider switcher and Send button fit beside chat. At 1,280 pixels, try the docked sidebar and toggle it off. Private windows should omit the sidebar. On a real desktop, also check keyboard focus, trackpad scrolling and fractional scaling.
+The Linux software-rendered previews showed the address field, provider switcher and Send button together at 720 pixels. At 1,280 pixels the sidebar docked beside the dashboard and **Open chat** used the theme accent. Private windows should omit the sidebar. Keyboard focus, trackpad scrolling and fractional scaling still need a real desktop check.
