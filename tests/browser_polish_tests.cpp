@@ -9,6 +9,7 @@
 #include "workspacecontext.h"
 #include "libraryprojects.h"
 #include "meetings.h"
+#include "meetingcalendar.h"
 #include "routinescheduler.h"
 
 #include <QDir>
@@ -255,6 +256,118 @@ private slots:
             QVERIFY(!store.runs().last().toMap().contains("routineId"));
             QVERIFY(store.reports().isEmpty());
         }
+    }
+
+    void calendarExpandsLocalDaysAndHonorsChanges() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("team.ics");
+        QFile calendar(path);
+        QVERIFY(calendar.open(QIODevice::WriteOnly));
+        calendar.write("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+            "BEGIN:VEVENT\r\nUID:team\r\nDTSTART;TZID=Europe/Helsinki:20260327T100000\r\n"
+            "SUMMARY:Weekly\\, plan\r\n ning\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=4\r\n"
+            "EXDATE;TZID=Europe/Helsinki:20260401T100000\r\nBEGIN:VALARM\r\nSUMMARY:private alarm\r\nEND:VALARM\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:team\r\nRECURRENCE-ID;TZID=Europe/Helsinki:20260330T100000\r\n"
+            "DTSTART:20260330T120000Z\r\nSUMMARY:Moved\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:daily\r\nDTSTART:20260327T090000Z\r\nSUMMARY:Check\r\n"
+            "RRULE:FREQ=DAILY;INTERVAL=2;UNTIL=20260331T090000Z\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:daily\r\nRECURRENCE-ID:20260329T090000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:all\r\nDTSTART;VALUE=DATE:20260327\r\nSUMMARY:All day\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:unknown\r\nDTSTART:20260327T090000Z\r\nSUMMARY:Monthly\r\n"
+            "RRULE:FREQ=MONTHLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        calendar.close();
+        const auto time = QDateTime::fromString("2026-03-27T07:50:00Z", Qt::ISODate);
+        const auto result = MeetingCalendar::read(path, time);
+        const auto rows = result.value("events").toList();
+        QCOMPARE(result.value("skipped").toInt(), 2);
+        QCOMPARE(rows.size(), 5);
+        QCOMPARE(rows.first().toMap().value("title").toString(), QString("Weekly, planning"));
+        QVERIFY(rows.first().toMap().value("due").toBool());
+        QCOMPARE(rows[2].toMap().value("title").toString(), QString("Moved"));
+        QCOMPARE(rows[4].toMap().value("start").toLongLong(),
+                 QDateTime::fromString("2026-04-03T07:00:00Z", Qt::ISODate).toMSecsSinceEpoch());
+        QVERIFY(MeetingCalendar::read(path, time.addDays(7)).value("events").toList().isEmpty());
+    }
+
+    void calendarNeedsConsentAndNeverRunsAnAgentSilently() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("events.ics");
+        const auto state = dir.filePath("calendar.ini");
+        const auto settings = dir.filePath("routines.ini");
+        Workspace store(dir.filePath("workspace.ini"));
+        Meetings meetings(store, dir.filePath("meetings"), true);
+        AgentProviderRegistry providers(dir.path(), false);
+        QVERIFY(providers.setActiveProvider("codex"));
+        const auto save = [&](int delay, bool cancel) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            const auto time = QDateTime::currentDateTimeUtc().addSecs(delay).toString("yyyyMMdd'T'hhmmss'Z'");
+            file.write("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1234\nSUMMARY:Juniper private detail\nDTSTART:");
+            file.write(time.toUtf8());
+            if (cancel)
+                file.write("\nSTATUS:CANCELLED");
+            file.write("\nEND:VEVENT\nEND:VCALENDAR\n");
+        };
+        save(600, false);
+        {
+            MeetingCalendar calendar(state, true);
+            RoutineScheduler scheduler(store, settings, true);
+            scheduler.setProviderRegistry(&providers);
+            scheduler.watchMeetings(meetings);
+            scheduler.watchCalendar(calendar);
+            QVERIFY(!scheduler.saveAgent({}, "Prep", "Check public releases", "calendar", "juniper", true));
+            QVERIFY(scheduler.saveAgent({}, "Prep", "Check public releases", "calendar", "juniper", false));
+            calendar.preview(QUrl("https://example.org/feed.ics"));
+            QVERIFY(!calendar.error().isEmpty());
+            calendar.preview(QUrl::fromLocalFile(path));
+            QTRY_VERIFY(!calendar.busy());
+            QCOMPARE(calendar.events().size(), 1);
+            QVERIFY(!calendar.connected() && calendar.reminder().isEmpty());
+            QCOMPARE(scheduler.pendingCount(), 0);
+            QVERIFY(calendar.confirm());
+            QTRY_COMPARE(scheduler.pendingCount(), 1);
+            QVERIFY(meetings.addTask("Unrelated"));
+            QCOMPARE(scheduler.pendingCount(), 1);
+            const auto id = calendar.reminder().value("id").toString();
+            QVERIFY(!id.isEmpty());
+            calendar.dismiss(id);
+            scheduler.dismiss(scheduler.routines().first().toMap().value("id").toString());
+            calendar.refresh();
+            QTRY_VERIFY(!calendar.busy());
+            QVERIFY(calendar.reminder().isEmpty());
+            QCOMPARE(scheduler.pendingCount(), 0);
+        }
+        MeetingCalendar privateFeed(state, false);
+        privateFeed.preview(QUrl::fromLocalFile(path));
+        QVERIFY(!privateFeed.connected() && privateFeed.events().isEmpty());
+        MeetingCalendar reopened(state, true);
+        RoutineScheduler scheduler(store, settings, true);
+        scheduler.watchCalendar(reopened);
+        QTRY_VERIFY(!reopened.busy());
+        QVERIFY(reopened.connected() && reopened.reminder().isEmpty());
+        QCOMPARE(scheduler.pendingCount(), 0);
+        save(720, false);
+        reopened.refresh();
+        QTRY_COMPARE(scheduler.pendingCount(), 1);
+        save(720, true);
+        reopened.refresh();
+        QTRY_COMPARE(scheduler.pendingCount(), 0);
+        QVERIFY(reopened.events().isEmpty());
+        save(780, false);
+        reopened.refresh();
+        QTRY_COMPARE(scheduler.pendingCount(), 1);
+        for (const auto &location : {settings, state}) {
+            QFile file(location);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY(!file.readAll().contains("private detail"));
+        }
+        reopened.refresh();
+        reopened.reset();
+        QCoreApplication::processEvents();
+        QVERIFY(!reopened.connected() && reopened.events().isEmpty());
+        QCOMPARE(scheduler.pendingCount(), 0);
+        QVERIFY(!scheduler.running() && store.runs().isEmpty());
+        QVERIFY(QFileInfo::exists(path));
     }
 
     void transcriptSearchStaysLocalAndDropsStaleMatches() {

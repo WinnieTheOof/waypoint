@@ -41,6 +41,7 @@
 #include "libraryprojects.h"
 #include "mcpclient.h"
 #include "meetings.h"
+#include "meetingcalendar.h"
 #include "modelprefs.h"
 #include "reportexport.h"
 #include "resulttable.h"
@@ -1422,6 +1423,8 @@ private slots:
         DocumentAttachments documentAttachments(workspace);
         TestFilePicker filePicker;
         TestFilePicker downloadPicker;
+        TestFilePicker calendarPicker;
+        MeetingCalendar meetingCalendar(dir.filePath("calendar.ini"), true);
         const auto chatsPath = dir.filePath("chats.ini");
         QString savedChat;
         {
@@ -1449,6 +1452,7 @@ private slots:
                       "We discussed the cobalt prototype. Alex will test the workspace."));
         Meetings meetings(workspace, dir.filePath("meetings"), true);
         routines.watchMeetings(meetings);
+        routines.watchCalendar(meetingCalendar);
         meetings.setProviderRegistry(&agentProviders);
         meetings.setModelPrefs(&modelPrefs);
         WorkspaceContext workspaceContext(dir.path(), false, workspace, meetings, libraryProjects);
@@ -1497,6 +1501,8 @@ private slots:
             context->setContextProperty("chatHistory", &chats);
             context->setContextProperty("routineScheduler", &routines);
             context->setContextProperty("meetings", &meetings);
+            context->setContextProperty("meetingCalendar", &meetingCalendar);
+            context->setContextProperty("calendarPicker", &calendarPicker);
             context->setContextProperty("workspaceContext", &workspaceContext);
             context->setContextProperty("privateSession", false);
             context->setContextProperty("profileName", profile);
@@ -1693,6 +1699,19 @@ private slots:
             QVERIFY(chatHistory.remove(pinned));
             QVERIFY(chatHistory.remove(recent));
         }
+        auto *taskOptions = item(dashboard, "taskOptions-1");
+        QVERIFY(taskOptions && QMetaObject::invokeMethod(taskOptions, "click"));
+        QTRY_VERIFY(item(window->contentItem(), "skillFromTask-1"));
+        QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "skillFromTask-1"), "click"));
+        auto *skillDraft = window->findChild<QObject *>("skillEditor");
+        QTRY_VERIFY(skillDraft && skillDraft->property("opened").toBool());
+        auto *skillSteps = item(window->contentItem(), "skillInstructions");
+        QVERIFY(skillSteps && skillSteps->property("text").toString() == "Alex will test the workspace.");
+        QVERIFY(workspace.workflows().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(skillDraft, "reject"));
+        QTRY_VERIFY(!skillDraft->property("visible").toBool());
+        window->setProperty("libraryVisible", false);
+        dashboard = item(window->contentItem(), "workspaceDashboard");
         auto *source = item(dashboard, "taskSource-1");
         QVERIFY(source && QMetaObject::invokeMethod(source, "click"));
         QCOMPARE(window->property("libraryMode").toString(), QString("meetings"));
@@ -1839,6 +1858,32 @@ private slots:
             QVERIFY(!routines.running());
             routines.remove(ruleId);
             meetings.removeTask(meetings.tasks().first().toMap().value("id").toString());
+            const auto calendarFile = dir.filePath("planning.ics");
+            const auto starts = QDateTime::currentDateTimeUtc().addSecs(600).toString("yyyyMMdd'T'hhmmss'Z'");
+            QVERIFY(write(calendarFile, "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:sync\nSUMMARY:Weekly design review\n"
+                "DTSTART:" + starts.toUtf8() + "\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\nEND:VCALENDAR\n"));
+            calendarPicker.urls = {QUrl::fromLocalFile(calendarFile).toString()};
+            QVERIFY(QMetaObject::invokeMethod(window, "showCalendar"));
+            auto *chooseCalendar = item(window->contentItem(), "chooseCalendar");
+            QVERIFY(chooseCalendar && QMetaObject::invokeMethod(chooseCalendar, "click"));
+            QTRY_COMPARE(meetingCalendar.events().size(), 3);
+            QVERIFY(!meetingCalendar.connected() && meetingCalendar.reminder().isEmpty());
+            auto *linkCalendar = item(window->contentItem(), "linkCalendar");
+            QVERIFY(linkCalendar && QMetaObject::invokeMethod(linkCalendar, "click"));
+            QTRY_VERIFY(meetingCalendar.connected() && !meetingCalendar.busy());
+            QTest::qWait(150);
+            capture("upcoming");
+            window->setProperty("libraryVisible", false);
+            auto *alert = item(window->contentItem(), "workspaceDashboard");
+            QVERIFY(alert);
+            auto *showReminder = item(alert, "openCalendarReminder");
+            QTRY_VERIFY(showReminder && showReminder->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(showReminder, "click"));
+            QTRY_COMPARE(window->property("libraryMode").toString(), QString("meetings"));
+            auto *disconnect = item(window->contentItem(), "disconnectCalendar");
+            QVERIFY(disconnect && QMetaObject::invokeMethod(disconnect, "click"));
+            QVERIFY(meetingCalendar.events().isEmpty() && !meetingCalendar.connected());
+            QCOMPARE(meetings.state(), QString("idle"));
             QVERIFY(QMetaObject::invokeMethod(window, "openSkills", Q_ARG(QVariant, QVariant())));
             auto *skills = item(window->contentItem(), "skillList");
             QTRY_VERIFY(skills && skills->isVisible() && skills->property("count").toInt() > 0);

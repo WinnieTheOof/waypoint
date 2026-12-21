@@ -11,9 +11,9 @@ ColumnLayout {
     property var editing: null
     readonly property var intervals: [0, 60, 1440, 10080]
     readonly property var frequencies: [qsTr("Once"), qsTr("Every hour"), qsTr("Every 24 hours"), qsTr("Every week")]
-    readonly property var triggers: ["meeting", "task", "followUp"]
+    readonly property var triggers: ["meeting", "task", "followUp", "calendar"]
     readonly property var triggerNames: [qsTr("After a meeting is transcribed"), qsTr("When I add a task"),
-                                         qsTr("When a meeting suggests a task")]
+                                         qsTr("When a meeting suggests a task"), qsTr("15 minutes before a calendar event")]
     readonly property string provider: typeof agentProviders !== "undefined" && agentProviders.configured
         ? agentProviders.activeProvider : ""
     readonly property color surface: typeof theme !== "undefined" ? theme.background : addRoutine.palette.window
@@ -34,10 +34,10 @@ ColumnLayout {
 
     function matchLabel(row) {
         const meeting = row.trigger === "meeting"
-        const items = meeting ? meetings.entries : meetings.tasks
+        const items = row.trigger === "calendar" ? meetingCalendar.events : meeting ? meetings.entries : meetings.tasks
         const source = items.find(item => item.id === row.pendingId)
         const date = new Date(row.matchedAt).toLocaleString(Qt.locale(), Locale.ShortFormat)
-        return qsTr("Matched %1 · %2").arg(date).arg(meeting ? source?.title || "" : source?.text || "")
+        return qsTr("Matched %1 · %2").arg(date).arg(source?.title || source?.text || "")
     }
 
     function agentLabel(row) {
@@ -60,7 +60,8 @@ ColumnLayout {
         const parts = []
         if (entry.trigger)
             parts.push(entry.scheduled ? qsTr("Automatic") : qsTr("Approved"),
-                       entry.trigger === "meeting" ? qsTr("Meeting")
+                       entry.trigger === "calendar" ? qsTr("Calendar")
+                       : entry.trigger === "meeting" ? qsTr("Meeting")
                        : entry.trigger === "followUp" ? qsTr("Meeting follow-up") : qsTr("Task"))
         else if (entry.scheduled !== undefined)
             parts.push(entry.scheduled ? qsTr("Scheduled") : qsTr("Manual"))
@@ -407,10 +408,12 @@ ColumnLayout {
                     }
                     ToolButton {
                         visible: Boolean(row.modelData.pendingId) && row.modelData.trigger !== "task"
-                        text: qsTr("View meeting")
+                        text: row.modelData.trigger === "calendar" ? qsTr("Upcoming") : qsTr("View meeting")
                         onClicked: {
                             const rule = row.modelData
-                            if (rule.trigger === "followUp") {
+                            if (rule.trigger === "calendar") {
+                                pane.shell.showCalendar()
+                            } else if (rule.trigger === "followUp") {
                                 const task = meetings.tasks.find(item => item.id === rule.pendingId)
                                 if (task)
                                     pane.shell.openAgentSource(task.meetingId, task.text)
@@ -637,7 +640,8 @@ ColumnLayout {
                         return
                     const saved = addRoutine.isAgent
                         ? routineScheduler.saveAgent(row?.id || "", nameField.text, questionField.text,
-                                                     pane.triggers[triggerPicker.currentIndex], keywordField.text, automatic.checked)
+                                                     pane.triggers[triggerPicker.currentIndex], keywordField.text,
+                                                     automatic.checked && !triggerPicker.calendar)
                         : row
                         ? routineScheduler.edit(row.id, nameField.text, questionField.text, row.next,
                                                 addRoutine.nextTime, minutes)
@@ -697,6 +701,8 @@ ColumnLayout {
                 }
                 ComboBox {
                     id: triggerPicker
+                    readonly property bool calendar: pane.triggers[currentIndex] === "calendar"
+                    onCalendarChanged: if (calendar) automatic.checked = false
                     objectName: "agentTrigger"
                     visible: addRoutine.isAgent
                     Layout.fillWidth: true
@@ -709,7 +715,8 @@ ColumnLayout {
                     visible: addRoutine.isAgent
                     Layout.fillWidth: true
                     maximumLength: 120
-                    placeholderText: triggerPicker.currentIndex === 0 ? qsTr("Title or transcript contains (optional)")
+                    placeholderText: triggerPicker.calendar ? qsTr("Event title contains (optional)")
+                        : triggerPicker.currentIndex === 0 ? qsTr("Title or transcript contains (optional)")
                         : qsTr("Task contains (optional)")
                 }
                 TextArea {
@@ -725,7 +732,7 @@ ColumnLayout {
                 CheckBox {
                     id: automatic
                     objectName: "agentAutomatic"
-                    visible: addRoutine.isAgent
+                    visible: addRoutine.isAgent && !triggerPicker.calendar
                     enabled: Boolean(pane.provider)
                     Layout.fillWidth: true
                     text: pane.provider ? qsTr("Run automatically with %1").arg(agentProviders.activeProviderName)
@@ -734,6 +741,12 @@ ColumnLayout {
                         target: pane
                         function onProviderChanged() { automatic.checked = false }
                     }
+                }
+                Label {
+                    visible: addRoutine.isAgent && triggerPicker.calendar
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Link a calendar file under Meetings → Upcoming. Calendar matches always wait for review.")
                 }
                 Label {
                     visible: addRoutine.isAgent

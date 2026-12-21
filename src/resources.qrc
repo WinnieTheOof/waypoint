@@ -10,6 +10,8 @@
         <file alias="FollowUpPanel.qml">FollowUpPanel.qml</file>
         <file alias="WorkspaceDashboard.qml">WorkspaceDashboard.qml</file>
         <file alias="MeetingsPane.qml">MeetingsPane.qml</file>
+        <file alias="UpcomingMeetings.qml">UpcomingMeetings.qml</file>
+        <file alias="CalendarReminder.qml">CalendarReminder.qml</file>
         <file alias="RoutinesPane.qml">RoutinesPane.qml</file>
         <file alias="RoutineWeek.qml">RoutineWeek.qml</file>
         <file alias="BrowseTeam.qml">BrowseTeam.qml</file>

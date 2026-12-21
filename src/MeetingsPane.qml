@@ -7,11 +7,16 @@ ColumnLayout {
     required property var shell
     property bool dictation: false
     property string selectedId: ""
+    readonly property bool upcoming: meetingTabs.currentIndex === 2
     readonly property var listedMeetings: {
+        if (upcoming)
+            return []
+        const source = meetingTabs.currentIndex === 1 ? meetings.entries
+            : meetings.entries.filter(entry => entry.state === "transcribed" && !entry.dictation)
         const query = meetingSearch.text.trim().toLowerCase()
-        return query ? meetings.entries.filter(entry => meetings.transcriptMatches.includes(entry.id) ||
+        return query ? source.filter(entry => meetings.transcriptMatches.includes(entry.id) ||
             [entry.title, entry.summary, ...(entry.keyPoints || [])].some(value =>
-                String(value || "").toLowerCase().includes(query))) : meetings.entries
+                String(value || "").toLowerCase().includes(query))) : source
     }
     readonly property var record: listedMeetings.find(entry => entry.id === selectedId)
     readonly property bool idle: meetings.state === "idle"
@@ -39,22 +44,28 @@ ColumnLayout {
     }
 
     function showEntry(id, phrase = "") {
-        const index = meetings.entries.findIndex(entry => entry.id === id)
-        if (index < 0)
+        const entry = meetings.entries.find(item => item.id === id)
+        if (!entry)
             return
+        meetingTabs.currentIndex = entry.state === "transcribed" && !entry.dictation ? 0 : 1
         meetingSearch.clear()
         selectedId = id
         detailMode.currentIndex = record?.summary ? 1 : 0
-        meetingList.positionViewAtIndex(index, ListView.Contain)
+        meetingList.positionViewAtIndex(listedMeetings.findIndex(item => item.id === id), ListView.Contain)
         selectPassage(id, phrase)
+    }
+
+    function showCalendar() {
+        meetingTabs.currentIndex = 2
     }
 
     function openSpeechSettings() {
         modelDialog.open()
     }
 
-    function openRecorder(voiceOnly) {
+    function openRecorder(voiceOnly, title = "") {
         dictation = Boolean(voiceOnly)
+        titleField.text = title
         meetings.refreshDevices()
         recordDialog.open()
     }
@@ -70,6 +81,7 @@ ColumnLayout {
 
     Flow {
         Layout.fillWidth: true
+        visible: !pane.upcoming
         spacing: 5
         Label {
             text: qsTr("Meetings")
@@ -137,12 +149,33 @@ ColumnLayout {
         }
     }
 
+    TabBar {
+        id: meetingTabs
+        objectName: "meetingTabs"
+        visible: !shell.privateWindow
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        onCurrentIndexChanged: if (pane.upcoming) meetingSearch.clear()
+        TabButton { text: qsTr("Meetings") }
+        TabButton { text: qsTr("Recordings") }
+        TabButton { objectName: "upcomingTab"; text: qsTr("Upcoming") }
+    }
+
+    UpcomingMeetings {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.minimumWidth: 0
+        visible: pane.upcoming && !shell.privateWindow
+        shell: pane.shell
+        onSetupRecording: title => pane.openRecorder(false, title)
+    }
+
     TextField {
         id: meetingSearch
         objectName: "meetingSearch"
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        visible: !shell.privateWindow && meetings.entries.length > 0
+        visible: !shell.privateWindow && !pane.upcoming && meetings.entries.length > 0
         placeholderText: qsTr("Search meetings, notes and transcripts")
         onTextChanged: if (pane.visible) meetings.searchTranscripts(text)
         selectByMouse: true
@@ -151,6 +184,7 @@ ColumnLayout {
 
     ListView {
         id: meetingList
+        visible: !pane.upcoming
         objectName: "meetingList"
         Layout.fillWidth: true
         Layout.fillHeight: !pane.record
@@ -175,7 +209,9 @@ ColumnLayout {
             width: parent.width
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
-            text: meetings.searchingTranscripts ? qsTr("Searching transcripts…")
+            text: !meetingSearch.text && meetingTabs.currentIndex === 0
+                ? qsTr("Transcribed meetings appear here. Open Recordings to play or transcribe saved audio.")
+                : meetings.searchingTranscripts ? qsTr("Searching transcripts…")
                 : meetings.entries.length ? qsTr("No matching meetings.") : qsTr("Record a meeting or import existing audio.")
         }
     }
@@ -183,6 +219,8 @@ ColumnLayout {
     Connections {
         target: meetings
         function onChanged() {
+            if (meetings.captureActive || meetings.state === "importing")
+                meetingTabs.currentIndex = 1
             if (meetings.captureActive || meetings.state === "importing" || !meetings.entries.length)
                 meetingSearch.clear()
             if (meetings.activeId && (!pane.selectedId || meetings.captureActive || meetings.state === "importing"))
@@ -302,6 +340,7 @@ ColumnLayout {
 
         Dialog {
             id: recordDialog
+            background: Rectangle { radius: 24; color: pane.shell.surface }
             parent: Overlay.overlay
             anchors.centerIn: parent
             width: Math.min(440, shell.width - 30)
@@ -312,6 +351,7 @@ ColumnLayout {
                 width: parent.width
                 TextField {
                     id: titleField
+                    objectName: "recordingTitle"
                     visible: !pane.dictation
                     Layout.fillWidth: true
                     placeholderText: qsTr("Meeting title")

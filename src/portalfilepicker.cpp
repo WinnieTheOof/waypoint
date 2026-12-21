@@ -34,6 +34,10 @@ void PortalFilePicker::openDocuments() {
     request("OpenFile", tr("Attach documents to Waypoint"), {{"multiple", true}});
 }
 
+void PortalFilePicker::openCalendar() {
+    request("OpenFile", tr("Choose a local calendar file."), {{"multiple", false}});
+}
+
 void PortalFilePicker::chooseFolder(const QUrl &directory) {
     auto options = startingFolder(directory);
     options.insert("directory", true);

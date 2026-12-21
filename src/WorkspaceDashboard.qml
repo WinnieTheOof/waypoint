@@ -280,6 +280,11 @@ ScrollView {
                 onClicked: dashboard.shell.reviewAgentMatches()
             }
         }
+        CalendarReminder {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            shell: dashboard.shell
+        }
         MeetingPanel {
             Layout.fillWidth: true
             recorder: dashboard.recorder

@@ -13,6 +13,7 @@ public:
     ~PortalFilePicker() override;
 
     void openDocuments() override;
+    void openCalendar() override;
     void chooseFolder(const QUrl &directory) override;
     void chooseSaveFile(const QUrl &file, const QUrl &directory) override;
     void cancel() override;

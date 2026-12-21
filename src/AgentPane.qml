@@ -1841,6 +1841,12 @@ Rectangle {
             ToolButton { implicitWidth: 32; text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
         }
 
+        CalendarReminder {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            shell: pane.shell
+            expanded: pane.dashboardExpanded && !pane.captureActive
+        }
         MeetingPanel {
             id: meetingPanel
             objectName: "compactDashboard"

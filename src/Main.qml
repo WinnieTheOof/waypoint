@@ -135,6 +135,20 @@ ApplicationWindow {
             meetingsPane.showEntry(id)
     }
 
+    function showCalendar() {
+        if (privateWindow)
+            return
+        openMeetings()
+        meetingsPane.showCalendar()
+    }
+
+    function prepareCalendarAgent() {
+        if (privateWindow)
+            return
+        openDashboardLibrary("routines")
+        routinesPane.openDraft("", "", 0, "calendar")
+    }
+
     function openAgentSource(id, phrase) {
         if (privateWindow || !id)
             return

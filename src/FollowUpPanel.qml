@@ -133,12 +133,30 @@ GridLayout {
                     visible: Boolean(row.source)
                     text: "↗"
                     Accessible.name: qsTr("Open source meeting")
-                    onClicked: panel.shell.openDashboardMeeting(row.modelData.meetingId)
+                    onClicked: panel.shell.openAgentSource(row.modelData.meetingId, row.modelData.text)
                 }
                 ToolButton {
-                    text: "×"
-                    Accessible.name: qsTr("Remove task")
-                    onClicked: panel.recorder.removeTask(row.modelData.id)
+                    objectName: "taskOptions-" + row.index
+                    text: "⋯"
+                    Accessible.name: qsTr("Task options")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: options.open()
+                    Menu {
+                        id: options
+                        MenuItem {
+                            objectName: "skillFromTask-" + row.index
+                            text: qsTr("Create skill")
+                            onTriggered: panel.shell.openSkills({
+                                title: row.modelData.text.slice(0, 100),
+                                goal: row.modelData.text, mode: "ask"
+                            })
+                        }
+                        MenuItem {
+                            text: qsTr("Remove task")
+                            onTriggered: panel.recorder.removeTask(row.modelData.id)
+                        }
+                    }
                 }
             }
         }

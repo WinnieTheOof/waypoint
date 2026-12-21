@@ -36,6 +36,7 @@
 #include "tablifecycle.h"
 #include "taskscratchpad.h"
 #include "meetings.h"
+#include "meetingcalendar.h"
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
@@ -119,6 +120,7 @@ int main(int argc, char *argv[]) {
     DocumentAttachments documentAttachments(workspace);
     PortalFilePicker filePicker;
     PortalFilePicker downloadPicker;
+    PortalFilePicker calendarPicker;
     ChatHistory chatHistory(profileDirectory + "/chats.ini", !privateWindow);
     RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
     routines.setChatHistory(&chatHistory);
@@ -128,11 +130,14 @@ int main(int argc, char *argv[]) {
     meetings.setProviderRegistry(&agentProviders);
     meetings.setModelPrefs(&modelPrefs);
     routines.watchMeetings(meetings);
+    MeetingCalendar meetingCalendar(profileDirectory + "/calendar.ini", !privateWindow);
+    routines.watchCalendar(meetingCalendar);
     WorkspaceContext workspaceContext(profileDirectory, privateWindow, workspace, meetings, libraryProjects);
     if (!privateWindow) {
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetingCalendar] { meetingCalendar.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&mcpClient] { mcpClient.reset(); });
@@ -172,6 +177,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
     engine.rootContext()->setContextProperty("routineScheduler", &routines);
     engine.rootContext()->setContextProperty("meetings", &meetings);
+    engine.rootContext()->setContextProperty("meetingCalendar", &meetingCalendar);
+    engine.rootContext()->setContextProperty("calendarPicker", &calendarPicker);
     engine.rootContext()->setContextProperty("workspaceContext", &workspaceContext);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
     engine.rootContext()->setContextProperty("profileName", profileName);

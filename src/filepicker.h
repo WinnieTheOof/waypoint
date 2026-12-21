@@ -9,6 +9,7 @@ class FilePicker : public QObject {
 public:
     explicit FilePicker(QObject *parent = nullptr) : QObject(parent) {}
     Q_INVOKABLE virtual void openDocuments() = 0;
+    Q_INVOKABLE virtual void openCalendar() { openDocuments(); }
     Q_INVOKABLE virtual void chooseFolder(const QUrl &directory) = 0;
     Q_INVOKABLE virtual void chooseSaveFile(const QUrl &file, const QUrl &directory) = 0;
     Q_INVOKABLE virtual void cancel() = 0;

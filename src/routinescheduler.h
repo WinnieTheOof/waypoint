@@ -10,6 +10,7 @@
 class AgentProviderRegistry;
 class ChatHistory;
 class Meetings;
+class MeetingCalendar;
 class ModelPrefs;
 class Workspace;
 
@@ -27,6 +28,7 @@ public:
     QString notice() const { return statusMessage; }
     int pendingCount() const;
     void watchMeetings(Meetings &meetings);
+    void watchCalendar(MeetingCalendar &calendar);
     Q_INVOKABLE bool saveAgent(const QString &id, const QString &name, const QString &question,
                                const QString &trigger, const QString &keyword, bool automatic);
     Q_INVOKABLE void dismiss(const QString &id);

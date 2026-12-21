@@ -147,6 +147,7 @@ ColumnLayout {
 
     Dialog {
         id: editor
+        background: Rectangle { radius: 24; color: pane.shell.surface }
         objectName: "skillEditor"
         parent: Overlay.overlay
         anchors.centerIn: parent

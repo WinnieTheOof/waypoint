@@ -2,6 +2,7 @@
 #include "agentprovider.h"
 #include "chathistory.h"
 #include "meetings.h"
+#include "meetingcalendar.h"
 #include "modelprefs.h"
 #include "workspace.h"
 
@@ -154,7 +155,7 @@ void RoutineScheduler::watchMeetings(Meetings &meetings) {
         const auto previous = entries;
         for (auto &entry : entries) {
             auto row = entry.toMap();
-            if (!row.contains("pendingId"))
+            if (!row.contains("pendingId") || row.value("trigger") == "calendar")
                 continue;
             const auto sources = row.value("trigger") == "meeting" ? meetings.entries() : meetings.tasks();
             const auto exists = std::any_of(sources.cbegin(), sources.cend(), [&](const QVariant &source) {
@@ -174,10 +175,40 @@ void RoutineScheduler::watchMeetings(Meetings &meetings) {
     prune();
 }
 
+void RoutineScheduler::watchCalendar(MeetingCalendar &calendar) {
+    if (!enabled)
+        return;
+    connect(&calendar, &MeetingCalendar::approaching, this, [this](const QString &id, const QString &title) {
+        matchEvent("calendar", id, title);
+    });
+    const auto prune = [this, &calendar] {
+        if (calendar.busy())
+            return;
+        const auto previous = entries;
+        const auto events = calendar.connected() ? calendar.events() : QVariantList{};
+        for (auto &entry : entries) {
+            auto row = entry.toMap();
+            if (row.value("trigger") != "calendar" || !row.contains("pendingId"))
+                continue;
+            if (std::none_of(events.cbegin(), events.cend(), [&](const QVariant &event) {
+                    return event.toMap().value("id") == row.value("pendingId");
+                })) {
+                clearMatch(row);
+                entry = row;
+            }
+        }
+        if (previous != entries)
+            persist(&previous);
+    };
+    connect(&calendar, &MeetingCalendar::changed, this, prune);
+    prune();
+}
+
 bool RoutineScheduler::saveAgent(const QString &id, const QString &name, const QString &question,
                                  const QString &trigger, const QString &keyword, bool automatic) {
     if (!enabled || !validRoutine(name, question, 0) || keyword.size() > 120 ||
-        (trigger != "meeting" && trigger != "task" && trigger != "followUp") ||
+        (trigger != "meeting" && trigger != "task" && trigger != "followUp" && trigger != "calendar") ||
+        (trigger == "calendar" && automatic) ||
         (automatic && (!providerRegistry || !providerRegistry->configured() || providerRegistry->privateMode())))
         return false;
     const auto index = indexOf(id);
@@ -204,7 +235,8 @@ bool RoutineScheduler::saveAgent(const QString &id, const QString &name, const Q
 }
 
 bool RoutineScheduler::canDispatch(const QVariantMap &row) const {
-    return providerRegistry && !providerRegistry->privateMode() && providerRegistry->configured()
+    return row.value("trigger") != "calendar"
+        && providerRegistry && !providerRegistry->privateMode() && providerRegistry->configured()
         && !row.value("autoProvider").toString().isEmpty()
         && row.value("autoProvider").toString() == providerRegistry->activeProvider()
         && QDateTime::currentMSecsSinceEpoch() - row.value("lastAuto").toLongLong() >= 3600000;
