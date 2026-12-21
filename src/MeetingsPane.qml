@@ -24,7 +24,11 @@ ColumnLayout {
 
     spacing: 9
 
-    onVisibleChanged: meetings.searchTranscripts(visible ? meetingSearch.text : "")
+    onVisibleChanged: {
+        if (!visible && upcoming)
+            meetingTabs.currentIndex = 0
+        meetings.searchTranscripts(visible ? meetingSearch.text : "")
+    }
 
     function selectPassage(id, phrase) {
         if (!phrase || record?.id !== id)
