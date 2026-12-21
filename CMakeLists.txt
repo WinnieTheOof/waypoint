@@ -30,6 +30,10 @@ target_link_libraries(waypoint-native PRIVATE waypoint_core)
 enable_testing()
 add_executable(waypoint_tests tests/waypoint_tests.cpp src/resources.qrc)
 target_link_libraries(waypoint_tests PRIVATE waypoint_core Qt6::Test)
+# GCC runs out of memory optimizing the large window fixture on 2 GB builders.
+# Keep the browser and the shared core at their normal release settings.
+set_property(SOURCE tests/waypoint_tests.cpp APPEND PROPERTY COMPILE_OPTIONS
+  "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<CONFIG:Release>>:-O0>")
 add_test(NAME waypoint_tests COMMAND waypoint_tests)
 set_tests_properties(waypoint_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
