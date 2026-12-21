@@ -30,7 +30,7 @@ ColumnLayout {
     spacing: 8
 
     function reset() {
-        catalog.currentIndex = 0
+        catalog.currentIndex = workspace.workflows.length ? 0 : 1
         filter.clear()
         selected = null
         notice = ""
@@ -61,6 +61,7 @@ ColumnLayout {
         TextField {
             id: filter
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             placeholderText: qsTr("Find a skill")
         }
         Button {
@@ -68,6 +69,13 @@ ColumnLayout {
             text: qsTr("New skill")
             onClicked: pane.edit(null)
         }
+    }
+
+    Label {
+        Layout.fillWidth: true
+        visible: catalog.currentIndex === 1 && !workspace.workflows.length && !filter.text
+        text: qsTr("Choose a starter skill to review its steps or save your own version.")
+        wrapMode: Text.Wrap
     }
 
     ListView {

@@ -1638,6 +1638,18 @@ private slots:
         auto *detailText = item(window->contentItem(), "meetingDetailText");
         QVERIFY(detailText);
         QTRY_COMPARE(detailText->property("text").toString(), QString("Try the new workspace on a smaller display."));
+        auto *meetingSearch = item(window->contentItem(), "meetingSearch");
+        auto *meetingList = item(window->contentItem(), "meetingList");
+        QVERIFY(meetingSearch && meetingList);
+        for (const auto &query : {"DESIGN", "smaller", "approved"}) {
+            meetingSearch->setProperty("text", QString::fromLatin1(query));
+            QTRY_COMPARE(meetingList->property("count").toInt(), 1);
+        }
+        meetingSearch->setProperty("text", "unmatched term");
+        QTRY_COMPARE(meetingList->property("count").toInt(), 0);
+        QVERIFY(!detailText->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(window, "openDashboardMeeting", Q_ARG(QVariant, QVariant("sample"))));
+        QTRY_VERIFY(detailText->isVisible() && meetingSearch->property("text").toString().isEmpty());
         window->setProperty("libraryVisible", false);
         dashboard = item(window->contentItem(), "workspaceDashboard");
         QVERIFY(dashboard);
@@ -1652,6 +1664,74 @@ private slots:
 
         auto *address = item(window->contentItem(), "addressField");
         QVERIFY(address);
+        {
+            const QSize originalSize = window->size();
+            const auto capture = [&](const QString &name) {
+                const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR");
+                if (!folder.isEmpty())
+                    QVERIFY(window->grabWindow().save(QDir(folder).filePath(name + ".png")));
+            };
+            auto *toggle = item(window->contentItem(), "toggleActivitySidebar");
+            auto *send = item(window->contentItem(), "sendCompanionMessage");
+            auto *providerSwitch = item(window->contentItem(), "switchProviderButton");
+            QVERIFY(toggle && send && providerSwitch);
+            window->resize(720, 780);
+            QTRY_VERIFY(!window->property("sidebarDocked").toBool());
+            QTRY_VERIFY(address->width() >= 94 && send->isVisible()
+                        && send->mapToScene(QPointF(send->width(), 0)).x() <= window->width());
+            QTRY_VERIFY(providerSwitch->isVisible() && providerSwitch->width() > 0
+                        && providerSwitch->mapToScene(QPointF(providerSwitch->width(), 0)).x() <= window->width());
+            QTest::qWait(150);
+            capture("compact");
+            QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+            auto *drawer = window->findChild<QObject *>("activityDrawer");
+            QVERIFY(drawer);
+            QTRY_VERIFY(drawer->property("opened").toBool());
+            auto *side = drawer->property("contentItem").value<QQuickItem *>();
+            QVERIFY(side);
+            auto *routinesButton = item(side, "sideRoutines");
+            QVERIFY(routinesButton && routinesButton->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(routinesButton, "click"));
+            QTRY_VERIFY(!drawer->property("visible").toBool());
+            QCOMPARE(window->property("libraryMode").toString(), QString("routines"));
+            QVERIFY(QMetaObject::invokeMethod(window, "openSkills", Q_ARG(QVariant, QVariant())));
+            auto *skills = item(window->contentItem(), "skillList");
+            QTRY_VERIFY(skills && skills->isVisible() && skills->property("count").toInt() > 0);
+            QVERIFY(workspace.workflows().isEmpty());
+            window->setProperty("libraryVisible", false);
+            window->resize(1280, 800);
+            QTRY_VERIFY(window->property("sidebarDocked").toBool());
+            QVERIFY(QMetaObject::invokeMethod(window, "toggleCompanion"));
+            QTRY_VERIFY(item(window->contentItem(), "dashboardDraft"));
+            auto *draft = item(window->contentItem(), "dashboardDraft");
+            auto *edit = item(window->contentItem(), "reviewDashboardDraft");
+            QVERIFY(edit);
+            QTRY_VERIFY(draft->isVisible());
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+            QTest::qWait(180);
+            capture("workspace");
+            draft->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_End);
+            QTest::keyClick(window, Qt::Key_X);
+            QTRY_COMPARE(draft->property("text").toString(), QString("What did Alpha cost?x"));
+            auto *webMode = item(window->contentItem(), "dashboardWebMode");
+            auto *chatMode = item(window->contentItem(), "dashboardChatMode");
+            QVERIFY(webMode && chatMode);
+            QVERIFY(QMetaObject::invokeMethod(webMode, "click"));
+            QTRY_VERIFY(!draft->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(chatMode, "click"));
+            QTRY_VERIFY(draft->hasActiveFocus());
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?x"));
+            QTest::keyClick(window, Qt::Key_End);
+            QTest::keyClick(window, Qt::Key_Backspace);
+            QVERIFY(QMetaObject::invokeMethod(edit, "click"));
+            auto *prompt = item(window->contentItem(), "prompt");
+            QVERIFY(prompt);
+            QTRY_VERIFY(prompt->hasActiveFocus());
+            QCOMPARE(prompt->property("text").toString(), QString("What did Alpha cost?"));
+            QVERIFY(!window->property("companionRunning").toBool());
+            window->resize(originalSize);
+        }
         QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
         QTRY_VERIFY(address->hasActiveFocus());
 
@@ -2114,6 +2194,10 @@ private slots:
         QCOMPARE(activePage(), page);
         QTRY_COMPARE(page->property("title").toString(), QString("Start"));
         QTRY_VERIFY(!page->property("loading").toBool());
+        // Wait for the loaded page to reach the compositor before searching its text.
+        QTRY_VERIFY(window->isActive());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTest::qWait(100);
         auto *find = item(window->contentItem(), "findField");
         auto *matches = item(window->contentItem(), "findMatchCount");
         QVERIFY(find && matches);
@@ -2894,8 +2978,10 @@ private slots:
                     || !item(chatStrip, QString("tab-%1").arg(secondGroupTab))->isVisible());
         QCOMPARE(pageContextCount(), 0);
 
-        const auto downloadDirectory = dir.filePath("local downloads");
-        const auto alternateDirectory = dir.filePath("save as");
+        // The download store resolves aliases such as macOS /var -> /private/var.
+        const QDir downloadRoot(QDir(dir.path()).canonicalPath());
+        const auto downloadDirectory = downloadRoot.filePath("local downloads");
+        const auto alternateDirectory = downloadRoot.filePath("save as");
         QVERIFY(QDir().mkpath(downloadDirectory));
         QVERIFY(QDir().mkpath(alternateDirectory));
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
@@ -3745,6 +3831,7 @@ private slots:
             previousBottom = card->y() + card->height();
         }
         QVERIFY(QMetaObject::invokeMethod(providerDialog, "close"));
+        QTRY_VERIFY(!providerDialog->property("visible").toBool());
 
         // Verify upgraded page-agent.js handles ARIA checkboxes, number/date/contenteditable inputs,
         // press_key, and same-origin iframes in a live Qt WebEngine page.
@@ -3796,12 +3883,10 @@ private slots:
             return value.canConvert<QJSValue>() ? value.value<QJSValue>().toQObject() : value.value<QObject *>();
         };
         QObject *richView = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT(
-            (richView = getRichPage())
-                && richView->property("url").toUrl() == richUrl
-                && richView->property("title").toString() == "Rich controls fixture"
-                && !richView->property("loading").toBool(),
-            10000);
+        QTRY_VERIFY_WITH_TIMEOUT((richView = getRichPage()), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(richView->property("url").toUrl(), richUrl, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!richView->property("loading").toBool(), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(richView->property("title").toString(), QString("Rich controls fixture"), 10000);
 
         auto runRichJs = [&](const QString &script, QVariant *resultOut) {
             *resultOut = QVariant();

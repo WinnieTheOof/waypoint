@@ -7,6 +7,10 @@ ScrollView {
     objectName: "workspaceDashboard"
     required property var shell
     required property var recorder
+    required property var agent
+    property bool webMode: shell.setupDeferred
+    readonly property bool compose: !shell.companionVisible && !shell.splitVisible && !agent.running
+    readonly property bool drafting: compose && !webMode
     required property var store
     readonly property var recentMeetings: recorder.entries.filter(row => row.state !== "capturing").slice(0, 3)
     readonly property var reports: store.reports.filter(row => !row.meetingId).slice(0, 3)
@@ -164,12 +168,90 @@ ScrollView {
                 onClicked: dashboard.shell.reviewWorkspaceContext()
             }
         }
-        TextField {
-            objectName: "dashboardSearch"
+        Rectangle {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            placeholderText: qsTr("Search the web")
-            onAccepted: dashboard.shell.navigate(text)
+            implicitHeight: composer.implicitHeight + 20
+            radius: 18
+            color: dashboard.shell.surface
+            border.color: chatDraft.activeFocus || webSearch.activeFocus ? theme.accent : dashboard.shell.edge
+            ColumnLayout {
+                id: composer
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 3
+                TextField {
+                    id: webSearch
+                    objectName: "dashboardSearch"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: !dashboard.drafting
+                    background: null
+                    placeholderText: qsTr("Search the web")
+                    onAccepted: if (text.trim()) dashboard.shell.navigate(text)
+                }
+                TextField {
+                    id: chatDraft
+                    objectName: "dashboardDraft"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: dashboard.drafting
+                    background: null
+                    font.pixelSize: 17
+                    placeholderText: qsTr("Work with %1…").arg(dashboard.store.selectedCompanion || qsTr("Companion"))
+                    text: dashboard.agent.draftText
+                    maximumLength: 4000
+                    onTextEdited: dashboard.agent.draftText = text
+                    onAccepted: dashboard.shell.reviewDraft()
+                }
+                RowLayout {
+                    visible: dashboard.compose
+                    Layout.fillWidth: true
+                    ToolButton {
+                        objectName: "dashboardChatMode"
+                        text: qsTr("Chat")
+                        highlighted: dashboard.drafting
+                        onClicked: {
+                            dashboard.webMode = false
+                            chatDraft.forceActiveFocus()
+                        }
+                    }
+                    ToolButton {
+                        objectName: "dashboardWebMode"
+                        text: qsTr("Web")
+                        highlighted: dashboard.webMode
+                        onClicked: {
+                            dashboard.webMode = true
+                            webSearch.forceActiveFocus()
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Button {
+                        objectName: "reviewDashboardDraft"
+                        highlighted: true
+                        contentItem: Label {
+                            text: parent.text
+                            color: parent.enabled ? theme.accentForeground : dashboard.secondaryText
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font.weight: Font.DemiBold
+                        }
+                        text: dashboard.drafting ? qsTr("Open chat") : qsTr("Search")
+                        enabled: dashboard.drafting || Boolean(webSearch.text.trim())
+                        onClicked: dashboard.drafting ? dashboard.shell.reviewDraft() : dashboard.shell.navigate(webSearch.text)
+                    }
+                }
+            }
+        }
+        Flow {
+            visible: !dashboard.shell.sidebarDocked && body.width >= 300
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 4
+            ToolButton { text: qsTr("Chats"); onClicked: dashboard.shell.openChats() }
+            ToolButton { text: qsTr("Routines"); onClicked: dashboard.shell.openDashboardLibrary("routines") }
+            ToolButton { text: qsTr("Skills"); onClicked: dashboard.shell.openSkills() }
+            ToolButton { text: qsTr("Meetings"); onClicked: dashboard.shell.openMeetings() }
         }
         MeetingPanel {
             Layout.fillWidth: true

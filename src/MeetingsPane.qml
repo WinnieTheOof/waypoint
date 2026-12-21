@@ -7,7 +7,13 @@ ColumnLayout {
     required property var shell
     property bool dictation: false
     property string selectedId: ""
-    readonly property var record: meetings.entries.find(entry => entry.id === selectedId)
+    readonly property var listedMeetings: {
+        const query = meetingSearch.text.trim().toLowerCase()
+        return query ? meetings.entries.filter(entry =>
+            [entry.title, entry.summary, ...(entry.keyPoints || [])].some(value =>
+                String(value || "").toLowerCase().includes(query))) : meetings.entries
+    }
+    readonly property var record: listedMeetings.find(entry => entry.id === selectedId)
     readonly property bool idle: meetings.state === "idle"
     readonly property string transcriptText: record?.state === "transcribed" ? meetings.transcript(record.id) : ""
 
@@ -17,6 +23,7 @@ ColumnLayout {
         const index = meetings.entries.findIndex(entry => entry.id === id)
         if (index < 0)
             return
+        meetingSearch.clear()
         selectedId = id
         detailMode.currentIndex = record?.summary ? 1 : 0
         meetingList.positionViewAtIndex(index, ListView.Contain)
@@ -41,16 +48,19 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
+    Flow {
         Layout.fillWidth: true
+        spacing: 5
         Label {
             text: qsTr("Meetings")
             font.pixelSize: 19
             font.weight: Font.DemiBold
-            Layout.fillWidth: true
+            height: recordButton.implicitHeight
+            verticalAlignment: Text.AlignVCenter
         }
         Button {
             text: qsTr("Record")
+            id: recordButton
             objectName: "recordMeeting"
             visible: !shell.privateWindow
             enabled: pane.idle
@@ -79,7 +89,8 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
-    RowLayout {
+    Flow {
+        spacing: 4
         visible: meetings.captureActive || ["importing", "transcribing", "summarizing"].includes(meetings.state)
         Layout.fillWidth: true
         Label {
@@ -106,13 +117,25 @@ ColumnLayout {
         }
     }
 
+    TextField {
+        id: meetingSearch
+        objectName: "meetingSearch"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        visible: !shell.privateWindow && meetings.entries.length > 0
+        placeholderText: qsTr("Search meeting titles, notes and key points")
+        selectByMouse: true
+        Keys.onEscapePressed: clear()
+    }
+
     ListView {
         id: meetingList
+        objectName: "meetingList"
         Layout.fillWidth: true
         Layout.fillHeight: !pane.record
         Layout.preferredHeight: pane.record ? 119 : 220
         clip: true
-        model: meetings.entries
+        model: pane.listedMeetings
         delegate: ItemDelegate {
             required property var modelData
             width: meetingList.width
@@ -123,19 +146,25 @@ ColumnLayout {
         Label {
             anchors.centerIn: parent
             visible: meetingList.count === 0 && !shell.privateWindow
-            text: qsTr("Record a meeting or import existing audio.")
+            width: parent.width
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            text: meetings.entries.length ? qsTr("No matching meetings.") : qsTr("Record a meeting or import existing audio.")
         }
     }
 
     Connections {
         target: meetings
         function onChanged() {
+            if (meetings.captureActive || meetings.state === "importing" || !meetings.entries.length)
+                meetingSearch.clear()
             if (meetings.activeId && (!pane.selectedId || meetings.captureActive || meetings.state === "importing"))
                 pane.selectedId = meetings.activeId
         }
     }
 
-    RowLayout {
+    Flow {
+        spacing: 4
         visible: Boolean(pane.record)
         Layout.fillWidth: true
         Button {

@@ -10,6 +10,11 @@ Rectangle {
     border.color: shell.edge
 
     property bool dashboardExpanded: false
+    property alias draftText: prompt.text
+    function focusDraft() {
+        prompt.forceActiveFocus()
+        prompt.cursorPosition = prompt.length
+    }
     readonly property bool captureActive: !shell.privateWindow && meetings.captureActive
     onCaptureActiveChanged: {
         if (captureActive)
@@ -1671,8 +1676,8 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        anchors.leftMargin: Math.max(16, (pane.width - 900) / 2)
+        anchors.margins: pane.width < 380 ? 10 : 16
+        anchors.leftMargin: Math.max(pane.width < 380 ? 10 : 16, (pane.width - 900) / 2)
         anchors.rightMargin: anchors.leftMargin
         spacing: 9
 
@@ -1696,13 +1701,15 @@ Rectangle {
             }
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: 0
                 Label {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     text: workspace.selectedCompanion || qsTr("Companion")
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
-                    font.pixelSize: 24
+                    font.pixelSize: pane.width < 380 ? 17 : 20
                     font.weight: Font.DemiBold
                 }
                 ToolButton {
@@ -1722,15 +1729,20 @@ Rectangle {
             }
             ToolButton {
                 objectName: "toggleDashboard"
+                implicitWidth: pane.captureActive ? 87 : pane.width < 390 ? 32 : 97
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.name
                 visible: !shell.privateWindow
                 text: pane.captureActive ? (meetings.state === "recording" ? "● " + meetingPanel.clock : meetingPanel.status)
-                    : qsTr("Dashboard")
+                    : pane.width < 390 ? "⊞" : qsTr("Dashboard")
+                font.pixelSize: !pane.captureActive && pane.width < 390 ? 19 : 13
                 Accessible.name: pane.dashboardExpanded ? qsTr("Hide dashboard") : qsTr("Show dashboard")
                 highlighted: pane.dashboardExpanded
                 onClicked: pane.dashboardExpanded = !pane.dashboardExpanded
             }
             ToolButton {
                 objectName: "newCompanionChat"
+                implicitWidth: 32
                 text: "+"
                 Accessible.name: qsTr("New chat")
                 enabled: pane.canSwitchChat
@@ -1738,6 +1750,7 @@ Rectangle {
             }
             ToolButton {
                 objectName: "companionMenuButton"
+                implicitWidth: 32
                 text: "⋯"
                 Accessible.name: qsTr("Companion menu")
                 onClicked: companionMenu.open()
@@ -1825,7 +1838,7 @@ Rectangle {
                     }
                 }
             }
-            ToolButton { text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
+            ToolButton { implicitWidth: 32; text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
         }
 
         MeetingPanel {
@@ -1867,6 +1880,9 @@ Rectangle {
                     id: transcript
                     objectName: "chatTranscript"
                     Layout.fillWidth: true
+                    // Material derives negative padding from a missing background.
+                    topPadding: 4
+                    bottomPadding: 4
                     readOnly: true
                     selectByMouse: true
                     persistentSelection: true
@@ -1917,7 +1933,8 @@ Rectangle {
                                     required property int index
                                     required property var modelData
                                     objectName: "quickWorkflow-" + index
-                                    text: modelData.title
+                                    text: modelData.title.replace(/&/g, "&&")
+                                    width: Math.min(implicitWidth, parent.width)
                                     onClicked: pane.loadWorkflow(modelData)
                                 }
                             }
@@ -2612,7 +2629,11 @@ Rectangle {
                 spacing: 4
                 ToolButton {
                     objectName: "attachSources"
-                    text: pane.attachedPages.length > 0
+                    Accessible.name: qsTr("Attach sources")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    implicitWidth: pane.width < 380 ? 42 : implicitContentWidth + leftPadding + rightPadding
+                    text: pane.width < 380 ? (pane.attachedPages.length ? "+" + pane.attachedPages.length : "+") : pane.attachedPages.length > 0
                         ? qsTr("Sources (%1)").arg(pane.attachedPages.length) : qsTr("Attach sources")
                     onClicked: sourceDialog.open()
                 }
@@ -2651,6 +2672,7 @@ Rectangle {
                 }
                 ToolButton {
                     objectName: "modelPickerButton"
+                    width: Math.min(implicitWidth, parent.width)
                     text: shell.setupDeferred ? qsTr("Set up AI") : pane.activeModelLabel()
                     onClicked: pane.openModelPicker(true)
                 }
@@ -2669,6 +2691,7 @@ Rectangle {
                 ComboBox {
                     id: modePicker
                     objectName: "companionMode"
+                    Layout.minimumWidth: 0
                     Layout.fillWidth: true
                     Accessible.name: qsTr("Companion mode")
                     textRole: "label"

@@ -66,8 +66,8 @@ ListView {
         readonly property bool startsGroup: inStrip && Boolean(group) && index >= 0 && index < strip.model.count
             && (index === 0 || strip.model.get(index - 1)?.groupId !== groupId)
         readonly property bool showTab: inStrip && !group?.collapsed
-        readonly property int tabWidth: pinned ? 116 : 158
-        readonly property real badgeWidth: Math.min(148, Math.max(52, groupName.advanceWidth + 18))
+        readonly property int tabWidth: Math.min(pinned ? 116 : 158, Math.max(90, Math.floor((strip.width - 128) / 2)))
+        readonly property real badgeWidth: Math.min(strip.width < 460 ? 110 : 148, Math.max(52, groupName.advanceWidth + 18))
         width: (startsGroup ? badgeWidth + 4 : 0) + (showTab ? tabWidth + 4 : 0)
         height: strip.height
 

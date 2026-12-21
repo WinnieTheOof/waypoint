@@ -22,6 +22,16 @@ ApplicationWindow {
         ? agentProviders.setupDeferred : false
     property bool companionVisible: !setupDeferred
     property bool libraryVisible: false
+    property bool showSidebar: true
+    readonly property bool canDockSidebar: width >= 1150
+    readonly property bool sidebarDocked: canDockSidebar && showSidebar && !privateWindow
+    function openWorkspaceSearch() { universalSearch.openSearch() }
+    function reviewDraft() {
+        companionVisible = true
+        libraryVisible = false
+        companion.focusDraft()
+    }
+    onCanDockSidebarChanged: if (canDockSidebar && sideDrawer.opened) sideDrawer.close()
     property bool privateWindow: privateSession
     property bool sessionReady: false
     property int activeIndex: 0
@@ -48,6 +58,7 @@ ApplicationWindow {
     readonly property bool companionRunning: companion.running
     readonly property var page: viewEpoch > 0 && browserVisible && !libraryVisible ? viewAt(activeIndex) : null
     readonly property int tabCount: tabs.count
+    readonly property var tabModel: tabs
     readonly property bool splitVisible: browserVisible && splitTabId >= 0 && splitTabId !== activeTabId
         && tabs.get(tabIndex(splitTabId))?.ownerChat === activeOwner
     readonly property int activeTabId: tabs.count ? (tabs.get(activeIndex)?.tabId ?? -1) : -1
@@ -1264,6 +1275,8 @@ ApplicationWindow {
         if (!tabs.count) {
             const home = startupBehavior === "homepage" ? browserSettings.homepage : ""
             openTab(home, true, null)
+            if (!home && !privateWindow && !companion.chatId && !companion.draftText)
+                companionVisible = false
         }
         if (!launched) {
             const regular = firstTabFor("")
@@ -1544,7 +1557,24 @@ ApplicationWindow {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
                 spacing: 6
+                ToolButton {
+                    objectName: "toggleActivitySidebar"
+                    visible: !win.privateWindow
+                    text: "☰"
+                    font.pixelSize: 17
+                    implicitWidth: 34
+                    Accessible.name: qsTr("Toggle sidebar")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: {
+                        if (win.canDockSidebar)
+                            win.showSidebar = !win.showSidebar
+                        else
+                            sideDrawer.open()
+                    }
+                }
                 Label {
+                    visible: win.width >= 880
                     text: "Waypoint"
                     color: win.profileAccent
                     font.bold: true
@@ -1650,12 +1680,39 @@ ApplicationWindow {
         }
     }
 
+    Drawer {
+        id: sideDrawer
+        objectName: "activityDrawer"
+        parent: Overlay.overlay
+        width: 252
+        height: parent.height
+        interactive: !win.privateWindow && !win.canDockSidebar
+        dragMargin: 0
+        contentItem: ActivitySidebar {
+            shell: win
+            tabs: win.tabModel
+            agent: companion
+            onPicked: sideDrawer.close()
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
+        ActivitySidebar {
+            objectName: "dockedSidebar"
+            shell: win
+            tabs: win.tabModel
+            agent: companion
+            visible: win.sidebarDocked
+            Layout.preferredWidth: 226
+            Layout.fillHeight: true
+        }
         ColumnLayout {
+            id: browserColumn
+            Layout.minimumWidth: 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: win.browserVisible
@@ -1663,11 +1720,15 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
+                id: navigation
+                readonly property bool compact: browserColumn.width < 710
                 Layout.margins: 7
-                spacing: 4
-                ToolButton { text: "‹"; Accessible.name: qsTr("Back"); enabled: win.page?.canGoBack ?? false; onClicked: win.page.goBack() }
-                ToolButton { text: "›"; Accessible.name: qsTr("Forward"); enabled: win.page?.canGoForward ?? false; onClicked: win.page.goForward() }
+                Layout.minimumWidth: 0
+                spacing: compact ? 1 : 4
+                ToolButton { implicitWidth: 30; text: "‹"; Accessible.name: qsTr("Back"); enabled: win.page?.canGoBack ?? false; onClicked: win.page.goBack() }
+                ToolButton { implicitWidth: 30; text: "›"; Accessible.name: qsTr("Forward"); enabled: win.page?.canGoForward ?? false; onClicked: win.page.goForward() }
                 ToolButton {
+                    implicitWidth: 30
                     text: win.page?.loading ? "×" : "↻"
                     Accessible.name: win.page?.loading ? qsTr("Stop loading") : qsTr("Reload")
                     enabled: win.page !== null
@@ -1677,8 +1738,21 @@ ApplicationWindow {
                     id: addressField
                     objectName: "addressField"
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 94
+                    leftPadding: 12
+                    rightPadding: 12
+                    background: Rectangle {
+                        radius: 11
+                        implicitHeight: 40
+                        color: win.surface
+                        border.color: addressField.activeFocus ? win.profileAccent : win.edge
+                    }
                     selectByMouse: true
-                    placeholderText: qsTr("Search or enter an address")
+                    Accessible.name: qsTr("Search or enter an address")
+                    placeholderText: activeFocus ? "" : Accessible.name
+                    topPadding: 8
+                    bottomPadding: 8
+                    verticalAlignment: TextInput.AlignVCenter
                     text: win.page ? String(win.page.url) : ""
                     onAccepted: win.navigate(text)
                     Connections {
@@ -1704,14 +1778,41 @@ ApplicationWindow {
                     }
                 }
                 ToolButton {
-                    text: "☆"
+                    implicitWidth: 32
+                    text: {
+                        void workspace.bookmarks
+                        return win.page && workspace.isBookmarked(win.page.url) ? "★" : "☆"
+                    }
                     Accessible.name: qsTr("Toggle bookmark")
                     enabled: win.page !== null && !win.privateWindow
                     onClicked: workspace.toggleBookmark(win.page.url, win.page.title)
                 }
-                ToolButton { text: qsTr("Library"); onClicked: win.libraryVisible = !win.libraryVisible }
-                ToolButton { objectName: "openSettingsButton"; text: qsTr("Settings"); onClicked: win.openSettings("") }
-                ToolButton { text: qsTr("Companion"); highlighted: win.companionVisible; onClicked: win.toggleCompanion() }
+                ToolButton {
+                    text: navigation.compact ? "☷" : qsTr("Library")
+                    implicitWidth: navigation.compact ? 32 : 70
+                    Accessible.name: qsTr("Library")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: win.libraryVisible = !win.libraryVisible
+                }
+                ToolButton {
+                    objectName: "openSettingsButton"
+                    text: navigation.compact ? "⚙" : qsTr("Settings")
+                    implicitWidth: navigation.compact ? 32 : 76
+                    Accessible.name: qsTr("Settings")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: win.openSettings("")
+                }
+                ToolButton {
+                    text: navigation.compact ? "◫" : qsTr("Companion")
+                    implicitWidth: navigation.compact ? 32 : 107
+                    Accessible.name: qsTr("Companion")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    highlighted: win.companionVisible
+                    onClicked: win.toggleCompanion()
+                }
             }
 
             RowLayout {
@@ -1809,6 +1910,7 @@ ApplicationWindow {
                     width: win.splitVisible ? Math.floor(parent.width / 2) : parent.width
                     height: parent.height
                     sourceComponent: WorkspaceDashboard {
+                        agent: companion
                         shell: win
                         recorder: meetings
                         store: workspace
@@ -1839,7 +1941,7 @@ ApplicationWindow {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 24
+                    anchors.margins: browserColumn.width < 500 ? 10 : 24
                     visible: win.libraryVisible
                     spacing: 8
                     RowLayout {
@@ -2156,6 +2258,14 @@ ApplicationWindow {
                                 + win.selectedReport.body + workspace.tableText(win.selectedReport.table || {}))
                         }
                         Button {
+                            objectName: "continueReportChat"
+                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId)
+                                && !win.selectedReport?.planId && !win.selectedReport?.runKey
+                            enabled: companion.canSwitchChat
+                            text: qsTr("Continue chat")
+                            onClicked: win.openReportChat()
+                        }
+                        Button {
                             visible: win.libraryMode === "runs" && !win.selectedReport?.planId && !win.selectedReport?.runKey
                             text: qsTr("Review and rerun")
                             onClicked: {
@@ -2204,14 +2314,6 @@ ApplicationWindow {
                                 MenuItem { objectName: "exportReportSlides"; text: qsTr("Slides (HTML)"); onTriggered: win.exportSelectedReportHtml(true) }
                             }
                         }
-                        Button {
-                            objectName: "continueReportChat"
-                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId)
-                                && !win.selectedReport?.planId && !win.selectedReport?.runKey
-                            enabled: companion.canSwitchChat
-                            text: qsTr("Continue chat")
-                            onClicked: win.openReportChat()
-                        }
                         Button { text: qsTr("Back to library"); onClicked: win.selectedReport = null }
                     }
                 }
@@ -2242,7 +2344,8 @@ ApplicationWindow {
             visible: win.companionVisible && (win.chatLayout !== "wide" || win.libraryVisible)
             Layout.fillWidth: !win.browserVisible
             Layout.fillHeight: true
-            Layout.preferredWidth: win.chatLayout === "pages" ? win.width / 2 : Math.min(420, win.width * 0.45)
+            Layout.minimumWidth: win.browserVisible ? 330 : 0
+            Layout.preferredWidth: Math.min(420, (win.width - (win.sidebarDocked ? 226 : 0)) * 0.46)
             onChatIdChanged: {
                 if (win.activeOwner && win.activeOwner !== chatId)
                     win.chatLayout = "full"
@@ -2347,7 +2450,8 @@ ApplicationWindow {
             addressField.forceActiveFocus()
         }
         onProviderSelected: function(providerId) {
-            win.companionVisible = true
+            if (win.page || win.libraryVisible || companion.chatId || companion.draftText || companion.running)
+                win.companionVisible = true
             const info = typeof agentProviders !== "undefined" && agentProviders
                 ? agentProviders.providerDetails(providerId) : null
             win.browserStatus = qsTr("Active AI provider set to %1.").arg(info?.name || providerId)
