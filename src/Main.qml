@@ -174,6 +174,13 @@ ApplicationWindow {
         routinesPane.showPending()
     }
 
+    function revealRoutine(id) {
+        if (!privateWindow) {
+            openDashboardLibrary("routines")
+            routinesPane.showList(false, id)
+        }
+    }
+
     function openDashboardLibrary(section, entry = null) {
         if (privateWindow)
             return
@@ -1205,6 +1212,20 @@ ApplicationWindow {
             openSkills()
             return
         }
+        if (address === "waypoint://meetings" || address === "waypoint://calendar"
+                || address === "waypoint://routines" || address === "waypoint://agents") {
+            if (privateWindow)
+                return
+            if (address === "waypoint://meetings")
+                openMeetings()
+            else if (address === "waypoint://calendar")
+                showCalendar()
+            else {
+                openDashboardLibrary("routines")
+                routinesPane.showList(address === "waypoint://agents")
+            }
+            return
+        }
         if (address === "waypoint://settings") {
             openSettings("")
             return
@@ -1401,6 +1422,10 @@ ApplicationWindow {
     Shortcut { sequence: win.configuredShortcut("bookmark", "Ctrl+D"); enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.browserVisible && tabs.count > 1; onActivated: win.nextVisibleTab() }
 
+    TaskDetails {
+        id: taskDetails
+        shell: win
+    }
     UniversalSearchDialog {
         id: universalSearch
         shell: win
@@ -1415,6 +1440,15 @@ ApplicationWindow {
                 }
             } else if (kind === "chat") {
                 win.resumeChat(payload.id)
+            } else if (kind === "meeting") {
+                win.openDashboardMeeting(payload.id)
+            } else if (kind === "event" && !win.privateWindow) {
+                win.showCalendar()
+                meetingsPane.revealEvent(payload.id)
+            } else if (kind === "task" && !win.privateWindow) {
+                taskDetails.showTask(payload.id)
+            } else if (kind === "routine" && !win.privateWindow) {
+                win.revealRoutine(payload.id)
             } else if (kind === "project") {
                 if (typeof libraryProjects !== "undefined" && libraryProjects)
                     libraryProjects.selectProject(payload.id)

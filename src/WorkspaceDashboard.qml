@@ -15,6 +15,35 @@ ScrollView {
     readonly property var recentMeetings: recorder.entries.filter(row => row.state !== "capturing").slice(0, 3)
     readonly property var reports: store.reports.filter(row => !row.meetingId).slice(0, 3)
     readonly property var recentPages: store.history.slice(0, 4)
+    readonly property var activity: {
+        if (shell.privateWindow)
+            return []
+        const rows = agent.delegations.rows.slice()
+        if (agent.running && agent.phase !== "delegated")
+            rows.unshift({title: agent.goal, phase: agent.phase, foreground: true,
+                         needsInput: agent.phase === "waiting_user"})
+        for (const routine of routineScheduler.routines) {
+            if (routine.state === "running" || routine.queued)
+                rows.push({title: routine.name, queued: routine.queued, activeRoutine: routine.id})
+        }
+        return rows
+    }
+
+    function activityDetail(entry) {
+        if (entry.needsInput)
+            return qsTr("Needs input")
+        if (entry.phase === "approval" || entry.phase === "revising")
+            return qsTr("Needs review")
+        if (entry.queued)
+            return qsTr("Queued")
+        if (entry.foreground || entry.activeRoutine || entry.runKey)
+            return qsTr("Running")
+        const state = {finished: qsTr("Finished"), blocked: qsTr("Blocked"), failed: qsTr("Failed"),
+                       stopped: qsTr("Stopped"), interrupted: qsTr("Interrupted")}
+        return [state[entry.state] || entry.state, entry.provider,
+                entry.date ? new Date(entry.date).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""]
+            .filter(Boolean).join(" · ")
+    }
     readonly property color secondaryText: Qt.alpha(theme.foreground, 0.68)
     property var recentChats: []
     function refreshChats() {
@@ -56,6 +85,7 @@ ScrollView {
         required property var rows
         required property string emptyText
         required property string kind
+        property bool showHistory: true
         signal browse()
         signal selected(var entry)
         Layout.fillWidth: true
@@ -82,6 +112,12 @@ ScrollView {
                     font.weight: Font.DemiBold
                     text: card.heading
                     elide: Text.ElideRight
+                }
+                ToolButton {
+                    objectName: card.kind === "activity" ? "toggleRecentActivity" : ""
+                    visible: card.kind === "activity" && dashboard.store.runs.length > 0
+                    text: card.showHistory ? qsTr("Hide history") : qsTr("Show history")
+                    onClicked: card.showHistory = !card.showHistory
                 }
                 ToolButton {
                     text: qsTr("View all")
@@ -117,7 +153,7 @@ ScrollView {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
-                            text: modelData.title || modelData.url || card.heading
+                            text: modelData.routineName || modelData.title || modelData.url || card.heading
                             font.weight: Font.Medium
                             color: theme.foreground
                         }
@@ -125,6 +161,7 @@ ScrollView {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: card.kind === "meetings" ? dashboard.meetingDetail(modelData)
+                                : card.kind === "activity" ? dashboard.activityDetail(modelData)
                                 : card.kind === "chats" ? [modelData.pinned ? qsTr("Pinned") : "",
                                     modelData.unread ? qsTr("Unread") : "", modelData.companion
                                     || new Date(modelData.updated).toLocaleDateString()].filter(Boolean).join(" · ")
@@ -296,6 +333,22 @@ ScrollView {
             Layout.minimumWidth: 0
             shell: dashboard.shell
             recorder: dashboard.recorder
+        }
+        Section {
+            heading: qsTr("Activity")
+            kind: "activity"
+            visible: dashboard.activity.length > 0 || dashboard.store.runs.length > 0
+            rows: dashboard.activity.concat(showHistory ? dashboard.store.runs.slice(0, 3) : [])
+            emptyText: qsTr("No active runs.")
+            onBrowse: dashboard.shell.openTaskHistory()
+            onSelected: entry => {
+                if (entry.foreground)
+                    dashboard.shell.companionVisible = true
+                else if (entry.activeRoutine)
+                    dashboard.shell.revealRoutine(entry.activeRoutine)
+                else
+                    dashboard.shell.openDashboardLibrary("runs", entry)
+            }
         }
         GridLayout {
             Layout.fillWidth: true

@@ -26,6 +26,17 @@ ColumnLayout {
         border.color: Qt.alpha(pane.foreground, 0.18)
     }
 
+    function showList(agentsOnly, id = "") {
+        const target = id && routineScheduler.routines.find(row => row.id === id)
+        search.text = target?.name || ""
+        filter.currentIndex = agentsOnly ? 5 : 0
+        const index = target ? list.model.findIndex(row => row.id === id) : -1
+        list.currentIndex = Math.max(0, index)
+        list.positionViewAtIndex(list.currentIndex, ListView.Beginning)
+        if (target)
+            list.forceActiveFocus()
+    }
+
     function showPending() {
         search.clear()
         filter.currentIndex = 4
@@ -325,6 +336,12 @@ ColumnLayout {
             id: row
             required property var modelData
             width: list.width
+            background: Rectangle {
+                radius: 8
+                color: row.ListView.isCurrentItem && list.activeFocus ? Qt.alpha(pane.foreground, 0.08) : "transparent"
+                border.color: row.ListView.isCurrentItem && list.activeFocus
+                    ? pane.foreground : Qt.alpha(pane.foreground, 0.24)
+            }
             ColumnLayout {
                 anchors.fill: parent
                 RowLayout {

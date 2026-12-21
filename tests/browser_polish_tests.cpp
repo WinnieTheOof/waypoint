@@ -854,6 +854,40 @@ private slots:
         }
     }
 
+    void universalSearchFindsLocalWorkOnlyInTheLinkedProfile() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/UniversalSearchDialog.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const auto recorder = engine.evaluate("({entries: [{id:'m', title:'Planning', keyPoints:['Juniper budget']},"
+            "{id:'voice', title:'Juniper dictation', dictation:true}], tasks: [{id:'t', text:'Juniper task'}]})");
+        const auto rules = engine.evaluate("({routines: [{id:'r', name:'Watch', keyword:'Juniper', trigger:'task', question:'News'}]})");
+        const auto feed = engine.evaluate("({connected:false, events:[{id:'e', title:'Juniper event', start:1000}]})");
+        const QScopedPointer<QObject> dialog(component.createWithInitialProperties({
+            {"meetingModel", QVariant::fromValue(recorder)}, {"calendarModel", QVariant::fromValue(feed)},
+            {"routineModel", QVariant::fromValue(rules)}
+        }));
+        QVERIFY2(dialog, qPrintable(component.errorString()));
+        auto *input = dialog->findChild<QObject *>("universalSearchInput");
+        QVERIFY(input);
+        const auto results = [&] { return dialog->property("results").value<QJSValue>().toVariant().toList(); };
+        input->setProperty("text", "Juniper");
+        QCOMPARE(results().size(), 3);
+        auto calendar = feed;
+        calendar.setProperty("connected", true);
+        input->setProperty("text", "JUNIPER");
+        QCOMPARE(results().size(), 4);
+        QSet<QString> kinds;
+        for (const auto &result : results()) {
+            const auto row = result.toMap();
+            kinds.insert(row.value("kind").toString());
+            QCOMPARE(row.value("payload").toMap().keys(), QStringList{"id"});
+        }
+        QCOMPARE(kinds, (QSet<QString>{"event", "routine", "meeting", "task"}));
+        dialog->setProperty("privateWindow", true);
+        input->setProperty("text", "juniper");
+        QVERIFY(results().isEmpty());
+    }
+
     void settingsKeepRejectedUrlsAvailableForCorrection() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

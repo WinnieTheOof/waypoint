@@ -9,8 +9,16 @@ ColumnLayout {
     property string pickerError: ""
     readonly property bool linked: meetingCalendar.connected
     readonly property bool preview: meetingCalendar.previewing
+    property string selectedId: ""
+    function reveal(id) {
+        selectedId = id
+        const index = meetingCalendar.events.findIndex(row => row.id === id)
+        if (index >= 0)
+            agenda.positionViewAtIndex(index, ListView.Beginning)
+    }
     onVisibleChanged: {
         if (!visible) {
+            selectedId = ""
             calendarPicker.cancel()
             if (preview)
                 meetingCalendar.reset()
@@ -100,6 +108,7 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
     ListView {
+        id: agenda
         objectName: "calendarEvents"
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -113,7 +122,8 @@ ColumnLayout {
             implicitHeight: fields.implicitHeight + 20
             radius: 12
             color: row.modelData.due ? Qt.alpha(theme.accent, 0.08) : upcoming.shell.surface
-            border.color: row.modelData.due ? Qt.alpha(theme.accent, 0.3) : upcoming.shell.edge
+            border.color: row.modelData.id === upcoming.selectedId ? theme.accent
+                : row.modelData.due ? Qt.alpha(theme.accent, 0.3) : upcoming.shell.edge
             RowLayout {
                 id: fields
                 width: parent.width - 24

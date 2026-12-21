@@ -63,6 +63,10 @@ ColumnLayout {
         meetingTabs.currentIndex = 2
     }
 
+    function revealEvent(id) {
+        calendarAgenda.reveal(id)
+    }
+
     function openSpeechSettings() {
         modelDialog.open()
     }
@@ -166,6 +170,7 @@ ColumnLayout {
     }
 
     UpcomingMeetings {
+        id: calendarAgenda
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0

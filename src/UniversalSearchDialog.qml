@@ -19,6 +19,9 @@ Dialog {
     property var chatHistoryModel: typeof chatHistory !== "undefined" ? chatHistory : null
     property var workspaceModel: typeof workspace !== "undefined" ? workspace : null
     property var settingsModel: typeof browserSettings !== "undefined" ? browserSettings : null
+    property var meetingModel: typeof meetings !== "undefined" ? meetings : null
+    property var calendarModel: typeof meetingCalendar !== "undefined" ? meetingCalendar : null
+    property var routineModel: typeof routineScheduler !== "undefined" ? routineScheduler : null
     property bool privateWindow: false
     property var results: []
 
@@ -104,11 +107,58 @@ Dialog {
         return score
     }
 
+    function workspaceMatches(tokens, items, limit) {
+        if (privateWindow || !tokens.length)
+            return
+        // Search metadata only. Large transcripts are scanned in the Meetings pane.
+        const matches = []
+        function add(kind, id, badge, title, detail, extra = "") {
+            if (!id || !title)
+                return
+            const score = matchScore(tokens, title, [badge, detail, extra].join(" "))
+            if (score > 0)
+                matches.push({kind, badge, title, subtitle: detail, score: score + 16,
+                              priority: 4, payload: {id}})
+        }
+        const entries = meetingModel?.entries || []
+        const titles = new Map()
+        for (const meeting of entries) {
+            if (meeting.dictation)
+                continue
+            titles.set(meeting.id, meeting.title)
+            const notes = (meeting.keyPoints || []).join(" ")
+            add("meeting", meeting.id, meeting.state === "transcribed" ? qsTr("Meeting") : qsTr("Recording"),
+                meeting.title, notes || meeting.date || "", meeting.summary || "")
+        }
+        for (const task of meetingModel?.tasks || [])
+            add("task", task.id, qsTr("Task"), task.text,
+                [task.done ? qsTr("Completed") : qsTr("Open"), titles.get(task.meetingId)].filter(Boolean).join(" · "))
+        for (const row of routineModel?.routines || [])
+            add("routine", row.id, row.trigger ? qsTr("Agent") : qsTr("Routine"), row.name,
+                row.paused ? qsTr("Paused") : row.pendingId && !row.queued ? qsTr("Needs review") : row.question,
+                [row.keyword, row.companion, row.question].join(" "))
+        if (calendarModel?.connected) {
+            for (const event of calendarModel.events)
+                add("event", event.id, qsTr("Upcoming"), event.title,
+                    new Date(event.start).toLocaleString(Qt.locale(), Locale.ShortFormat))
+        }
+        matches.sort((a, b) => b.score - a.score)
+        const counts = {}
+        for (const match of matches) {
+            const count = counts[match.kind] || 0
+            if (count < limit) {
+                items.push(match)
+                counts[match.kind] = count + 1
+            }
+        }
+    }
+
     function refreshResults() {
         const trimmed = queryField.text.trim()
         const tokens = trimmed ? trimmed.toLowerCase().split(/\s+/).filter(Boolean) : []
         const perCategoryLimit = tokens.length > 0 ? 10 : 6
         const items = []
+        workspaceMatches(tokens, items, perCategoryLimit)
 
         // 1. Open Tabs
         if (tabsModel) {
@@ -225,7 +275,7 @@ Dialog {
         }
 
         // 5. Reports
-        if (workspaceModel && workspaceModel.reports) {
+        if (!privateWindow && workspaceModel && workspaceModel.reports) {
             const reports = workspaceModel.reports
             let added = 0
             for (let i = 0; i < reports.length && added < perCategoryLimit; i++) {
@@ -251,7 +301,7 @@ Dialog {
         }
 
         // 5b. Workspace Projects
-        if (typeof libraryProjects !== "undefined" && libraryProjects && libraryProjects.projects) {
+        if (!privateWindow && typeof libraryProjects !== "undefined" && libraryProjects && libraryProjects.projects) {
             const projList = libraryProjects.projects
             let added = 0
             for (let i = 0; i < projList.length && added < perCategoryLimit; i++) {
@@ -390,7 +440,7 @@ Dialog {
             id: queryField
             objectName: "universalSearchInput"
             Layout.fillWidth: true
-            placeholderText: qsTr("Search tabs, chats, bookmarks, history, reports, skills, and settings")
+            placeholderText: qsTr("Search tabs, chats, meetings, tasks, routines and more")
             Accessible.name: qsTr("Quick search")
             onTextChanged: dialog.refreshResults()
             Keys.onDownPressed: function(event) {
