@@ -25,3 +25,15 @@ Codex and Gemini can fall back to their existing one-shot invocation if the init
 4. Repeat with each installed and signed-in tool. Record the version, model, effort, startup time, later turn times, and token counts when reported. Compare similar tasks with reuse disabled. Provider-side caching, response time and usage reporting vary.
 
 The offline fixture in `tests/operate_provider.py` records process IDs and turn counts using synthetic prompts. These checks cover process reuse and message handling. Real provider latency and billing require separate measurement.
+
+## Opt-in synthetic form
+
+The `liveOperateForm` test asks each selected CLI to propose two field edits and a completion step. It simulates each edit locally without visiting a website or submitting a form. Live requests use the signed-in account and can consume plan usage. The test skips every provider by default.
+
+After building on Linux, this example measures Codex alone.
+
+```sh
+WAYPOINT_LIVE_FORM=codex WAYPOINT_SESSION_TIMING=1 build/multi_provider_tests liveOperateForm:codex
+```
+
+To test several providers, list their IDs separated by commas in `WAYPOINT_LIVE_FORM` and omit the row suffix. Each step reports elapsed milliseconds and cached input tokens when available.

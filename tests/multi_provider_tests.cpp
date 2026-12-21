@@ -983,6 +983,55 @@ private slots:
         QVERIFY(!workspace.reports().isEmpty());
     }
 
+    void liveOperateForm_data() {
+        QTest::addColumn<QString>("provider");
+        for (const auto &id : AgentProvider::providerIds())
+            QTest::newRow(qPrintable(id)) << id;
+    }
+
+    void liveOperateForm() {
+        QFETCH(QString, provider);
+        if (!qEnvironmentVariable("WAYPOINT_LIVE_FORM").split(',').contains(provider))
+            QSKIP("Opt in with WAYPOINT_LIVE_FORM and the specific provider IDs.");
+        QVERIFY(AgentProvider::isInstalled(provider));
+        Backend backend;
+        QSignalSpy completed(&backend, &Backend::completed);
+        QSignalSpy usage(&backend, &Backend::tokenUsage);
+        const QString url = "https://example.invalid/waypoint-form";
+        QJsonObject request{{"provider", provider}, {"operate_tab", true}, {"operate_session", "sample"},
+                            {"page", url}, {"question", "Fill the two fields in order. Set City to Turku, then Color "
+                             "to blue. Once both are filled return done. Never submit the form."}};
+        // The entire page is synthetic. No proposal is executed on a real site.
+        QJsonArray steps;
+        for (int i = 0; i < 3; ++i) {
+            const auto city = i > 0 ? "Turku" : "";
+            const auto color = i > 1 ? "blue" : "";
+            const QJsonArray controls{
+                QJsonObject{{"id", 1}, {"kind", "type"}, {"label", "City"}, {"value", city}},
+                QJsonObject{{"id", 2}, {"kind", "type"}, {"label", "Color"}, {"value", color}}};
+            request["browser_state"] = QJsonObject{{"page", url}, {"text", "Sample form"}, {"controls", controls},
+                                                     {"steps", steps}, {"remaining", 3 - i}};
+            QElapsedTimer clock;
+            clock.start();
+            usage.clear();
+            backend.askWithContext(request);
+            if (completed.size() == i)
+                QVERIFY(completed.wait(130000));
+            QCOMPARE(completed.size(), i + 1);
+            const auto stats = usage.isEmpty() ? QVariantMap{} : usage.last().last().toMap();
+            qInfo("step=%d elapsed_ms=%lld cached_input=%lld", i + 1, static_cast<long long>(clock.elapsed()),
+                  stats.value("cached_input_tokens", -1).toLongLong());
+            QVERIFY2(backend.succeeded(), "Provider did not return a valid response");
+            const auto action = backend.action();
+            QCOMPARE(action.value("kind").toString(), i == 2 ? QString("done") : QString("type"));
+            if (i < 2) {
+                QCOMPARE(action.value("target").toInt(), i + 1);
+                QCOMPARE(action.value("value").toString(), i == 0 ? QString("Turku") : QString("blue"));
+                steps.append(i == 0 ? "Typed Turku into City" : "Typed blue into Color");
+            }
+        }
+    }
+
     void liveAntigravitySmokeTest() {
         if (qEnvironmentVariable("WAYPOINT_LIVE_AGY") != QStringLiteral("1"))
             QSKIP("Set WAYPOINT_LIVE_AGY=1 to run the opt-in live agy CLI smoke test.");
