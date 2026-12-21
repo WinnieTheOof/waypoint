@@ -159,9 +159,17 @@ Use a disposable regular profile with fictional data. Keep requests unsent.
 
 ### 12. First routine
 
-1. In a fresh profile, choose **Browse without AI**. Open **Routines** at the narrowest window size. Use Tab and Enter to open each example and check the suggested frequency.
+1. In a fresh profile, choose **Browse without AI**. Open **Routines** at the narrowest window size. Use Tab and Enter to open each timed example and check the suggested frequency.
 2. Edit the question and choose **Set up AI**. Cancel setup and verify the edited draft remains open. Cancel the draft and confirm the list is still empty.
 3. With a configured test provider, choose the weekly example and set a start delay of 1,440 minutes. Select **Schedule** once. Check that one item appears. Filter by an unrelated term and check for **Clear filters**. Remove the test item before it runs and confirm the examples return.
+
+### 13. Proactive agents
+
+1. With **Browse without AI**, create an agent for **When I add a task**. Enter `Linux` as the filter and a public question about browser releases. Verify that automatic runs are unavailable.
+2. Add an unrelated task and then “Review LINUX support”. Check for one suggestion on the dashboard and in the sidebar. Open **Review**, read the matched task and question, close Waypoint and reopen the same profile. The suggestion should still be there.
+3. Dismiss the suggestion and check the count disappears. Add another match and mark its source done. Confirm it disappears too. Check that pausing the agent suppresses new matches.
+4. With a configured test provider, open an editable **After a Linux meeting** example. Verify that automatic runs start unchecked. Import synthetic speech with a matching title and transcribe it. Check the compact dashboard. Retranscribe the same meeting and check for duplicate suggestions. Check that a private window shows none.
+5. For an authorized provider test, opt into automatic research with a dedicated test agent. Check the first new match saves a report and a history entry. Verify a second match within an hour waits for review. Switch providers and verify the new provider receives no automatic run. Remove the test agents.
 
 ## Test Run Log
 

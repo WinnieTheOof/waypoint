@@ -123,6 +123,24 @@ Edit the name, question, start delay and recurrence. If you chose **Browse witho
 
 When due, Waypoint uses its public-search workers and saves the result in **Reports** and **Task history**. You can pause, resume, remove, or run a routine immediately. **Run now** keeps the next scheduled time. Waypoint runs these routines while the regular profile is open. If a scheduled time passes while it is closed, Waypoint runs the most recent missed occurrence when it next opens that profile.
 
+## Set up a proactive agent
+
+Open **Routines → New agent** in a regular profile. Give the agent a name and a question for public web research. You can start with **After a Linux meeting** when the list is empty.
+
+| Watch for | What Waypoint checks on this device |
+| --- | --- |
+| After a meeting is transcribed | The meeting title and its first successful transcript, including imported audio. |
+| When I add a task | The text of a new task you enter on the dashboard. |
+| When a meeting suggests a task | The text of each follow-up extracted from the first transcript. |
+
+Add a phrase to narrow matches. For example, an agent watching meeting follow-ups for `Linux` could ask “Which Linux browser releases changed screen sharing this month? Link to release notes.” Matching ignores case. Leave the phrase empty to match every new event of the selected type. Dictation, repeat transcriptions and previously saved items do not trigger agents.
+
+Select **Create agent**. By default, you can review a match from the new-tab dashboard, the compact dashboard beside chat, or **Routines → Needs review**. Check the source and saved question, then choose **Run research** or **Dismiss**. You can create a review-only agent before configuring AI. A run uses the saved question and public sources. Waypoint does not attach the task, meeting, keyword or companion instructions.
+
+**Run automatically** opts this agent into public research with the named provider while the profile is open. Each run uses the provider's allowance for two researchers and a final report. Each agent can start one automatic run per hour. A match during that hour or while another provider is selected waits for review. Waypoint keeps one outstanding suggestion per agent and combines further matches by keeping the first. A queued match left on restart also waits for review.
+
+Find results in **Reports** or open the agent's **History**. Pause or edit an agent to clear its outstanding suggestion. Completing or removing a matched task or deleting the source meeting clears its suggestion too. Use **Stop routine** to interrupt research already in progress.
+
 ## Meeting notes and dictation
 
 Open **Library → Meetings** to record or import audio. Choose the microphone, desktop output, or both, and start recording. Waypoint places a recording indicator in the tab strip while capture is active. You can pause, resume, stop and save, or discard the recording. Recognized Meet, Zoom and Teams pages offer a recording setup button.
