@@ -184,6 +184,12 @@ Use a disposable regular profile with fictional data. Keep requests unsent.
 1. Open a chat with a reply longer than 1,800 characters and a source link in the middle. Confirm the preview includes the opening, ending and link. Use **Copy result** and verify the middle is present in the copied text.
 2. Focus **Show full replies** with Tab, press Space, scroll halfway down and switch chats. Return to the long reply and check the same passage is visible. Repeat after a clean restart and a resize. Confirm pending approvals and follow-ups stay visible.
 
+### 16. Workspace search and activity
+
+1. In a regular profile press Ctrl+K and search a task by text, a meeting by key point, an agent by its keyword and a linked event by title. Open each result using Enter. Verify a task opens for review and an agent opens without running. Repeat the searches in a private window to check isolation.
+2. With two active research jobs and a completed run, open a new tab. Check the Activity entries, hide history and open one active job. Confirm the selected job is the one shown and the other keeps running.
+3. Use `waypoint://meetings`, `waypoint://calendar`, `waypoint://agents` and `waypoint://routines` at narrow and wide sizes. Check keyboard focus, translated labels and scrolling with a long list.
+
 ## Test Run Log
 
 | Date | Branch / Commit | Machine / OS | Provider / Model | Test | Result | Notes |

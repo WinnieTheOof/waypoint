@@ -105,7 +105,9 @@ Open **waypoint://settings/providers** (shown automatically on first launch of a
 
 Open **Library → Privacy** or visit `waypoint://settings/privacy` to toggle built-in ad/tracker request blocking and cosmetic element hiding, manage allowlisted hosts, add custom rules, import local EasyList filter lists, inspect profile storage usage, clear browsing data (HTTP cache, cookies, history, site permissions, and download history), run an allowlisted local profile reset, or export a redacted support log (automatically stripping URL queries, user info, home paths, tokens, cookies, messages, and memories).
 
-Press **Ctrl+K** anywhere to open **Universal search** across open tabs, saved chats, bookmarks, history, reports, skills, and settings routes.
+Press **Ctrl+K** anywhere to open **Universal search** across open tabs, saved chats, bookmarks, history, reports, projects, skills and settings. In a regular profile, type a query to include meeting titles, notes, key points, tasks, linked calendar events, routines and agents. Open a task to mark it complete, reopen it, create a skill or view the source meeting. Full transcript search is available within Meetings.
+
+Use `waypoint://meetings`, `waypoint://calendar`, `waypoint://routines` or `waypoint://agents` in the address bar to jump to a workspace view. The new-tab **Activity** section lists active work and the last three runs. Select an entry for its details, **Hide history** to keep only live activity, or **View all** for Task history.
 
 While a task is running, write another message and choose **Queue follow-up**. The chat runs its queued messages in order, using the active task’s mode and the attachments selected for each message. Choose **Steer** on a queued message, or press **Ctrl+Enter** with a new draft, to stop the active task and send that message next. **Stop task** pauses the queue. Pending messages and attachment excerpts are saved with the chat in regular profiles. After reopening Waypoint, use **Run next** to continue. For a message that used a live page, choose **Edit** to review its page context before sending it again.
 

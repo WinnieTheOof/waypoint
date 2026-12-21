@@ -22,6 +22,8 @@ See [Linux setup](docs/setup.md) for packages, desktop installation, and provide
 - Press **Ctrl+L** to search or enter a URL. Open a second page and press **Ctrl+Shift+S** to compare both tabs.
 - Press **Ctrl+F** to find text. Use **Enter** and **Shift+Enter** to move between matches.
 - Press **Ctrl+J** to toggle the companion. Choose **Ask** for a question, **Research** for public sources, or **Operate** for a browser task.
+- Press **Ctrl+K** to find tabs, chats, meeting notes, tasks and agents. Open a new tab to check ongoing work and recent results.
+- Under **Meetings → Upcoming**, [link a local calendar](docs/setup.md#upcoming-meetings). Use **Routines → New agent** to [suggest research](docs/setup.md#set-up-a-proactive-agent) when a meeting or task matches a phrase.
 
 In regular windows the companion includes visible page excerpts by default when you send a request. Review the context selection and browser permissions before starting a task. Private windows start with visible page sharing off.
 

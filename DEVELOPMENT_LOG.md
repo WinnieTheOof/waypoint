@@ -12,6 +12,11 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-21 · Codex · Workspace search and activity on `dev/browser-usability-fixes`
+
+- `003921d` adds Ctrl+K entries for meeting metadata, local tasks, connected events and routines. Results reveal the item without starting work. TaskDetails supports completion, reopening, skill creation and source review. Main adds internal routes. WorkspaceDashboard includes a live Activity section and optional history.
+- Passed `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint waypoint_tests browser_polish_tests && docker exec waypoint-build env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/browser_polish_tests universalSearchOnlyOffersSelectableTabs universalSearchFindsLocalWorkOnlyInTheLinkedProfile && docker exec waypoint-build env WAYPOINT_TEST_UI_DIR=/home/builder/build/workspace-review QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/waypoint_tests englishCatalogListsEveryString windowLoadsAndAnswersTheKeyboard` including private search isolation, keyboard result activation and hiding/restoring recent history. Next, check [desktop case 16](docs/manual-tests.md#16-workspace-search-and-activity) on native Linux and share the live status view with a floating dashboard.
+
 ### 2026-12-21 · Codex · Calendar connection, task reuse and compact chat on `dev/browser-usability-fixes`
 
 - `b50db36` adds Meetings, Recordings and Upcoming views, a local read-only [calendar connection](docs/setup.md#upcoming-meetings), portal selection, both dashboards' reminders, review-only calendar agents, and editable skills from tasks. No account access. The reader handles a limited iCalendar subset and refreshes the selected file once per minute.
