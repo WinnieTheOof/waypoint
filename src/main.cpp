@@ -127,6 +127,7 @@ int main(int argc, char *argv[]) {
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
     meetings.setProviderRegistry(&agentProviders);
     meetings.setModelPrefs(&modelPrefs);
+    routines.watchMeetings(meetings);
     WorkspaceContext workspaceContext(profileDirectory, privateWindow, workspace, meetings, libraryProjects);
     if (!privateWindow) {
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });

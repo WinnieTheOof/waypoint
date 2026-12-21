@@ -146,6 +146,13 @@ ApplicationWindow {
         meetingsPane.openRecorder()
     }
 
+    function reviewAgentMatches() {
+        if (privateWindow)
+            return
+        openDashboardLibrary("routines")
+        routinesPane.showPending()
+    }
+
     function openDashboardLibrary(section, entry = null) {
         if (privateWindow)
             return

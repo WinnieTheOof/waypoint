@@ -66,6 +66,8 @@ signals:
     void changed();
     void elapsedChanged();
     void dictated(const QString &words);
+    void firstTranscript(const QString &id, const QString &title, const QString &text);
+    void taskAdded(const QString &id, const QString &text);
 
 private:
     Workspace &workspace;

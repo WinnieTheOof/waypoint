@@ -163,8 +163,11 @@ bool Meetings::addTask(const QString &text) {
     const auto title = text.simplified();
     if (!enabled || title.isEmpty() || title.size() > 240)
         return false;
-    followUps.prepend(makeTask(title));
+    const auto task = makeTask(title);
+    followUps.prepend(task);
     saveRecords();
+    if (settings.status() == QSettings::NoError)
+        emit taskAdded(task.value("id").toString(), title);
     return true;
 }
 
@@ -196,6 +199,7 @@ void Meetings::saveTranscriptDetails(const QString &text) {
     if (index < 0)
         return;
     auto row = records[index].toMap();
+    const bool first = row.value("state") != "transcribed";
     row["state"] = "transcribed";
     if (selected == dictationId)
         row["dictation"] = true;
@@ -245,6 +249,8 @@ void Meetings::saveTranscriptDetails(const QString &text) {
     }
     records[index] = row;
     saveRecords();
+    if (first && !row.value("dictation").toBool() && settings.status() == QSettings::NoError)
+        emit firstTranscript(row.value("id").toString(), row.value("title").toString(), text);
 }
 
 bool Meetings::captureActive() const {

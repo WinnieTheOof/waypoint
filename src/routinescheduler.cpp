@@ -1,6 +1,7 @@
 #include "routinescheduler.h"
 #include "agentprovider.h"
 #include "chathistory.h"
+#include "meetings.h"
 #include "modelprefs.h"
 #include "workspace.h"
 
@@ -104,6 +105,150 @@ static bool validRoutine(const QString &name, const QString &question, int inter
         && QList<int>{0, 60, 1440, 10080}.contains(intervalMinutes);
 }
 
+static void clearMatch(QVariantMap &row) {
+    row.remove("pendingId");
+    row.remove("matchedAt");
+}
+
+QVariantList RoutineScheduler::routines() const {
+    auto result = entries;
+    for (const auto &id : queuedAgents) {
+        const auto index = indexOf(id);
+        if (index >= 0) {
+            auto row = entries[index].toMap();
+            row["queued"] = true;
+            result[index] = row;
+        }
+    }
+    return result;
+}
+
+int RoutineScheduler::pendingCount() const {
+    return std::count_if(entries.cbegin(), entries.cend(), [this](const QVariant &entry) {
+        const auto row = entry.toMap();
+        return row.contains("pendingId") && !queuedAgents.contains(row.value("id").toString());
+    });
+}
+
+void RoutineScheduler::watchMeetings(Meetings &meetings) {
+    if (!enabled)
+        return;
+    connect(&meetings, &Meetings::firstTranscript, this,
+            [this, &meetings](const QString &id, const QString &title, const QString &text) {
+        if (entries.isEmpty())
+            return;
+        matchEvent("meeting", id, title + "\n" + text);
+        const auto tasks = meetings.tasks();
+        for (const auto &entry : tasks) {
+            const auto task = entry.toMap();
+            if (task.value("meetingId") == id && !task.value("done").toBool())
+                matchEvent("followUp", task.value("id").toString(), task.value("text").toString());
+        }
+    });
+    connect(&meetings, &Meetings::taskAdded, this, [this](const QString &id, const QString &text) {
+        matchEvent("task", id, text);
+    });
+    const auto prune = [this, &meetings] {
+        if (queuedAgents.isEmpty() && !pendingCount())
+            return;
+        const auto previous = entries;
+        for (auto &entry : entries) {
+            auto row = entry.toMap();
+            if (!row.contains("pendingId"))
+                continue;
+            const auto sources = row.value("trigger") == "meeting" ? meetings.entries() : meetings.tasks();
+            const auto exists = std::any_of(sources.cbegin(), sources.cend(), [&](const QVariant &source) {
+                const auto item = source.toMap();
+                return item.value("id") == row.value("pendingId") && !item.value("done").toBool();
+            });
+            if (!exists) {
+                queuedAgents.remove(row.value("id").toString());
+                clearMatch(row);
+                entry = row;
+            }
+        }
+        if (previous != entries)
+            persist(&previous);
+    };
+    connect(&meetings, &Meetings::changed, this, prune);
+    prune();
+}
+
+bool RoutineScheduler::saveAgent(const QString &id, const QString &name, const QString &question,
+                                 const QString &trigger, const QString &keyword, bool automatic) {
+    if (!enabled || !validRoutine(name, question, 0) || keyword.size() > 120 ||
+        (trigger != "meeting" && trigger != "task" && trigger != "followUp") ||
+        (automatic && (!providerRegistry || !providerRegistry->configured() || providerRegistry->privateMode())))
+        return false;
+    const auto index = indexOf(id);
+    if (id.isEmpty() ? entries.size() >= 40 :
+        (index < 0 || currentId == id || !entries[index].toMap().contains("trigger")))
+        return false;
+    const auto previous = entries;
+    auto row = index < 0 ? QVariantMap{{"id", QUuid::createUuid().toString(QUuid::Id128)},
+                                     {"next", 0}, {"interval", 0}, {"paused", false}, {"state", "ready"}}
+                         : entries[index].toMap();
+    row["name"] = name.simplified().left(120);
+    row["question"] = question.trimmed().left(4000);
+    row["trigger"] = trigger;
+    row["keyword"] = keyword.trimmed();
+    row["autoProvider"] = automatic ? providerRegistry->activeProvider() : QString();
+    // Saving a changed rule never grants it permission to process an older event.
+    queuedAgents.remove(id);
+    clearMatch(row);
+    if (index < 0)
+        entries.prepend(row);
+    else
+        entries[index] = row;
+    return persist(&previous);
+}
+
+bool RoutineScheduler::canDispatch(const QVariantMap &row) const {
+    return providerRegistry && !providerRegistry->privateMode() && providerRegistry->configured()
+        && !row.value("autoProvider").toString().isEmpty()
+        && row.value("autoProvider").toString() == providerRegistry->activeProvider()
+        && QDateTime::currentMSecsSinceEpoch() - row.value("lastAuto").toLongLong() >= 3600000;
+}
+
+void RoutineScheduler::matchEvent(const QString &trigger, const QString &sourceId, const QString &text) {
+    if (!enabled || sourceId.isEmpty())
+        return;
+    const auto previous = entries;
+    QSet<QString> dispatch;
+    for (auto &entry : entries) {
+        auto row = entry.toMap();
+        if (row.value("trigger") != trigger || row.value("paused").toBool() || row.contains("pendingId")
+            || !text.contains(row.value("keyword").toString(), Qt::CaseInsensitive))
+            continue;
+        // Only a reference and timestamp cross this boundary. Never interpolate source text into a prompt.
+        row["pendingId"] = sourceId;
+        row["matchedAt"] = QDateTime::currentMSecsSinceEpoch();
+        entry = row;
+        if (row.value("id") != currentId && canDispatch(row))
+            dispatch.insert(row.value("id").toString());
+    }
+    if (previous != entries) {
+        queuedAgents.unite(dispatch);
+        if (!persist(&previous)) {
+            queuedAgents.clear();
+            emit changed();
+        }
+        arm();
+    }
+}
+
+void RoutineScheduler::dismiss(const QString &id) {
+    const auto index = indexOf(id);
+    if (index < 0 || !entries[index].toMap().contains("pendingId"))
+        return;
+    const auto previous = entries;
+    auto row = entries[index].toMap();
+    queuedAgents.remove(id);
+    clearMatch(row);
+    entries[index] = row;
+    persist(&previous);
+}
+
 bool RoutineScheduler::add(const QString &name, const QString &question, const QDateTime &first, int intervalMinutes) {
     if (!enabled || !validRoutine(name, question, intervalMinutes) || !first.isValid()
         || first <= QDateTime::currentDateTime() || entries.size() >= 40)
@@ -129,7 +274,7 @@ bool RoutineScheduler::edit(const QString &id, const QString &name, const QStrin
 
     // A scheduled run might have advanced while the editor was open.
     auto row = entries.at(index).toMap();
-    if (expectedNext != row.value("next").toLongLong())
+    if (row.contains("trigger") || expectedNext != row.value("next").toLongLong())
         return false;
     const bool stillInactive = next == expectedNext && (next == 0 || row.value("paused").toBool());
     if (next < 0 || (next <= QDateTime::currentMSecsSinceEpoch() && !stillInactive))
@@ -151,10 +296,12 @@ void RoutineScheduler::toggle(const QString &id) {
         return;
     auto row = entries[index].toMap();
     const auto next = row.value("next").toLongLong();
-    if (next <= 0)
+    if (next <= 0 && !row.contains("trigger"))
         return;
     const auto previous = entries;
     row["paused"] = !row.value("paused").toBool();
+    queuedAgents.remove(id);
+    clearMatch(row);
     entries[index] = row;
     persist(&previous);
     arm();
@@ -165,6 +312,7 @@ void RoutineScheduler::remove(const QString &id) {
     if (!enabled || index < 0 || currentId == id)
         return;
     const auto previous = entries;
+    queuedAgents.remove(id);
     entries.removeAt(index);
     persist(&previous);
     arm();
@@ -219,8 +367,17 @@ bool RoutineScheduler::persist(const QVariantList *previous) {
 
 void RoutineScheduler::arm() {
     timer.stop();
+    if (queuedAgents.removeIf([this](const QString &id) {
+        const auto index = indexOf(id);
+        return index < 0 || !canDispatch(entries[index].toMap());
+    }))
+        emit changed();
     if (!enabled || writingFailed || running() || (providerRegistry && providerRegistry->setupDeferred()))
         return;
+    if (!queuedAgents.isEmpty()) {
+        timer.start(0);
+        return;
+    }
     qint64 earliest = std::numeric_limits<qint64>::max();
     for (const auto &entry : entries) {
         const auto row = entry.toMap();
@@ -233,8 +390,21 @@ void RoutineScheduler::arm() {
 }
 
 void RoutineScheduler::runDue() {
-    if (running())
+    if (running() || writingFailed)
         return;
+    while (!queuedAgents.isEmpty()) {
+        const auto id = *queuedAgents.cbegin();
+        queuedAgents.remove(id);
+        const auto index = indexOf(id);
+        if (index < 0)
+            continue;
+        const auto row = entries[index].toMap();
+        if (row.contains("pendingId") && !row.value("paused").toBool() && canDispatch(row)) {
+            start(index, true);
+            return;
+        }
+        emit changed();
+    }
     const auto now = QDateTime::currentMSecsSinceEpoch();
     qsizetype due = -1;
     qint64 earliest = std::numeric_limits<qint64>::max();
@@ -260,7 +430,14 @@ void RoutineScheduler::start(qsizetype index, bool scheduled) {
     const auto previous = entries;
     auto row = entries[index].toMap();
     currentId = row.value("id").toString();
-    if (scheduled) {
+    const bool matched = row.contains("pendingId");
+    const auto matchTime = row.value("matchedAt");
+    if (matched) {
+        queuedAgents.remove(currentId);
+        clearMatch(row);
+        if (scheduled)
+            row["lastAuto"] = QDateTime::currentMSecsSinceEpoch();
+    } else if (scheduled) {
         const qint64 interval = row.value("interval").toInt() * 60000LL;
         const auto first = row.value("next").toLongLong();
         const auto now = QDateTime::currentMSecsSinceEpoch();
@@ -274,6 +451,10 @@ void RoutineScheduler::start(qsizetype index, bool scheduled) {
     run["runId"] = QUuid::createUuid().toString(QUuid::Id128);
     run["startedAt"] = QDateTime::currentMSecsSinceEpoch();
     run["scheduled"] = scheduled;
+    if (matched) {
+        run["trigger"] = row.value("trigger");
+        run["matchedAt"] = matchTime;
+    }
     row["run"] = run;
     row["state"] = "running";
     entries[index] = row;
@@ -324,6 +505,7 @@ void RoutineScheduler::finish(const QString &state, const QString &answer) {
 void RoutineScheduler::reset() {
     stop();
     timer.stop();
+    queuedAgents.clear();
     entries.clear();
     currentId.clear();
     statusMessage.clear();

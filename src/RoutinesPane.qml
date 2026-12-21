@@ -11,6 +11,42 @@ ColumnLayout {
     property var editing: null
     readonly property var intervals: [0, 60, 1440, 10080]
     readonly property var frequencies: [qsTr("Once"), qsTr("Every hour"), qsTr("Every 24 hours"), qsTr("Every week")]
+    readonly property var triggers: ["meeting", "task", "followUp"]
+    readonly property var triggerNames: [qsTr("After a meeting is transcribed"), qsTr("When I add a task"),
+                                         qsTr("When a meeting suggests a task")]
+    readonly property string provider: typeof agentProviders !== "undefined" && agentProviders.configured
+        ? agentProviders.activeProvider : ""
+    readonly property color surface: typeof theme !== "undefined" ? theme.background : addRoutine.palette.window
+    readonly property color foreground: typeof theme !== "undefined" ? theme.foreground : addRoutine.palette.windowText
+
+    // Keep popups opaque on software-rendered desktops without Material shadows.
+    component DialogSurface: Rectangle {
+        color: pane.surface
+        radius: 24
+        border.color: Qt.alpha(pane.foreground, 0.18)
+    }
+
+    function showPending() {
+        search.clear()
+        filter.currentIndex = 4
+        list.positionViewAtBeginning()
+    }
+
+    function matchLabel(row) {
+        const meeting = row.trigger === "meeting"
+        const items = meeting ? meetings.entries : meetings.tasks
+        const source = items.find(item => item.id === row.pendingId)
+        const date = new Date(row.matchedAt).toLocaleString(Qt.locale(), Locale.ShortFormat)
+        return qsTr("Matched %1 · %2").arg(date).arg(meeting ? source?.title || "" : source?.text || "")
+    }
+
+    function agentLabel(row) {
+        const event = triggerNames[triggers.indexOf(row.trigger)]
+        const mode = row.autoProvider
+            ? qsTr("Automatic with %1").arg(agentProviders.providerDetails(row.autoProvider).name || row.autoProvider)
+            : qsTr("Ask first")
+        return [event, row.keyword ? qsTr("Contains “%1”").arg(row.keyword) : "", mode].filter(Boolean).join(" · ")
+    }
 
     function openHistory(id) {
         if (privateWindow || !id || !routineScheduler.routines.some(row => row.id === id))
@@ -22,7 +58,11 @@ ColumnLayout {
 
     function runInfo(entry) {
         const parts = []
-        if (entry.scheduled !== undefined)
+        if (entry.trigger)
+            parts.push(entry.scheduled ? qsTr("Automatic") : qsTr("Approved"),
+                       entry.trigger === "meeting" ? qsTr("Meeting")
+                       : entry.trigger === "followUp" ? qsTr("Meeting follow-up") : qsTr("Task"))
+        else if (entry.scheduled !== undefined)
             parts.push(entry.scheduled ? qsTr("Scheduled") : qsTr("Manual"))
         if (entry.provider)
             parts.push(typeof agentProviders === "undefined" ? entry.provider
@@ -38,6 +78,10 @@ ColumnLayout {
         if (privateWindow || row.state === "running")
             return
         editing = row
+        addRoutine.isAgent = Boolean(row.trigger)
+        triggerPicker.currentIndex = Math.max(0, triggers.indexOf(row.trigger))
+        keywordField.text = row.keyword || ""
+        automatic.checked = Boolean(provider) && provider === row.autoProvider
         nameField.text = row.name
         questionField.text = row.question
         interval.currentIndex = Math.max(0, intervals.indexOf(row.interval))
@@ -47,10 +91,14 @@ ColumnLayout {
         addRoutine.open()
     }
 
-    function openDraft(question, name = "", minutes = 0) {
+    function openDraft(question, name = "", minutes = 0, trigger = "", keyword = "") {
         if (privateWindow)
             return
         editing = null
+        addRoutine.isAgent = Boolean(trigger)
+        triggerPicker.currentIndex = Math.max(0, triggers.indexOf(trigger))
+        keywordField.text = keyword
+        automatic.checked = false
         keepTime.checked = false
         delayField.value = 5
         interval.currentIndex = Math.max(0, intervals.indexOf(minutes))
@@ -71,14 +119,25 @@ ColumnLayout {
         }
     }
 
+    Label {
+        text: qsTr("Research routines")
+        wrapMode: Text.Wrap
+        font.pixelSize: 19
+        font.weight: Font.DemiBold
+        Layout.fillWidth: true
+    }
     RowLayout {
         Layout.fillWidth: true
-        Label {
-            text: qsTr("Research routines")
-            wrapMode: Text.Wrap
-            font.pixelSize: 19
-            font.weight: Font.DemiBold
-            Layout.fillWidth: true
+        visible: !pane.privateWindow
+        Button {
+            objectName: "newAgent"
+            text: qsTr("New agent")
+            background: Rectangle {
+                radius: height / 2
+                color: Qt.alpha(pane.foreground, parent.down ? 0.18 : parent.hovered ? 0.13 : 0.08)
+                border.color: parent.visualFocus ? pane.foreground : Qt.alpha(pane.foreground, 0.22)
+            }
+            onClicked: pane.openDraft("", "", 0, "meeting")
         }
         Button {
             objectName: "newRoutine"
@@ -126,7 +185,7 @@ ColumnLayout {
             objectName: "routineFilter"
             implicitContentWidthPolicy: ComboBox.WidestText
             Accessible.name: qsTr("Routine status")
-            model: [qsTr("All routines"), qsTr("Active"), qsTr("Paused"), qsTr("Past")]
+            model: [qsTr("All routines"), qsTr("Active"), qsTr("Paused"), qsTr("Past"), qsTr("Needs review"), qsTr("Agents")]
         }
     }
 
@@ -134,7 +193,9 @@ ColumnLayout {
         id: example
         required property int minutes
         required property string question
-        readonly property string frequency: pane.frequencies[pane.intervals.indexOf(minutes)]
+        property string trigger: ""
+        property string keyword: ""
+        readonly property string frequency: trigger ? qsTr("Agent") : pane.frequencies[pane.intervals.indexOf(minutes)]
         readonly property color accent: pane.shell.profileAccent || palette.highlight
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -171,7 +232,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
             }
         }
-        onClicked: pane.openDraft(question, text, minutes)
+        onClicked: pane.openDraft(question, text, minutes, trigger, keyword)
     }
 
     ScrollView {
@@ -195,6 +256,14 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Edit the question and timing before scheduling. Each run uses your AI provider.")
                 wrapMode: Text.Wrap
+            }
+            Example {
+                objectName: "meetingAgentExample"
+                text: qsTr("After a Linux meeting")
+                trigger: "meeting"
+                keyword: "Linux"
+                minutes: 0
+                question: qsTr("Check the latest Firefox and Chromium release notes for changes affecting Linux. Link to the sources.")
             }
             Example {
                 objectName: "browserUpdatesExample"
@@ -229,12 +298,14 @@ ColumnLayout {
             const query = search.text.trim().toLocaleLowerCase()
             const status = filter.currentIndex
             return routineScheduler.routines.filter(row => {
-                const active = row.state === "running" || (row.next > 0 && !row.paused)
+                const active = row.state === "running" || ((row.next > 0 || row.trigger) && !row.paused)
                 if ((status === 1 && !active) || (status === 2 && !row.paused)
-                        || (status === 3 && (active || row.paused)))
+                        || (status === 3 && (active || row.paused))
+                        || (status === 4 && (!row.pendingId || row.queued)) || (status === 5 && !row.trigger))
                     return false
                 return !query || row.name.toLocaleLowerCase().includes(query)
                     || row.question.toLocaleLowerCase().includes(query)
+                    || (row.keyword || "").toLocaleLowerCase().includes(query)
                     || (row.companion || "").toLocaleLowerCase().includes(query)
             })
         }
@@ -259,11 +330,11 @@ ColumnLayout {
                         Label {
                             Layout.fillWidth: true
                             visible: Boolean(text)
-                            text: row.modelData.companion || ""
+                            text: row.modelData.trigger ? pane.agentLabel(row.modelData) : row.modelData.companion || ""
                             textFormat: Text.PlainText
                             opacity: 0.75
                             font.pixelSize: 12
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
                         }
                     }
                     ToolButton {
@@ -274,18 +345,30 @@ ColumnLayout {
                     }
                 }
                 Label {
+                    objectName: "agentMatch-" + row.modelData.id
+                    visible: Boolean(row.modelData.pendingId)
+                    Layout.fillWidth: true
+                    text: visible && !pane.privateWindow ? pane.matchLabel(row.modelData) : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.weight: Font.DemiBold
+                }
+                Label {
                     Layout.fillWidth: true
                     text: row.modelData.question
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    maximumLineCount: 3
+                    maximumLineCount: row.modelData.pendingId ? 4001 : 3
                     elide: Text.ElideRight
                 }
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: row.modelData.state === "running" ? qsTr("Running")
-                        : row.modelData.paused ? qsTr("Paused") :
+                        : row.modelData.paused ? qsTr("Paused")
+                        : row.modelData.queued ? qsTr("Queued for automatic research")
+                        : row.modelData.pendingId ? qsTr("Ready for review")
+                        : row.modelData.trigger && row.modelData.state === "ready" ? qsTr("Watching for matches") :
                         row.modelData.next > 0
                             ? qsTr("%1 · Next run %2").arg(pane.stateLabel(row.modelData.state))
                                 .arg(new Date(row.modelData.next).toLocaleString(Qt.locale(), Locale.ShortFormat))
@@ -295,13 +378,25 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
                     ToolButton {
-                        text: qsTr("Run now")
+                        objectName: "runRoutine-" + row.modelData.id
+                        text: row.modelData.pendingId ? qsTr("Run research") : qsTr("Run now")
                         enabled: !routineScheduler.running
                         onClicked: if (pane.shell.requireProvider()) routineScheduler.runNow(row.modelData.id)
                     }
                     ToolButton {
+                        objectName: "dismissMatch-" + row.modelData.id
+                        visible: Boolean(row.modelData.pendingId)
+                        text: qsTr("Dismiss")
+                        onClicked: routineScheduler.dismiss(row.modelData.id)
+                    }
+                    ToolButton {
+                        visible: Boolean(row.modelData.pendingId) && row.modelData.trigger === "meeting"
+                        text: qsTr("View meeting")
+                        onClicked: pane.shell.openDashboardMeeting(row.modelData.pendingId)
+                    }
+                    ToolButton {
                         text: row.modelData.paused ? qsTr("Resume") : qsTr("Pause")
-                        enabled: row.modelData.next > 0 && row.modelData.state !== "running"
+                        enabled: (row.modelData.next > 0 || Boolean(row.modelData.trigger)) && row.modelData.state !== "running"
                         onClicked: routineScheduler.toggle(row.modelData.id)
                     }
                     ToolButton {
@@ -340,6 +435,7 @@ ColumnLayout {
 
     Dialog {
         id: history
+        background: DialogSurface {}
         objectName: "routineHistoryDialog"
         property string routineId: ""
         readonly property var routine: routineId && !pane.privateWindow
@@ -459,17 +555,18 @@ ColumnLayout {
 
     Dialog {
         id: removeRoutine
+        background: DialogSurface {}
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: parent ? Math.min(380, parent.width - 30) : 380
         modal: true
-        title: qsTr("Remove routine")
+        title: pane.pendingRemoval?.trigger ? qsTr("Remove agent") : qsTr("Remove routine")
         standardButtons: Dialog.Yes | Dialog.No
-        Label {
-            width: parent.width
+        contentItem: Label {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            text: qsTr("Remove “%1” from the schedule?").arg(pane.pendingRemoval?.name || "")
+            text: pane.pendingRemoval?.trigger ? qsTr("Stop watching and remove “%1”?").arg(pane.pendingRemoval.name)
+                : qsTr("Remove “%1” from the schedule?").arg(pane.pendingRemoval?.name || "")
         }
         onAccepted: {
             if (pane.pendingRemoval)
@@ -481,12 +578,15 @@ ColumnLayout {
 
     Dialog {
         id: addRoutine
+        background: DialogSurface {}
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: parent ? Math.min(480, parent.width - 30) : 480
         modal: true
         objectName: "routineEditor"
-        title: pane.editing ? qsTr("Edit routine") : qsTr("Schedule research")
+        property bool isAgent: false
+        title: isAgent ? (pane.editing ? qsTr("Edit agent") : qsTr("New agent"))
+            : pane.editing ? qsTr("Edit routine") : qsTr("Schedule research")
         footer: DialogButtonBox {
             Button {
                 text: qsTr("Cancel")
@@ -496,14 +596,18 @@ ColumnLayout {
                 objectName: "saveRoutine"
                 DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 highlighted: true
-                text: pane.editing ? qsTr("Save changes") : pane.shell.setupDeferred ? qsTr("Set up AI") : qsTr("Schedule")
+                text: pane.editing ? qsTr("Save changes") : addRoutine.isAgent ? qsTr("Create agent")
+                    : pane.shell.setupDeferred ? qsTr("Set up AI") : qsTr("Schedule")
                 enabled: !pane.privateWindow && Boolean(nameField.text.trim() && questionField.text.trim())
                 onClicked: {
                     const minutes = pane.intervals[interval.currentIndex]
                     const row = pane.editing
-                    if (!row && !pane.shell.requireProvider())
+                    if (!addRoutine.isAgent && !row && !pane.shell.requireProvider())
                         return
-                    const saved = row
+                    const saved = addRoutine.isAgent
+                        ? routineScheduler.saveAgent(row?.id || "", nameField.text, questionField.text,
+                                                     pane.triggers[triggerPicker.currentIndex], keywordField.text, automatic.checked)
+                        : row
                         ? routineScheduler.edit(row.id, nameField.text, questionField.text, row.next,
                                                 addRoutine.nextTime, minutes)
                         : routineScheduler.add(nameField.text, questionField.text, new Date(addRoutine.nextTime), minutes)
@@ -512,7 +616,8 @@ ColumnLayout {
                         filter.currentIndex = 0
                         addRoutine.close()
                     } else {
-                        scheduleMessage.text = qsTr("Could not save this routine. Check its schedule and try again.")
+                        scheduleMessage.text = addRoutine.isAgent ? qsTr("Could not save this agent. Check your settings and try again.")
+                            : qsTr("Could not save this routine. Check its schedule and try again.")
                     }
                 }
             }
@@ -532,7 +637,7 @@ ColumnLayout {
         }
 
         Timer {
-            running: addRoutine.opened
+            running: addRoutine.opened && !addRoutine.isAgent
             interval: 1000
             repeat: true
             onTriggered: addRoutine.now = Date.now()
@@ -547,7 +652,7 @@ ColumnLayout {
                 width: editorScroll.availableWidth
                 Label {
                     Layout.fillWidth: true
-                    visible: !pane.editing
+                    visible: !pane.editing && !addRoutine.isAgent
                     text: qsTr("Waypoint runs public web research while the browser is open and saves the result in Reports.")
                     wrapMode: Text.Wrap
                 }
@@ -556,39 +661,80 @@ ColumnLayout {
                     objectName: "routineName"
                     Layout.topMargin: 8
                     Layout.fillWidth: true
-                    placeholderText: qsTr("Routine name")
+                    placeholderText: addRoutine.isAgent ? qsTr("Agent name") : qsTr("Routine name")
                     maximumLength: 120
+                }
+                ComboBox {
+                    id: triggerPicker
+                    objectName: "agentTrigger"
+                    visible: addRoutine.isAgent
+                    Layout.fillWidth: true
+                    model: pane.triggerNames
+                    Accessible.name: qsTr("Watch for")
+                }
+                TextField {
+                    id: keywordField
+                    objectName: "agentKeyword"
+                    visible: addRoutine.isAgent
+                    Layout.fillWidth: true
+                    maximumLength: 120
+                    placeholderText: triggerPicker.currentIndex === 0 ? qsTr("Title or transcript contains (optional)")
+                        : qsTr("Task contains (optional)")
                 }
                 TextArea {
                     id: questionField
                     objectName: "routineQuestion"
                     Layout.fillWidth: true
                     Layout.preferredHeight: 90
-                    placeholderText: qsTr("What should the companion research?")
+                    placeholderText: addRoutine.isAgent ? qsTr("What should the agent research online?")
+                        : qsTr("What should the companion research?")
                     wrapMode: TextEdit.Wrap
                     onTextChanged: if (length > 4000) remove(4000, length)
                 }
                 CheckBox {
+                    id: automatic
+                    objectName: "agentAutomatic"
+                    visible: addRoutine.isAgent
+                    enabled: Boolean(pane.provider)
+                    Layout.fillWidth: true
+                    text: pane.provider ? qsTr("Run automatically with %1").arg(agentProviders.activeProviderName)
+                        : qsTr("Set up AI to allow automatic runs")
+                    Connections {
+                        target: pane
+                        function onProviderChanged() { automatic.checked = false }
+                    }
+                }
+                Label {
+                    visible: addRoutine.isAgent
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Matching stays on this device. Only the saved question is used for public web research.")
+                        + " " + (automatic.checked
+                            ? qsTr("Uses your provider allowance up to once an hour. Extra matches wait for review.")
+                            : qsTr("Review each suggestion before running research."))
+                        + (pane.editing?.pendingId ? " " + qsTr("Saving clears the current suggestion.") : "")
+                }
+                CheckBox {
                     id: keepTime
                     objectName: "keepRoutineTime"
-                    visible: Boolean(pane.editing)
+                    visible: Boolean(pane.editing) && !addRoutine.isAgent
                     text: pane.editing?.next ? qsTr("Keep the scheduled time") : qsTr("Leave unscheduled")
                 }
                 RowLayout {
-                    visible: !keepTime.checked
+                    visible: !keepTime.checked && !addRoutine.isAgent
                     Label { text: qsTr("Starts in minutes") }
                     SpinBox { id: delayField; from: 1; to: 10080; value: 5; editable: true }
                 }
                 ComboBox {
                     id: interval
                     objectName: "routineInterval"
-                    visible: addRoutine.nextTime > 0
+                    visible: !addRoutine.isAgent && addRoutine.nextTime > 0
                     Layout.fillWidth: true
                     model: pane.frequencies
                 }
                 Label {
                     objectName: "nextRoutineTime"
-                    visible: addRoutine.nextTime > 0
+                    visible: !addRoutine.isAgent && addRoutine.nextTime > 0
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: (pane.editing?.paused ? qsTr("Paused · Scheduled for %1") : qsTr("Next run %1"))

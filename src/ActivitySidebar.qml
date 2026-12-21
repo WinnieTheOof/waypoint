@@ -100,10 +100,11 @@ Rectangle {
         }
         Entry {
             objectName: "sideRoutines"
-            text: qsTr("Routines")
+            text: !rail.shell.privateWindow && routineScheduler.pendingCount
+                ? qsTr("Routines (%1)").arg(routineScheduler.pendingCount) : qsTr("Routines")
             outline: "M18 10 A8 8 0 1 1 2 10 A8 8 0 1 1 18 10 M10 5 V10 L14 12"
             highlighted: rail.shell.libraryVisible && rail.shell.libraryMode === "routines"
-            onClicked: rail.shell.openDashboardLibrary("routines")
+            onClicked: routineScheduler.pendingCount ? rail.shell.reviewAgentMatches() : rail.shell.openDashboardLibrary("routines")
         }
         Entry {
             objectName: "sideSkills"

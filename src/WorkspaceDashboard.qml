@@ -263,6 +263,23 @@ ScrollView {
             ToolButton { text: qsTr("Skills"); onClicked: dashboard.shell.openSkills() }
             ToolButton { text: qsTr("Meetings"); onClicked: dashboard.shell.openMeetings() }
         }
+        RowLayout {
+            visible: !dashboard.shell.privateWindow && routineScheduler.pendingCount > 0
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                wrapMode: Text.Wrap
+                font.weight: Font.DemiBold
+                text: qsTr("Agent suggestions (%1)").arg(routineScheduler.pendingCount)
+            }
+            Button {
+                objectName: "reviewAgentMatches"
+                text: qsTr("Review")
+                onClicked: dashboard.shell.reviewAgentMatches()
+            }
+        }
         MeetingPanel {
             Layout.fillWidth: true
             recorder: dashboard.recorder

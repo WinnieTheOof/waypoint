@@ -1852,6 +1852,14 @@ Rectangle {
             onSetupRequested: pane.shell.setupRecording()
         }
 
+        ToolButton {
+            objectName: "compactAgentMatches"
+            visible: meetingPanel.visible && routineScheduler.pendingCount > 0
+            Layout.fillWidth: true
+            text: qsTr("Review agent suggestions (%1)").arg(routineScheduler.pendingCount)
+            onClicked: pane.shell.reviewAgentMatches()
+        }
+
         Label {
             visible: Boolean(text)
             Layout.fillWidth: true

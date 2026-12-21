@@ -257,6 +257,94 @@ private slots:
         }
     }
 
+    void eventAgentsReviewOnlyNewMatchesInThisProfile() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        Meetings events(store, dir.filePath("meetings"), true);
+        const auto path = dir.filePath("routines.ini");
+        QVERIFY(events.addTask("Linux before agent"));
+        QString id;
+        {
+            RoutineScheduler scheduler(store, path, true);
+            scheduler.watchMeetings(events);
+            QVERIFY(!scheduler.saveAgent({}, "Agent", "Question", "unknown", {}, false));
+            QVERIFY(!scheduler.saveAgent({}, "Agent", "Question", "task", {}, true));
+            QVERIFY(!scheduler.saveAgent({}, "Agent", "   ", "task", {}, false));
+            QVERIFY(!scheduler.saveAgent({}, "Agent", "Question", "task", QString(121, 'a'), false));
+            QVERIFY(scheduler.saveAgent({}, "Agent", "Question", "task", " Linux ", false));
+            id = scheduler.routines().first().toMap().value("id").toString();
+            QVERIFY(!scheduler.edit(id, "Time", "Question", 0, 0, 0));
+            QVERIFY(events.addTask("Check printing"));
+            QCOMPARE(scheduler.pendingCount(), 0);
+            QVERIFY(events.addTask("Check LINUX private task detail"));
+            QCOMPARE(scheduler.pendingCount(), 1);
+            const auto first = scheduler.routines().first().toMap();
+            QCOMPARE(first.value("pendingId"), events.tasks().first().toMap().value("id"));
+            QVERIFY(events.addTask("Linux again"));
+            QCOMPARE(scheduler.routines().first().toMap(), first);
+            QFile rules(path);
+            QVERIFY(rules.open(QIODevice::ReadOnly));
+            QVERIFY(!rules.readAll().contains("private task detail"));
+        }
+        RoutineScheduler off(store, path, false);
+        off.watchMeetings(events);
+        QVERIFY(!off.saveAgent({}, "Private", "Question", "task", {}, false));
+        QVERIFY(off.routines().isEmpty());
+        RoutineScheduler restored(store, path, true);
+        restored.watchMeetings(events);
+        QCOMPARE(restored.pendingCount(), 1);
+        auto source = restored.routines().first().toMap().value("pendingId").toString();
+        events.setTaskDone(source, true);
+        QCOMPARE(restored.pendingCount(), 0);
+        events.setTaskDone(source, false);
+        QCOMPARE(restored.pendingCount(), 0);
+        restored.toggle(id);
+        QVERIFY(events.addTask("Linux while paused"));
+        QCOMPARE(restored.pendingCount(), 0);
+        restored.toggle(id);
+        QVERIFY(events.addTask("Linux after resume"));
+        QCOMPARE(restored.pendingCount(), 1);
+        events.removeTask(events.tasks().first().toMap().value("id").toString());
+        QCOMPARE(restored.pendingCount(), 0);
+        QVERIFY(events.addTask("Linux again"));
+        QVERIFY(restored.saveAgent(id, "Updated", "New question", "task", {}, false));
+        QCOMPARE(restored.pendingCount(), 0);
+        QVERIFY(events.addTask("Any task"));
+        QCOMPARE(restored.pendingCount(), 1);
+        QCOMPARE(off.pendingCount(), 0);
+        events.reset();
+        QCOMPARE(restored.pendingCount(), 0);
+        restored.reset();
+        QVERIFY(restored.routines().isEmpty());
+        QVERIFY(store.runs().isEmpty());
+    }
+
+    void queuedAgentNeverReplaysOnRestart() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        Meetings events(store, dir.filePath("meetings"), true);
+        AgentProviderRegistry providers(dir.path(), false);
+        QVERIFY(providers.setActiveProvider("codex"));
+        const auto path = dir.filePath("routines.ini");
+        {
+            RoutineScheduler scheduler(store, path, true);
+            scheduler.setProviderRegistry(&providers);
+            scheduler.watchMeetings(events);
+            QVERIFY(scheduler.saveAgent({}, "Agent", "Question", "task", {}, true));
+            QVERIFY(events.addTask("Before close"));
+            QVERIFY(scheduler.routines().first().toMap().value("queued").toBool());
+        }
+        RoutineScheduler restored(store, path, true);
+        restored.setProviderRegistry(&providers);
+        restored.watchMeetings(events);
+        QCoreApplication::processEvents();
+        QCOMPARE(restored.pendingCount(), 1);
+        QVERIFY(!restored.running());
+        QVERIFY(store.runs().isEmpty());
+    }
+
     void routineExamplesAreDraftsUntilScheduled() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

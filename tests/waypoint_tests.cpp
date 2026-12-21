@@ -752,6 +752,7 @@ private slots:
             "import json, sys\n"
             "from pathlib import Path\n"
             "request = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
+            "assert 'PRIVATE_FIXTURE_MARKER' not in json.dumps(request)\n"
             "if request['question'].startswith('Write a concise routine report'):\n"
             "    assert len(request['sources']) == 2\n"
             "    answer = 'Scheduled result'\n"
@@ -853,6 +854,42 @@ private slots:
         QCOMPARE(workspace.runs().size(), 4);
         QCOMPARE(workspace.runs().first().toMap().value("state").toString(), QString("stopped"));
         QCOMPARE(workspace.reports().size(), 2);
+
+        Meetings events(workspace, directory.filePath("events"), true);
+        reopened.watchMeetings(events);
+        QVERIFY(registry.setActiveProvider("codex"));
+        workspace.saveCompanion("Private", "PRIVATE_FIXTURE_MARKER");
+        QVERIFY(reopened.saveAgent({}, "Linux", "Check public release notes", "task", "linux", true));
+        const auto agentId = reopened.routines().first().toMap().value("id").toString();
+        QVERIFY(events.addTask("Linux PRIVATE_FIXTURE_MARKER"));
+        QVERIFY(reopened.routines().first().toMap().value("queued").toBool());
+        QCOMPARE(reopened.pendingCount(), 0);
+        // Changing providers before dispatch must drop automatic permission for this occurrence.
+        QVERIFY(registry.setActiveProvider("claude"));
+        QCOMPARE(reopened.pendingCount(), 1);
+        QVERIFY(registry.setActiveProvider("codex"));
+        QCoreApplication::processEvents();
+        QVERIFY(!reopened.running());
+        reopened.dismiss(agentId);
+        QVERIFY(events.addTask("Review LINUX PRIVATE_FIXTURE_MARKER"));
+        QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 3, 7000);
+        const auto automatic = workspace.runs().first().toMap();
+        QCOMPARE(automatic.value("trigger").toString(), QString("task"));
+        QCOMPARE(automatic.value("routineId").toString(), agentId);
+        QVERIFY(automatic.value("scheduled").toBool());
+        QVERIFY(automatic.value("matchedAt").toLongLong() > 0);
+        QVERIFY(!automatic.contains("pendingId"));
+        QVERIFY(!QJsonDocument::fromVariant(automatic).toJson().contains("PRIVATE_FIXTURE_MARKER"));
+        QVERIFY(events.addTask("Linux PRIVATE_FIXTURE_MARKER again"));
+        QCOMPARE(reopened.pendingCount(), 1);
+        QCoreApplication::processEvents();
+        QVERIFY(!reopened.running());
+        reopened.runNow(agentId);
+        QCOMPARE(reopened.pendingCount(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 4, 7000);
+        const auto approved = workspace.runs().first().toMap();
+        QCOMPARE(approved.value("trigger").toString(), QString("task"));
+        QVERIFY(!approved.value("scheduled").toBool());
     }
 
     void recognizesMeetingLinks() {
@@ -1088,6 +1125,12 @@ private slots:
         QString verifiedNotes;
         {
             Meetings meetings(workspace, data, true);
+            RoutineScheduler agents(workspace, directory.filePath("meeting-agents.ini"), true);
+            agents.watchMeetings(meetings);
+            QVERIFY(agents.saveAgent({}, "Check Juniper", "Look up public news", "meeting", "JUNIPER", false));
+            const auto ruleId = agents.routines().first().toMap().value("id").toString();
+            QVERIFY(agents.saveAgent({}, "Commitments", "Look up public news", "followUp", "review", false));
+            QVERIFY(agents.saveAgent({}, "Task", "Research", "task", "", false));
             meetings.setModelPath(model);
             meetings.importAudio(QUrl::fromLocalFile(realSpeech ? realAudio : audio), "Verification meeting");
             QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
@@ -1102,17 +1145,25 @@ private slots:
             else
                 QVERIFY2(words.contains("Sam owns"), qPrintable(meetings.notice()));
             if (!realSpeech) {
+                QCOMPARE(agents.pendingCount(), 2);
+                QCOMPARE(agents.routines().at(1).toMap().value("pendingId"), meetings.tasks().first().toMap().value("id"));
+                QCOMPARE(agents.routines().last().toMap().value("pendingId").toString(), id);
+                agents.dismiss(ruleId);
                 QCOMPARE(meetings.tasks().size(), 1);
                 const auto task = meetings.tasks().first().toMap();
                 QCOMPARE(task.value("meetingId").toString(), id);
                 QCOMPARE(task.value("text").toString(), QString("Sam owns the next review."));
                 meetings.setTaskDone(task.value("id").toString(), true);
+                QCOMPARE(agents.pendingCount(), 0);
                 meetings.transcribe(id, "en", "Project Juniper");
                 QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
+                QCOMPARE(agents.pendingCount(), 0);
                 QCOMPARE(meetings.tasks().size(), 1);
                 QVERIFY(meetings.tasks().first().toMap().value("done").toBool());
                 QVERIFY(!meetings.addTask("   "));
                 QVERIFY(meetings.addTask("Plan next sprint"));
+                QCOMPARE(agents.pendingCount(), 1);
+                QCOMPARE(agents.routines().first().toMap().value("pendingId"), meetings.tasks().first().toMap().value("id"));
             }
             meetings.summarize(id);
             QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, liveNotes ? 40000 : 7000);
@@ -1380,7 +1431,8 @@ private slots:
             QCOMPARE(earlierSession.saveDraft(savedChat, "What did Alpha cost?"), savedChat);
         }
         ChatHistory chatHistory(chatsPath, true);
-        RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
+        RoutineScheduler routines(workspace, dir.filePath("routines.ini"), true);
+        routines.setProviderRegistry(&agentProviders);
         {
             QSettings seed(dir.filePath("meetings/meetings.ini"), QSettings::IniFormat);
             seed.setValue("records", QVariantList{QVariantMap{
@@ -1393,6 +1445,7 @@ private slots:
             }});
         }
         Meetings meetings(workspace, dir.filePath("meetings"), true);
+        routines.watchMeetings(meetings);
         meetings.setProviderRegistry(&agentProviders);
         meetings.setModelPrefs(&modelPrefs);
         WorkspaceContext workspaceContext(dir.path(), false, workspace, meetings, libraryProjects);
@@ -1727,6 +1780,54 @@ private slots:
             QTRY_VERIFY(!drawer->property("visible").toBool());
             QCOMPARE(window->property("libraryMode").toString(), QString("routines"));
             capture("routines");
+            auto *preset = item(window->contentItem(), "meetingAgentExample");
+            QVERIFY(preset && QMetaObject::invokeMethod(preset, "click"));
+            auto *agentEditor = window->findChild<QObject *>("routineEditor");
+            QTRY_VERIFY(agentEditor && agentEditor->property("opened").toBool());
+            auto *trigger = item(window->contentItem(), "agentTrigger");
+            auto *keyword = item(window->contentItem(), "agentKeyword");
+            auto *automatic = item(window->contentItem(), "agentAutomatic");
+            auto *saveAgent = item(window->contentItem(), "saveRoutine");
+            QVERIFY(trigger && keyword && automatic && saveAgent);
+            QCOMPARE(trigger->property("currentIndex").toInt(), 0);
+            QCOMPARE(keyword->property("text").toString(), QString("Linux"));
+            QVERIFY(!automatic->property("checked").toBool());
+            QVERIFY(routines.routines().isEmpty());
+            QVERIFY(agentProviders.setActiveProvider("codex"));
+            QVERIFY(automatic->isEnabled());
+            QTest::qWait(150);
+            capture("agents-editor");
+            QVERIFY(QMetaObject::invokeMethod(automatic, "click"));
+            QVERIFY(automatic->property("checked").toBool());
+            QVERIFY(agentProviders.setActiveProvider("claude"));
+            QVERIFY(!automatic->property("checked").toBool());
+            agentProviders.reset();
+            trigger->setProperty("currentIndex", 1);
+            item(window->contentItem(), "routineName")->setProperty("text", "Linux release check");
+            QVERIFY(QMetaObject::invokeMethod(saveAgent, "click"));
+            QTRY_VERIFY(!agentEditor->property("visible").toBool());
+            QCOMPARE(routines.routines().size(), 1);
+            const auto rule = routines.routines().first().toMap();
+            const auto ruleId = rule.value("id").toString();
+            QCOMPARE(rule.value("trigger").toString(), QString("task"));
+            QVERIFY(rule.value("autoProvider").toString().isEmpty());
+            window->setProperty("libraryVisible", false);
+            QVERIFY(meetings.addTask("Check Linux support before the next release"));
+            QCOMPARE(routines.pendingCount(), 1);
+            auto *reviewAgent = item(window->contentItem(), "reviewAgentMatches");
+            QTRY_VERIFY(reviewAgent && reviewAgent->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(reviewAgent, "click"));
+            QTRY_COMPARE(window->property("libraryMode").toString(), QString("routines"));
+            QTRY_VERIFY(item(window->contentItem(), "dismissMatch-" + ruleId));
+            auto *match = item(window->contentItem(), "agentMatch-" + ruleId);
+            QTRY_VERIFY(match && match->property("text").toString().contains("Check Linux support"));
+            QTest::qWait(150);
+            capture("agents");
+            QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "dismissMatch-" + ruleId), "click"));
+            QCOMPARE(routines.pendingCount(), 0);
+            QVERIFY(!routines.running());
+            routines.remove(ruleId);
+            meetings.removeTask(meetings.tasks().first().toMap().value("id").toString());
             QVERIFY(QMetaObject::invokeMethod(window, "openSkills", Q_ARG(QVariant, QVariant())));
             auto *skills = item(window->contentItem(), "skillList");
             QTRY_VERIFY(skills && skills->isVisible() && skills->property("count").toInt() > 0);

@@ -773,7 +773,7 @@ void Workspace::recordRoutineRun(const QVariantMap &routine, const QString &resu
     entry["companion"] = routine.value("companion").toString();
     // Never copy the saved instructions into the task journal.
     const auto run = routine.value("run").toMap();
-    for (const auto *key : {"runId", "provider", "model", "effort", "scheduled", "startedAt"})
+    for (const auto *key : {"runId", "provider", "model", "effort", "scheduled", "startedAt", "trigger", "matchedAt"})
         if (run.contains(key))
             entry[key] = run.value(key);
     remember("runs", entry, 60);
