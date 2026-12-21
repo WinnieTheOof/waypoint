@@ -145,6 +145,8 @@ Find results in **Reports** or open the agent's **History**. Pause or edit an ag
 
 Open **Library → Meetings** to record or import audio. Choose the microphone, desktop output, or both, and start recording. Waypoint places a recording indicator in the tab strip while capture is active. You can pause, resume, stop and save, or discard the recording. Recognized Meet, Zoom and Teams pages offer a recording setup button.
 
+Search checks titles, notes and key points immediately, then scans saved meeting transcripts locally after a short pause. Select a result to highlight the first matching passage. Dictation is excluded from transcript search. An agent suggestion's **View meeting** opens its source and selects the matching phrase or extracted follow-up when present.
+
 On the new-tab dashboard, **Tasks** collects personal reminders and suggested follow-ups. Type a task and press Enter to add it. Check an item to finish it, open **Done** to bring it back, or use **×** to dismiss it. The arrow beside a suggestion opens the source meeting.
 
 In **Meetings → Speech settings**, select a local whisper.cpp model. **Transcribe new recordings automatically** is on by default. After **Stop and save**, leave Waypoint open while it processes the recording. You can cancel transcription and retry later. Imports still require **Transcribe** and dictation goes to the chat draft.

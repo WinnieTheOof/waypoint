@@ -12,6 +12,11 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-21 · Codex · Transcript search on `dev/browser-usability-fixes`
+
+- `c0b4f8a` adds debounced local search in Meetings. A cancellable background scan returns matching IDs. Selecting a result or opening a meeting from a proactive agent highlights its source passage. Covered cancellation, deletion, reset, private mode, dictation exclusion, accented text and window selection.
+- Passed `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint_core` and `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint_tests browser_polish_tests && docker exec waypoint-build env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/browser_polish_tests transcriptSearchStaysLocalAndDropsStaleMatches && docker exec waypoint-build env WAYPOINT_TEST_UI_DIR=/home/builder/build/workspace-review QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/waypoint_tests englishCatalogListsEveryString windowLoadsAndAnswersTheKeyboard`. Next, check passage scrolling on a large transcript and fractional scaling on desktop Linux.
+
 ### 2026-12-21 · Codex · Proactive agents on `dev/browser-usability-fixes`
 
 - `8ce2e3b` adds [local event agents](docs/setup.md#set-up-a-proactive-agent) in Meetings, RoutineScheduler, both dashboards and Routines. Manual tasks, first transcripts and extracted follow-ups feed review cards. Only explicitly opted-in agents can run automatically. The provider is pinned and each agent is limited to one automatic run per hour. Queued work reopens for review after restart.
