@@ -157,6 +157,12 @@ Use a disposable regular profile with fictional data. Keep requests unsent.
 3. With a configured test provider, create a routine due tomorrow and pause it. Rename it without moving the time, then edit the delay. Verify the local next-run time and pause state after a restart. Cancel a further edit and confirm no change. Remove the test routine while still paused.
 4. If there is a completed one-time routine, edit its name with **Leave unscheduled** checked. Verify that it stays under **Past**. Check both dialogs at the smallest window size.
 
+### 12. First routine
+
+1. In a fresh profile, choose **Browse without AI**. Open **Routines** at the narrowest window size. Use Tab and Enter to open each example and check the suggested frequency.
+2. Edit the question and choose **Set up AI**. Cancel setup and verify the edited draft remains open. Cancel the draft and confirm the list is still empty.
+3. With a configured test provider, choose the weekly example and set a start delay of 1,440 minutes. Select **Schedule** once. Check that one item appears. Filter by an unrelated term and check for **Clear filters**. Remove the test item before it runs and confirm the examples return.
+
 ## Test Run Log
 
 | Date | Branch / Commit | Machine / OS | Provider / Model | Test | Result | Notes |
@@ -171,3 +177,4 @@ Use a disposable regular profile with fictional data. Keep requests unsent.
 | 2026-12-18 | `dev/browser-usability-fixes` | Linux desktop | Any | 8–9. Browser controls and saved comparisons | Pending | Added for the next desktop pass. Check live sharing and narrow-window layouts. |
 | 2026-12-19 | `dev/browser-usability-fixes` | Linux desktop | Local tools | 1 and 10. Provider controls and session recovery | Pending | Check desktop shortcuts, launch and recovery using a disposable profile. |
 | 2026-12-19 | Desktop preview | Local speech model | Offline | 7. Automated transcription and dashboard tasks | Pending | Check real speech, cancellation and task accuracy. |
+| 2026-12-21 | `dev/browser-usability-fixes` | Linux desktop | Offline | 12. First routine | Pending | Check keyboard access and scrolling at laptop scale. |

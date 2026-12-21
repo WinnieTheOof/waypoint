@@ -117,7 +117,11 @@ The folder chooser and Save As prompt use the Linux desktop portal. Private wind
 
 ## Schedule a research routine
 
-Open **Library → Routines → New routine**, or choose **Schedule as research** in the companion menu to use the current draft. Give the research a name and a question, choose the delay and recurrence, then select **Schedule**. When due, Waypoint uses its public-search workers and saves the result in **Reports** and **Task history**. You can pause, resume, remove, or run a routine immediately. **Run now** keeps the next scheduled time. Waypoint runs these routines while the regular profile is open. If a scheduled time passes while it is closed, Waypoint runs the most recent missed occurrence when it next opens that profile.
+Open **Routines** in the sidebar or Library. When the list is empty, choose a weekly browser update, a daily science briefing or a one-time comparison of note-taking apps. You can also choose **New routine** or use **Schedule as research** in the companion menu to start from a chat draft.
+
+Edit the name, question, start delay and recurrence. If you chose **Browse without AI**, select **Set up AI** to choose a provider. The draft stays open for review. Only **Schedule** adds a new routine. Each run uses the selected provider’s allowance.
+
+When due, Waypoint uses its public-search workers and saves the result in **Reports** and **Task history**. You can pause, resume, remove, or run a routine immediately. **Run now** keeps the next scheduled time. Waypoint runs these routines while the regular profile is open. If a scheduled time passes while it is closed, Waypoint runs the most recent missed occurrence when it next opens that profile.
 
 ## Meeting notes and dictation
 
