@@ -11,6 +11,7 @@
         <file alias="WorkspaceDashboard.qml">WorkspaceDashboard.qml</file>
         <file alias="MeetingsPane.qml">MeetingsPane.qml</file>
         <file alias="RoutinesPane.qml">RoutinesPane.qml</file>
+        <file alias="RoutineWeek.qml">RoutineWeek.qml</file>
         <file alias="BrowseTeam.qml">BrowseTeam.qml</file>
         <file alias="PlanReviewDialog.qml">PlanReviewDialog.qml</file>
         <file alias="BrowserPermissionsDialog.qml">BrowserPermissionsDialog.qml</file>

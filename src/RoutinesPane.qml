@@ -185,8 +185,18 @@ ColumnLayout {
             objectName: "routineFilter"
             implicitContentWidthPolicy: ComboBox.WidestText
             Accessible.name: qsTr("Routine status")
-            model: [qsTr("All routines"), qsTr("Active"), qsTr("Paused"), qsTr("Past"), qsTr("Needs review"), qsTr("Agents")]
+            model: [qsTr("All routines"), qsTr("Active"), qsTr("Paused"), qsTr("Past"), qsTr("Needs review"),
+                    qsTr("Agents"), qsTr("Calendar")]
         }
+    }
+
+    RoutineWeek {
+        id: week
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        visible: !pane.privateWindow && filter.currentIndex === 6 && routineScheduler.routines.length > 0
+        routines: visible ? routineScheduler.routines : []
+        onSelectedDayChanged: list.positionViewAtBeginning()
     }
 
     component Example: ItemDelegate {
@@ -297,7 +307,8 @@ ColumnLayout {
         model: {
             const query = search.text.trim().toLocaleLowerCase()
             const status = filter.currentIndex
-            return routineScheduler.routines.filter(row => {
+            const rows = status === 6 ? week.days[week.selectedDay].rows : routineScheduler.routines
+            return rows.filter(row => {
                 const active = row.state === "running" || ((row.next > 0 || row.trigger) && !row.paused)
                 if ((status === 1 && !active) || (status === 2 && !row.paused)
                         || (status === 3 && (active || row.paused))
@@ -364,7 +375,12 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: row.modelData.state === "running" ? qsTr("Running")
+                    readonly property string firstTime: row.modelData.firstOnDay
+                        ? new Date(row.modelData.firstOnDay).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
+                    text: row.modelData.runsOnDay > 1
+                        ? qsTr("%1 runs · First at %2").arg(row.modelData.runsOnDay).arg(firstTime)
+                        : row.modelData.firstOnDay ? qsTr("Scheduled for %1").arg(firstTime)
+                        : row.modelData.state === "running" ? qsTr("Running")
                         : row.modelData.paused ? qsTr("Paused")
                         : row.modelData.queued ? qsTr("Queued for automatic research")
                         : row.modelData.pendingId ? qsTr("Ready for review")
@@ -429,7 +445,8 @@ ColumnLayout {
             anchors.centerIn: parent
             visible: list.count === 0
             Label {
-                text: qsTr("No matching routines.")
+                text: filter.currentIndex === 6 && !search.text.trim()
+                    ? qsTr("No runs scheduled for this day.") : qsTr("No matching routines.")
             }
             Button {
                 Layout.alignment: Qt.AlignHCenter
@@ -564,14 +581,19 @@ ColumnLayout {
 
     Dialog {
         id: removeRoutine
+        objectName: "removeRoutineDialog"
         background: DialogSurface {}
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: parent ? Math.min(380, parent.width - 30) : 380
+        width: parent && parent.width > 30 ? Math.min(380, parent.width - 30) : 380
+        // Measure the wrapped name only once there is a routine to remove.
+        height: pane.pendingRemoval ? removalText.implicitHeight + topPadding + bottomPadding
+                + implicitHeaderHeight + implicitFooterHeight + 2 * spacing : 0
         modal: true
         title: pane.pendingRemoval?.trigger ? qsTr("Remove agent") : qsTr("Remove routine")
         standardButtons: Dialog.Yes | Dialog.No
         contentItem: Label {
+            id: removalText
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: pane.pendingRemoval?.trigger ? qsTr("Stop watching and remove “%1”?").arg(pane.pendingRemoval.name)

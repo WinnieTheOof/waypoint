@@ -456,6 +456,71 @@ private slots:
         QVERIFY(!examples->isVisible());
     }
 
+    void calendarProjectsLocalDaysWithoutChangingTheSchedule() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        RoutineScheduler routines(store, dir.filePath("routines.ini"), true);
+        const auto tomorrow = QDateTime(QDate::currentDate().addDays(1), QTime(10, 0));
+        QVERIFY(routines.add("Once", "First", tomorrow, 0));
+        QVERIFY(routines.add("Repeat", "Check news", tomorrow.addSecs(3600), 60));
+        QVERIFY(routines.add("Paused", "Wait", tomorrow, 1440));
+        routines.toggle(routines.routines().first().toMap().value("id").toString());
+        QVERIFY(routines.saveAgent({}, "Agent", "Upcoming", "meeting", {}, false));
+        const auto before = routines.routines();
+        QQmlEngine engine;
+        QQuickWindow window;
+        window.resize(360, 640);
+        engine.rootContext()->setContextProperty("routineScheduler", &routines);
+        engine.rootContext()->setContextProperty("workspace", &store);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/RoutinesPane.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QScopedPointer<QObject> pane(component.createWithInitialProperties({
+            {"privateWindow", false}, {"shell", QVariantMap{{"setupDeferred", true}}}
+        }));
+        QVERIFY2(pane, qPrintable(component.errorString()));
+        auto *root = qobject_cast<QQuickItem *>(pane.data());
+        root->setParentItem(window.contentItem());
+        root->setSize(window.size());
+        window.show();
+        auto *filter = root->findChild<QObject *>("routineFilter");
+        auto *results = root->findChild<QObject *>("routineResults");
+        auto *week = root->findChild<QQuickItem *>("routineWeek");
+        auto *search = root->findChild<QObject *>("routineSearch");
+        QVERIFY(filter && results && week && search);
+        QCOMPARE(results->property("count").toInt(), 4);
+        filter->setProperty("currentIndex", 6);
+        QTRY_VERIFY(week->isVisible());
+        QCOMPARE(results->property("count").toInt(), 0);
+        week->setProperty("selectedDay", 1);
+        QTRY_COMPARE(results->property("count").toInt(), 2);
+        const auto rows = engine.newQObject(results).property("model").toVariant().toList();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toMap().value("name").toString(), QString("Once"));
+        QCOMPARE(rows.last().toMap().value("firstOnDay").toLongLong(), tomorrow.addSecs(3600).toMSecsSinceEpoch());
+        QCOMPARE(rows.last().toMap().value("runsOnDay").toInt(), 13);
+        if (const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR"); !folder.isEmpty()) {
+            QTest::qWait(150);
+            QVERIFY(window.grabWindow().save(QDir(folder).filePath("calendar.png")));
+        }
+        search->setProperty("text", "First");
+        QCOMPARE(results->property("count").toInt(), 1);
+        week->setProperty("selectedDay", 2);
+        QCOMPARE(results->property("count").toInt(), 0);
+        search->setProperty("text", "");
+        QCOMPARE(results->property("count").toInt(), 1);
+        QCOMPARE(routines.routines(), before);
+        auto *remove = root->findChild<QObject *>("removeRoutineDialog");
+        QVERIFY(remove);
+        root->setProperty("pendingRemoval", rows.first());
+        QVERIFY(QMetaObject::invokeMethod(remove, "open"));
+        QTRY_VERIFY(remove->property("opened").toBool());
+        QVERIFY(remove->property("height").toReal() > 0);
+        QVERIFY(QMetaObject::invokeMethod(remove, "reject"));
+        QTRY_VERIFY(!remove->property("visible").toBool());
+        QCOMPARE(routines.routines(), before);
+    }
+
     void routineSearchAndStatusCombine() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
