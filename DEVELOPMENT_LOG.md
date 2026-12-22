@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-22 · Codex · Per-task Operate controls on `dev/browser-usability-fixes`
+
+- `d428455` addresses [#18](https://github.com/WinnieTheOof/waypoint/issues/18) in Workspace, AgentPane, BrowserPermissionsDialog and the shared page reader. Both presets keep Block decisions. Allow safe steps previews the sites and categories for a single task. Stop and Take over stay visible. A new origin requires approval before inspection, including after a redirect. Sensitive controls, activation keys and form submissions need separate review.
+- Passed `node --check chromium/page-agent.js && node tests/page_links.mjs`, `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target agentic_workflows_tests && docker exec waypoint-build env QT_QPA_PLATFORM=offscreen /home/builder/build/agentic_workflows_tests` (9 passed) and `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint waypoint_tests && docker exec waypoint-build env WAYPOINT_TEST_UI_DIR=/home/builder/build/workspace-review QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/waypoint_tests englishCatalogListsEveryString windowLoadsAndAnswersTheKeyboard` (4 passed). The first software screenshot exposed a transparent Material popup. Added a solid background and a rendered pixel check. Reran the same UI command and inspected the corrected preview. Fixtures cover both private and regular windows, scope, cancellation, handoff, control classification and the pre-approval worker plan.
+- Next, run the complete suite and verify [manual case 3](docs/manual-tests.md#3-live-operate--autonomous-browsing-wikipedia) with an approved account when live testing resumes. Site-specific controls remain heuristic.
+
 ### 2026-12-22 · Codex · Delegation approval regression on `dev/browser-usability-fixes`
 
 - [#19](https://github.com/WinnieTheOof/waypoint/issues/19) is a test CLI dispatch error on `origin/main` (`da7c1b1`). Replayed the embedded Python fixture from each revision with `web_search="live"`, the assignments schema and the synthetic member-price question. Main returned worker evidence with zero assignments. The existing `b2bb6cc` fix on this branch uses the schema to distinguish a plan and returned both assignments. No live CLI was involved.

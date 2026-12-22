@@ -47,7 +47,11 @@ Open a saved report to copy it, export Markdown or PDF to Downloads, or continue
 
 Open **Permissions** next to **Attach sources**. Choose **Ask**, **Allow**, or **Block** for opening pages, switching tabs, scrolling, dropdowns, typing, clicking, and following links in worker tabs. Use **New tasks** to save profile defaults, or **This task** to change the current job’s remaining steps. **Reset choices** restores the defaults. Private windows keep their choices for that window.
 
-To let workers use a catalog’s search and filters, choose **Allow** for typing, dropdowns, and clicking before selecting **Start workers**. Workers follow links on their reviewed starting sites by default. Automatic page opens and tab switches use sites you named or already approved. Cross-site links, recognized sensitive controls, and POST form submissions require review. The trace labels steps that ran automatically.
+In **Operate**, choose **Allow safe steps** when a routine action is waiting. Check the sites and action categories, then choose **Apply to this task**. Canceling leaves the step pending. Both this shortcut and the **Autonomous browsing** preset preserve existing **Block** choices. While a task runs, choose **Auto steps on** or **Review steps** to inspect and change its permissions. **Stop** ends the task. **Take over** also returns you to the task tab. Neither undoes actions already taken.
+
+Automatic actions are limited to the starting site and sites you named or approved. A change of protocol, host or port counts as a new site. **Approve site** adds that site for the rest of the task. Waypoint pauses before reading an unexpected redirect. Recognized sensitive controls, form submissions, Enter, Space and back navigation require review. Site-specific controls can be hard to classify. Leave a category on **Ask** when you need to review every step. The task history distinguishes approved and automatic steps and records interruptions.
+
+To let workers use a catalog’s search and filters, choose **Allow** for typing, dropdowns and clicking before selecting **Start workers**. Workers follow links on their reviewed starting sites by default.
 
 ## See token usage
 
