@@ -89,6 +89,14 @@ Use **Export plan** in Task history to keep a Markdown copy. Waypoint removes th
 
 Use **Operate** (or **Auto**) to let the companion interact with signed-in sites step by step. Waypoint inspects standard HTML controls, ARIA widgets (`checkbox`, `switch`, `tab`, `option`, `menuitem`, `textbox`, `combobox`), date/time/number/`contenteditable` fields, open Shadow DOM roots, and same-origin iframes, while excluding password and payment fields. When the companion reaches a login wall, 2FA prompt, or CAPTCHA, it pauses with a **Your turn in the browser** card so you can sign in directly in the tab and click **Continue** to resume. For multi-page comparisons (such as checking store deals against specs) or cross-site workflows (such as pulling calendar deadlines from Moodle into Google Calendar), the companion collects structured items into the live **Collected items** card across pages and tabs, automatically builds comparison tables, offers one-click **Add to Calendar** links for Google Calendar, and exports collected events as an `.ics` file.
 
+## Floating dashboard
+
+Choose **Float dashboard** from the new tab, the compact dashboard beside chat, or the companion **⋯** menu. You can hide the companion and keep working in a tab. Waypoint asks the desktop to keep the separate window on top. Window managers may handle that request differently.
+
+The window shows meeting controls, upcoming reminders, suggestions for review and agent activity. Select a run to see its details in the browser. **Hide history** leaves active work visible. Below Activity you can check off the first five open tasks, add a task with Enter or choose **Search** to find another one.
+
+**Record** opens setup in the main window. Closing the floating dashboard leaves any recording or research running. Use **Stop and save** to finish recording. The floating dashboard is available only in regular profiles.
+
 ## Find and continue chats
 
 Long companion replies open with excerpts from the beginning and end, plus web links from the omitted section. Choose **Show full replies** to read the whole conversation. **Copy result**, reports and follow-ups keep the full answer. Switching chats or closing Waypoint saves the expanded view and relative reading position for long replies in your regular profile. New answers and queued work take priority over a saved scroll position.
@@ -152,7 +160,7 @@ Find results in **Reports** or open the agent's **History**. Pause or edit an ag
 
 Open **Meetings → Upcoming → Choose calendar file** in a regular profile. Select a local `.ics` calendar and review the next seven days in local time. Choose **Link calendar** to remember its path for this profile or **Cancel** to discard the preview. Waypoint checks the file every minute while open. Use **Refresh** after replacing an export. An exported file reflects the source calendar as of its last export.
 
-The new-tab dashboard and compact dashboard show a reminder during the 15 minutes before a meeting. **Set up recording** copies the title into the recording dialog. You still choose audio sources and start recording yourself. **New agent** opens a draft for future calendar matches. The event title stays on this device when the agent researches its saved question. **Disconnect** forgets the link, reminders and pending calendar suggestions and keeps the original file. Clearing meeting data also disconnects the calendar.
+The new-tab, compact and floating dashboards show a reminder during the 15 minutes before a meeting. **Set up recording** copies the title into the recording dialog. You still choose audio sources and start recording yourself. **New agent** opens a draft for future calendar matches. The event title stays on this device when the agent researches its saved question. **Disconnect** forgets the link, reminders and pending calendar suggestions and keeps the original file. Clearing meeting data also disconnects the calendar.
 
 Waypoint reads a subset of [iCalendar events and recurrence rules](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3). It supports timed single events, daily intervals and weekly series with weekday lists, exclusions, moved instances and cancellations. Use UTC, local time or a time zone recognized by the system. All-day events, unknown time zones and unsupported series such as monthly rules are skipped. The file limit is 2 MB and 5,000 event records. The preview lists up to 200 occurrences and flags skipped entries. Account sign-in and remote calendar subscriptions are still planned.
 

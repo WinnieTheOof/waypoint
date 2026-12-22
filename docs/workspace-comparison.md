@@ -12,6 +12,8 @@ The 21 December 2026 walkthrough of Strawberry 1.1.3 on Mac showed how easily a 
 
 ## Try it on Linux
 
+Choose [Float dashboard](setup.md#floating-dashboard) on a new tab, hide the companion and switch tabs. Check a task off in the floating window, then open a recent run to see its details in the main window.
+
 From a clean Linux checkout with the [build dependencies](setup.md), run the following. All shared changes are on the Linux development branch.
 
 ```sh

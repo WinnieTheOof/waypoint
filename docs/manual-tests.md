@@ -190,6 +190,13 @@ Use a disposable regular profile with fictional data. Keep requests unsent.
 2. With two active research jobs and a completed run, open a new tab. Check the Activity entries, hide history and open one active job. Confirm the selected job is the one shown and the other keeps running.
 3. Use `waypoint://meetings`, `waypoint://calendar`, `waypoint://agents` and `waypoint://routines` at narrow and wide sizes. Check keyboard focus, translated labels and scrolling with a long list.
 
+### 17. Floating dashboard
+
+1. Choose **Float dashboard** on a new tab. Hide the companion, switch tabs, then minimize and restore Waypoint. Check window stacking, keyboard focus and the minimum size on the ThinkPad with fractional scaling. Record the desktop and display protocol used.
+2. Add a task with Enter. Verify it appears on the new tab and checking it off there removes it from the floating window. Open a recent run in the main window. Confirm the floating window stays usable and **Hide history** keeps active jobs visible.
+3. Open **Record**, check that setup needs confirmation and cancel. During a separate, consented test recording, verify the timer and pause controls. Close the floating window and confirm capture continues. Reopen it from the companion **⋯** menu and use **Stop and save**.
+4. Close Waypoint with the dashboard open and verify both windows close. Check a fresh private session has no dashboard controls or previous tasks.
+
 ## Test Run Log
 
 | Date | Branch / Commit | Machine / OS | Provider / Model | Test | Result | Notes |

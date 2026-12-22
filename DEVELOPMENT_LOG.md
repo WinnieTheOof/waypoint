@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-22 · Codex · Floating dashboard on `dev/browser-usability-fixes`
+
+- `f1d67b3` adds [Float dashboard](docs/setup.md#floating-dashboard) to the workspace, compact dashboard and companion menu. FloatingDashboard reuses MeetingPanel, CalendarReminder and the shared ActivityPanel and includes open tasks. Main owns one window per regular browser and blocks it in private sessions. The panel can close independently of recording and chat.
+- Passed `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint waypoint_tests && docker exec waypoint-build env WAYPOINT_TEST_UI_DIR=/home/builder/build/workspace-review QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/waypoint_tests englishCatalogListsEveryString windowLoadsAndAnswersTheKeyboard` during development. After adding focus handling and tests for links, both launch buttons and private windows, `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 && docker exec waypoint-build env WAYPOINT_TEST_UI_DIR=/home/builder/build/workspace-review QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material ctest --test-dir /home/builder/build --output-on-failure` passed all 11 Linux suites in 108.09 s, including the earlier Record regression. Six Qt cases skipped because Poppler is absent and five live provider checks are opt-in. No microphone or external accounts used.
+- Inspected software-rendered previews at 380 × 520 (floating), 720 × 780 (Upcoming) and 1280 × 800 (workspace). Next, run [ThinkPad cases 14–17](docs/manual-tests.md#14-upcoming-meetings-and-reusable-tasks) including portal selection, focus, fractional scaling and window stacking. Real capture checks remain with the user.
+
 ### 2026-12-21 · Codex · Workspace search and activity on `dev/browser-usability-fixes`
 
 - `003921d` adds Ctrl+K entries for meeting metadata, local tasks, connected events and routines. Results reveal the item without starting work. TaskDetails supports completion, reopening, skill creation and source review. Main adds internal routes. WorkspaceDashboard includes a live Activity section and optional history.
