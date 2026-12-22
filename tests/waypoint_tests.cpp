@@ -1724,6 +1724,28 @@ private slots:
         QVERIFY(toggle && compact && !compact->isVisible());
         QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
         QTRY_VERIFY(compact->isVisible());
+        auto *floatButton = item(window->contentItem(), "compactFloatDashboard");
+        QVERIFY(floatButton && floatButton->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(floatButton, "click"));
+        const auto floating = [&]() {
+            return qobject_cast<QQuickWindow *>(engine.newQObject(window).property("floatingDashboard").toQObject());
+        };
+        QTRY_VERIFY(floating() && floating()->isVisible());
+        {
+            auto *draft = item(floating()->contentItem(), "floatingTaskDraft");
+            QVERIFY(draft);
+            draft->setProperty("text", "Check the popout");
+            QVERIFY(QMetaObject::invokeMethod(draft, "accepted"));
+            QTRY_COMPARE(meetings.tasks().first().toMap().value("text").toString(), QString("Check the popout"));
+            auto *task = item(floating()->contentItem(), "floatingTask-0");
+            QVERIFY(task && QMetaObject::invokeMethod(task, "click"));
+            QTRY_VERIFY(meetings.tasks().first().toMap().value("done").toBool());
+            meetings.removeTask(meetings.tasks().first().toMap().value("id").toString());
+            QVERIFY(floating()->close());
+            QTRY_VERIFY(!floating());
+            QVERIFY(window->isVisible() && compact->isVisible());
+            QCOMPARE(meetings.state(), QString("idle"));
+        }
         workspace.saveReport("Laptop comparison", "Compare battery life and weight.");
         QTRY_VERIFY(item(dashboard, "dashboard-meetings-0"));
         if (const auto path = qEnvironmentVariable("WAYPOINT_DASHBOARD_SCREENSHOT"); !path.isEmpty()) {
@@ -1931,6 +1953,17 @@ private slots:
             capture("workspace", edit);
             workspace.recordRun("Review product brief", "ask", "finished", "Fixture highlights");
             QTRY_VERIFY(item(window->contentItem(), "dashboard-activity-0"));
+            auto *workspaceFloat = item(window->contentItem(), "workspaceFloatDashboard");
+            QVERIFY(workspaceFloat && workspaceFloat->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(workspaceFloat, "click"));
+            QTRY_VERIFY(floating() && item(floating()->contentItem(), "dashboard-activity-0"));
+            if (const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR"); !folder.isEmpty()) {
+                QTest::qWait(200);
+                QVERIFY(floating()->grabWindow().save(QDir(folder).filePath("floating.png")));
+            }
+            QVERIFY(QMetaObject::invokeMethod(workspaceFloat, "click"));
+            QTRY_VERIFY(!floating());
+            window->requestActivate();
             auto *historySwitch = item(window->contentItem(), "toggleRecentActivity");
             QVERIFY(historySwitch && QMetaObject::invokeMethod(historySwitch, "click"));
             QTRY_VERIFY(!item(window->contentItem(), "dashboard-activity-0"));
@@ -1997,6 +2030,18 @@ private slots:
             QCOMPARE(transcript->property("text").toString(), compactText);
             QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(savedChat))));
             QVERIFY(chatHistory.remove(longChat));
+            QVERIFY(QMetaObject::invokeMethod(window, "toggleFloatingDashboard"));
+            QTRY_VERIFY(floating() && item(floating()->contentItem(), "dashboard-activity-0"));
+            QVERIFY(QMetaObject::invokeMethod(item(floating()->contentItem(), "dashboard-activity-0"), "click"));
+            QTRY_VERIFY(window->property("libraryVisible").toBool());
+            QCOMPARE(window->property("libraryMode").toString(), QString("runs"));
+            QCOMPARE(engine.newQObject(window).property("selectedReport").property("goal").toString(),
+                     QString("Review product brief"));
+            QVERIFY(floating()->isVisible());
+            QVERIFY(floating()->close());
+            QTRY_VERIFY(!floating());
+            window->setProperty("libraryVisible", false);
+            window->requestActivate();
             window->resize(originalSize);
         }
         QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
@@ -3970,6 +4015,8 @@ private slots:
         auto *privatePanel = item(privateWindow->contentItem(), "compactDashboard");
         QVERIFY(privateToggle && !privateToggle->isVisible());
         QVERIFY(privatePanel && !privatePanel->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(privateWindow, "toggleFloatingDashboard"));
+        QVERIFY(privateEngine.newQObject(privateWindow).property("floatingDashboard").isNull());
         QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, QVariant(attachmentAddress + "private"))));
         QTRY_COMPARE(privatePicker.requested, QString("file"));
         const auto privateFile = alternateDirectory + "/private.txt";

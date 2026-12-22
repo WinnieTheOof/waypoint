@@ -23,6 +23,31 @@ ApplicationWindow {
     property bool companionVisible: !setupDeferred
     property bool libraryVisible: false
     property bool showSidebar: true
+    property var floatingDashboard: null
+    function activateBrowser() {
+        if (visibility === Window.Minimized)
+            showNormal()
+        if (!active)
+            requestActivate()
+    }
+
+    function toggleFloatingDashboard() {
+        if (privateWindow)
+            return
+        if (floatingDashboard)
+            floatingDashboard.close()
+        else
+            floatingDashboard = floatingComponent.createObject(win, {shell: win, agent: companion})
+    }
+    Component {
+        id: floatingComponent
+        FloatingDashboard {
+            onClosing: {
+                win.floatingDashboard = null
+                destroy()
+            }
+        }
+    }
     readonly property bool canDockSidebar: width >= 1150
     readonly property bool sidebarDocked: canDockSidebar && showSidebar && !privateWindow
     function openWorkspaceSearch() { universalSearch.openSearch() }
@@ -1361,6 +1386,8 @@ ApplicationWindow {
             workspace.finishSession()
         }
         companion.persistDraft()
+        if (floatingDashboard)
+            floatingDashboard.close()
         companion.saveReadingPosition()
         companion.cancel()
         delegatedRuns.pauseAll()

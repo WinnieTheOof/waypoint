@@ -23,7 +23,10 @@ Rectangle {
             Layout.minimumWidth: 0
             padding: 6
             Accessible.name: time.text + " " + title.text
-            onClicked: card.shell.showCalendar()
+            onClicked: {
+                card.shell.activateBrowser()
+                card.shell.showCalendar()
+            }
             contentItem: ColumnLayout {
                 spacing: 3
                 Label {

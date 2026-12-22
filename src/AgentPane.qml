@@ -1792,6 +1792,12 @@ Rectangle {
                 Menu {
                     id: companionMenu
                     MenuItem {
+                        objectName: "floatDashboard"
+                        visible: !shell.privateWindow
+                        text: shell.floatingDashboard ? qsTr("Close floating dashboard") : qsTr("Float dashboard")
+                        onTriggered: shell.toggleFloatingDashboard()
+                    }
+                    MenuItem {
                         text: qsTr("Chat history")
                         visible: !shell.privateWindow
                         onTriggered: shell.openChats()
@@ -1893,12 +1899,22 @@ Rectangle {
             onSetupRequested: pane.shell.setupRecording()
         }
 
-        ToolButton {
-            objectName: "compactAgentMatches"
-            visible: meetingPanel.visible && routineScheduler.pendingCount > 0
+        RowLayout {
+            visible: meetingPanel.visible
             Layout.fillWidth: true
-            text: qsTr("Review agent suggestions (%1)").arg(routineScheduler.pendingCount)
-            onClicked: pane.shell.reviewAgentMatches()
+            ToolButton {
+                objectName: "compactFloatDashboard"
+                Layout.fillWidth: true
+                text: pane.shell.floatingDashboard ? qsTr("Close floating dashboard") : qsTr("Float dashboard")
+                onClicked: pane.shell.toggleFloatingDashboard()
+            }
+            ToolButton {
+                objectName: "compactAgentMatches"
+                visible: routineScheduler.pendingCount > 0
+                text: qsTr("Review (%1)").arg(routineScheduler.pendingCount)
+                Accessible.name: qsTr("Review agent suggestions (%1)").arg(routineScheduler.pendingCount)
+                onClicked: pane.shell.reviewAgentMatches()
+            }
         }
 
         RowLayout {

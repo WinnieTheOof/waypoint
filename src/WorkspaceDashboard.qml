@@ -15,35 +15,6 @@ ScrollView {
     readonly property var recentMeetings: recorder.entries.filter(row => row.state !== "capturing").slice(0, 3)
     readonly property var reports: store.reports.filter(row => !row.meetingId).slice(0, 3)
     readonly property var recentPages: store.history.slice(0, 4)
-    readonly property var activity: {
-        if (shell.privateWindow)
-            return []
-        const rows = agent.delegations.rows.slice()
-        if (agent.running && agent.phase !== "delegated")
-            rows.unshift({title: agent.goal, phase: agent.phase, foreground: true,
-                         needsInput: agent.phase === "waiting_user"})
-        for (const routine of routineScheduler.routines) {
-            if (routine.state === "running" || routine.queued)
-                rows.push({title: routine.name, queued: routine.queued, activeRoutine: routine.id})
-        }
-        return rows
-    }
-
-    function activityDetail(entry) {
-        if (entry.needsInput)
-            return qsTr("Needs input")
-        if (entry.phase === "approval" || entry.phase === "revising")
-            return qsTr("Needs review")
-        if (entry.queued)
-            return qsTr("Queued")
-        if (entry.foreground || entry.activeRoutine || entry.runKey)
-            return qsTr("Running")
-        const state = {finished: qsTr("Finished"), blocked: qsTr("Blocked"), failed: qsTr("Failed"),
-                       stopped: qsTr("Stopped"), interrupted: qsTr("Interrupted")}
-        return [state[entry.state] || entry.state, entry.provider,
-                entry.date ? new Date(entry.date).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""]
-            .filter(Boolean).join(" · ")
-    }
     readonly property color secondaryText: Qt.alpha(theme.foreground, 0.68)
     property var recentChats: []
     function refreshChats() {
@@ -79,102 +50,13 @@ ScrollView {
         return qsTr("Audio saved")
     }
 
-    component Section: Rectangle {
-        id: card
-        required property string heading
-        required property var rows
-        required property string emptyText
-        required property string kind
-        property bool showHistory: true
-        signal browse()
-        signal selected(var entry)
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        Layout.alignment: Qt.AlignTop
-        implicitHeight: contents.implicitHeight + 22
-        radius: 12
-        color: dashboard.shell.surface
-        border.color: dashboard.shell.edge
-
-        ColumnLayout {
-            id: contents
-            x: 10
-            y: 8
-            width: parent.width - 20
-            spacing: 2
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 7
-                Label {
-                    Layout.fillWidth: true
-                    color: theme.foreground
-                    font.pixelSize: 16
-                    font.weight: Font.DemiBold
-                    text: card.heading
-                    elide: Text.ElideRight
-                }
-                ToolButton {
-                    objectName: card.kind === "activity" ? "toggleRecentActivity" : ""
-                    visible: card.kind === "activity" && dashboard.store.runs.length > 0
-                    text: card.showHistory ? qsTr("Hide history") : qsTr("Show history")
-                    onClicked: card.showHistory = !card.showHistory
-                }
-                ToolButton {
-                    text: qsTr("View all")
-                    Accessible.name: card.heading + " · " + text
-                    onClicked: card.browse()
-                }
-            }
-            Label {
-                visible: !card.rows.length
-                Layout.fillWidth: true
-                Layout.leftMargin: 7
-                Layout.rightMargin: 7
-                Layout.bottomMargin: 10
-                text: card.emptyText
-                wrapMode: Text.Wrap
-                color: dashboard.secondaryText
-            }
-            Repeater {
-                model: card.rows
-                delegate: ItemDelegate {
-                    required property var modelData
-                    required property int index
-                    objectName: "dashboard-" + card.kind + "-" + index
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    padding: 8
-                    Accessible.name: title.text
-                    onClicked: card.selected(modelData)
-                    contentItem: ColumnLayout {
-                        spacing: 4
-                        Label {
-                            id: title
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            textFormat: Text.PlainText
-                            text: modelData.routineName || modelData.title || modelData.url || card.heading
-                            font.weight: Font.Medium
-                            color: theme.foreground
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            textFormat: Text.PlainText
-                            text: card.kind === "meetings" ? dashboard.meetingDetail(modelData)
-                                : card.kind === "activity" ? dashboard.activityDetail(modelData)
-                                : card.kind === "chats" ? [modelData.pinned ? qsTr("Pinned") : "",
-                                    modelData.unread ? qsTr("Unread") : "", modelData.companion
-                                    || new Date(modelData.updated).toLocaleDateString()].filter(Boolean).join(" · ")
-                                : card.kind === "history" ? modelData.url : (modelData.body || "").replace(/\s+/g, " ").trim()
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                            color: dashboard.secondaryText
-                            font.pixelSize: 13
-                        }
-                    }
-                }
-            }
-        }
+    component Section: DashboardSection {
+        shell: dashboard.shell
+        describe: entry => kind === "meetings" ? dashboard.meetingDetail(entry)
+            : kind === "chats" ? [entry.pinned ? qsTr("Pinned") : "",
+                entry.unread ? qsTr("Unread") : "", entry.companion
+                || new Date(entry.updated).toLocaleDateString()].filter(Boolean).join(" · ")
+            : kind === "history" ? entry.url : (entry.body || "").replace(/\s+/g, " ").trim()
     }
 
     ColumnLayout {
@@ -194,9 +76,15 @@ ScrollView {
                 elide: Text.ElideRight
             }
             Label {
-                visible: body.width > 510
+                visible: body.width > 680
                 color: dashboard.secondaryText
                 text: Qt.formatDate(dashboard.today, "dddd, d MMMM")
+            }
+            ToolButton {
+                objectName: "workspaceFloatDashboard"
+                visible: body.width >= 460
+                text: dashboard.shell.floatingDashboard ? qsTr("Close floating dashboard") : qsTr("Float dashboard")
+                onClicked: dashboard.shell.toggleFloatingDashboard()
             }
             Button {
                 objectName: "reviewWorkspaceContext"
@@ -334,21 +222,9 @@ ScrollView {
             shell: dashboard.shell
             recorder: dashboard.recorder
         }
-        Section {
-            heading: qsTr("Activity")
-            kind: "activity"
-            visible: dashboard.activity.length > 0 || dashboard.store.runs.length > 0
-            rows: dashboard.activity.concat(showHistory ? dashboard.store.runs.slice(0, 3) : [])
-            emptyText: qsTr("No active runs.")
-            onBrowse: dashboard.shell.openTaskHistory()
-            onSelected: entry => {
-                if (entry.foreground)
-                    dashboard.shell.companionVisible = true
-                else if (entry.activeRoutine)
-                    dashboard.shell.revealRoutine(entry.activeRoutine)
-                else
-                    dashboard.shell.openDashboardLibrary("runs", entry)
-            }
+        ActivityPanel {
+            shell: dashboard.shell
+            agent: dashboard.agent
         }
         GridLayout {
             Layout.fillWidth: true
