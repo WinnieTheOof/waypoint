@@ -44,6 +44,8 @@ Rectangle {
     property string suggestedFind: ""
     property string resultText: ""
     property var trace: []
+    property bool traceHasReply: false
+    onTraceChanged: traceHasReply = false
     property var attachedPages: []
     readonly property bool hasWorkspaceContext: attachedPages.some(entry => entry.tabId === "workspace:context")
     property var sourceTabs: []
@@ -1576,11 +1578,23 @@ Rectangle {
         settle.restart()
     }
 
-    function complete(answer, table = {}) {
-        recordRun("finished", answer + workspace.tableText(table))
+    function operateNote(answer, table) {
+        const text = answer.trim()
+        if (text && !/^(?:ok(?:ay)?|done|finished|completed|all done|task (?:complete|completed|done))[.!\s]*$/i.test(text))
+            return text
+        const origin = snapshot?.id ? workspace.browserOrigin(snapshot.url) : ""
+        const note = origin ? qsTr("Inspected %1.").arg(origin) : qsTr("The browsing task ended.")
+        if (table?.rows?.length)
+            return note + " " + qsTr("The companion returned a table with %1 rows. Check the entries against their sources.").arg(table.rows.length)
+        return note + " " + qsTr("The companion reported no specific finding. The outcome is unverified.")
+    }
+
+    function complete(answer, table = {}, outcome = "finished") {
+        recordRun(outcome, answer + workspace.tableText(table))
         resultText = answer
         const reply = table?.rows?.length ? { role: "assistant", text: answer, table } : { role: "assistant", text: answer }
         conversation = [...conversation, { role: "user", text: goal }, reply]
+        traceHasReply = mode === "operate"
         earlierTableExpanded = false
         draftTimer.stop()
         const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer, prompt.text, table)
@@ -1685,6 +1699,13 @@ Rectangle {
             if (pane.phase !== "thinking")
                 return
             if (!backend.succeeded) {
+                // Preserve an explicit end-of-task signal with a missing note
+                // without reporting a successful run or retrying any actions.
+                if (pane.mode === "operate" && backend.action.kind === "done") {
+                    pane.sendingFollowups = false
+                    pane.complete(pane.operateNote("", backend.resultTable), backend.resultTable, "blocked")
+                    return
+                }
                 pane.stopWith(backend.answer)
                 return
             }
@@ -1701,7 +1722,7 @@ Rectangle {
                         && taskScratchpad.itemCount(pane.chatId || "active") >= 2) {
                     finalTable = taskScratchpad.toResultTable(pane.chatId || "active", "")
                 }
-                pane.complete(backend.answer, finalTable)
+                pane.complete(pane.mode === "operate" ? pane.operateNote(backend.answer, finalTable) : backend.answer, finalTable)
                 return
             }
             if (pane.trace.length >= pane.actionLimit) {
@@ -2059,7 +2080,12 @@ Rectangle {
                                 turns.push(...browserTeam.progress.map(entry => entry.name + " · " + entry.status))
                             }
                         } else {
-                            turns.push(...pane.trace.map((step, index) => (index + 1) + ". " + step))
+                            const steps = pane.trace.map((step, index) => (index + 1) + ". " + step)
+                            // Leave the finding visible below the steps when scrolled to the end.
+                            if (pane.traceHasReply && turns.length)
+                                turns.splice(turns.length - 1, 0, ...steps)
+                            else
+                                turns.push(...steps)
                             if (pane.running && pane.resultText)
                                 turns.push(pane.resultText)
                         }

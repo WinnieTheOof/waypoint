@@ -40,6 +40,8 @@ QByteArray fakeOperateCodexScript() {
         "prompt = sys.stdin.read()\n"
         "argv = sys.argv[1:]\n"
         "out_file = argv[argv.index('--output-last-message') + 1]\n"
+        "if 'STEP_DONE' in prompt:\n"
+        "    assert 'concise completion note' in prompt and 'discrepancies' in prompt\n"
         "if 'STEP_MANUAL' in prompt:\n"
         "    reply = {'answer': 'Please sign in to Lenovo Education Store, then click Continue.', 'open_url': '', 'find_text': '', 'action': {'kind': 'manual_step', 'target': 0, 'value': ''}, 'result_table': None}\n"
         "elif 'STEP_SAVE_ITEM' in prompt:\n"

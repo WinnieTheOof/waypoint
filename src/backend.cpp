@@ -335,6 +335,7 @@ void Backend::askWithContext(const QJsonObject &request) {
     if (busy() || question.trimmed().isEmpty())
         return;
     validReply = false;
+    pageAction = {};
     tableData.clear();
     const auto task = request.value("operate_session").toString();
     const auto browserRole = request.value("browser_role").toString();
@@ -509,7 +510,11 @@ void Backend::askWithContext(const QJsonObject &request) {
                   "and action.value set to a compact JSON object {\"serverId\":\"...\",\"tool\":\"...\",\"arguments\":{...}}. "
                   "Tools marked ask require user approval before running; never invoke blocked tools. "
                   "For type give exactly the requested text. Never enter passwords, verification codes, payment details, or secrets. "
-                  "If finished or blocked set action.kind to done, explain the result, and include result_table when comparing multiple items. "
+                  "If finished or blocked set action.kind to done and include result_table when comparing multiple items. "
+                  "For done, start answer with a concise completion note of one to three sentences. Name the page or section "
+                  "inspected and state the actual finding or verified change, even if the request was just to navigate. "
+                  "Flag discrepancies with the user's claims, missing evidence or anything you could not verify. "
+                  "Never imply that merely opening a page verifies its contents. Avoid bare acknowledgments. "
                   "Leave open_url and find_text empty in this mode. ";
     } else {
         prompt += "Use action.kind done, target 0 and an empty value outside tab operation mode. ";
@@ -575,7 +580,6 @@ void Backend::askWithContext(const QJsonObject &request) {
     validReply = false;
     nextPage = QUrl();
     pageSearch.clear();
-    pageAction = {};
     browserAssignments = {};
     responseRoute.clear();
     usageCategory = request.value("usage_category").toString();

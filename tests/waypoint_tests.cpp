@@ -2444,6 +2444,12 @@ private slots:
             "    sys.exit(0)\n"
             "state = input['browser_state']\n"
             "count = len(state['steps'])\n"
+            "if question in ('Check a bare completion', 'Check an empty completion', 'Check a conflicting source'):\n"
+            "    assert state['page'].endswith('/start') and 'Workflow start' in state['text']\n"
+            "    note = {'Check a bare completion': 'Done!', 'Check an empty completion': '',\n"
+            "            'Check a conflicting source': 'The Start page says Workflow start. The claimed date is missing.'}\n"
+            "    output.write_text(json.dumps(dict(answer=note[question], action=dict(kind='done', target=0, value=''))))\n"
+            "    sys.exit(0)\n"
             "if question == 'Review site scope':\n"
             "    if not count:\n"
             "        action = dict(kind='scroll', target=0, value='down')\n"
@@ -2734,6 +2740,29 @@ private slots:
         QVERIFY(automatedHistory.contains("Automatic · Choose “Yellow”"));
         QVERIFY(automatedHistory.contains("Approved · Click “Save item”"));
         QVERIFY(!automatedHistory.contains("Automatic · Click “Save item”"));
+        auto *operateTranscript = item(companion, "chatTranscript");
+        QVERIFY(operateTranscript);
+        QTRY_VERIFY(operateTranscript->property("text").toString().endsWith("Companion\nFixture completed"));
+        for (const QString &question : QStringList{"Check a bare completion", "Check an empty completion", "Check a conflicting source"}) {
+            QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+            prompt->setProperty("text", question);
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("operate"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 12000);
+            const auto note = companion->property("resultText").toString();
+            if (question == "Check a conflicting source")
+                QCOMPARE(note, QString("The Start page says Workflow start. The claimed date is missing."));
+            else {
+                QVERIFY(note.startsWith("Inspected http://127.0.0.1:"));
+                QVERIFY(note.endsWith("The outcome is unverified."));
+            }
+            const auto latest = workspace.runs().first().toMap();
+            QCOMPARE(latest.value("body").toString(), note);
+            QCOMPARE(latest.value("state").toString(), question == "Check an empty completion" ? QString("blocked") : QString("finished"));
+            QTRY_VERIFY(operateTranscript->property("text").toString().endsWith(note));
+            const auto saved = chatHistory.chat(companion->property("chatId").toString()).value("turns").toList();
+            QVERIFY(!saved.isEmpty());
+            QCOMPARE(saved.last().toMap().value("text").toString(), note);
+        }
         openBrowserPermissions();
         setPermission("navigate", 2);
         applyPermissions();
