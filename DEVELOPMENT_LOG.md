@@ -12,6 +12,11 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-22 · Codex · Delegation approval regression on `dev/browser-usability-fixes`
+
+- [#19](https://github.com/WinnieTheOof/waypoint/issues/19) is a test CLI dispatch error on `origin/main` (`da7c1b1`). Replayed the embedded Python fixture from each revision with `web_search="live"`, the assignments schema and the synthetic member-price question. Main returned worker evidence with zero assignments. The existing `b2bb6cc` fix on this branch uses the schema to distinguish a plan and returned both assignments. No live CLI was involved.
+- `f2f9589` asserts both objectives and unchanged tab count through sign-in selection before starting workers. Passed `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint_tests && docker exec waypoint-build env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/waypoint_tests windowLoadsAndAnswersTheKeyboard` without changing the approval expectation or timeout. Next, run the full Linux suite after #18. GitHub CI on main needs the fixture changes to land there.
+
 ### 2026-12-22 · Codex · Floating dashboard on `dev/browser-usability-fixes`
 
 - `f1d67b3` adds [Float dashboard](docs/setup.md#floating-dashboard) to the workspace, compact dashboard and companion menu. FloatingDashboard reuses MeetingPanel, CalendarReminder and the shared ActivityPanel and includes open tasks. Main owns one window per regular browser and blocks it in private sessions. The panel can close independently of recording and chat.
