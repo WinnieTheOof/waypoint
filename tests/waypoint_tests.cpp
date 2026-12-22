@@ -2826,6 +2826,12 @@ private slots:
         QCOMPARE(modePicker->property("currentValue").toString(), QString("delegate"));
         QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
+        // A live-search planning request must yield a plan, not a worker answer (#19).
+        const auto memberPlan = team()->property("assignments").value<QJSValue>().toVariant().toList();
+        QCOMPARE(memberPlan.size(), 2);
+        QCOMPARE(memberPlan.first().toMap().value("objective").toString(), QString("Inspect member Alpha"));
+        QCOMPARE(memberPlan.last().toMap().value("objective").toString(), QString("Inspect member Beta"));
+        QCOMPARE(window->property("tabCount").toInt(), 4);
         auto *siteSignIns = item(companion, "useWorkerSiteSignIns");
         auto *startWorkers = item(companion, "startBrowserWorkers");
         QVERIFY(siteSignIns && startWorkers);
@@ -2833,6 +2839,8 @@ private slots:
         QVERIFY(!siteSignIns->property("checked").toBool());
         QVERIFY(QMetaObject::invokeMethod(siteSignIns, "click"));
         QVERIFY(siteSignIns->property("checked").toBool());
+        QCOMPARE(teamPhase(), QString("approval"));
+        QCOMPARE(window->property("tabCount").toInt(), 4);
         QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
                                   QString("Both member prices verified."), 12000);
