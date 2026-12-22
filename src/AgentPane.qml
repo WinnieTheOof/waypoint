@@ -35,6 +35,9 @@ Rectangle {
     property string requestMode: "auto"
     property var runPermissions: ({})
     property var approvedSites: []
+    readonly property bool operating: running && mode === "operate"
+    readonly property bool automaticSteps: operating && Object.keys(runPermissions)
+        .some(key => key !== "worker_link" && runPermissions[key] === "allow")
     property string status: ""
     property string workflowMode: ""
     property string suggestedUrl: ""
@@ -101,6 +104,8 @@ Rectangle {
     property var heldFollowups: ({})
     property bool sendingFollowups: false
     property var nextAction: null
+    readonly property string pendingOrigin: nextAction?.address ? workspace.browserOrigin(nextAction.address) : ""
+    readonly property bool approvingSite: Boolean(pendingOrigin) && !approvedSites.includes(pendingOrigin)
     property var snapshot: null
     property int modelPrefsRevision: 0
     property int companionExtrasRevision: 0
@@ -903,8 +908,8 @@ Rectangle {
         runProvider = activeProviderId()
         runPermissions = request.browserPermissions || workspace.defaultBrowserPermissions()
         approvedSites = workspace.requestedSites(request.text)
-        if ((request.mode === "operate" || request.includePage) && workspace.isWebUrl(request.pageUrl))
-            approvedSites = [...approvedSites, request.pageUrl]
+        if (request.mode === "operate" || request.includePage)
+            rememberSite(request.pageUrl)
         goal = request.text
         lastFailedGoal = ""
         lastFailedMode = ""
@@ -1003,13 +1008,36 @@ Rectangle {
         return shell.canUseTab(entry.id) && page && page.revision === entry.revision && String(page.url) === entry.url
     }
 
-    function setTaskPermissions(permissions) {
+    function rememberSite(address) {
+        const origin = workspace.browserOrigin(address)
+        if (origin && !approvedSites.includes(origin))
+            approvedSites = [...approvedSites, origin]
+    }
+
+    function stepDecision(step, permissions) {
+        const decision = workspace.browserActionDecision(permissions, step.action, snapshot?.controls || [])
+        if (decision !== "allow")
+            return decision
+        if (step.requiresReview || (step.address && !approvedSites.includes(workspace.browserOrigin(step.address))))
+            return "ask"
+        return "allow"
+    }
+
+    function setTaskPermissions(permissions, resumeSafe = false) {
         if (!running)
             return false
         if (phase === "delegated" && browserTeam)
             browserTeam.updateBrowserPermissions(permissions)
-        else
+        else {
             runPermissions = permissions
+            if (phase === "approval" && nextAction && !nextAction.mcp && !nextAction.siteReview) {
+                const decision = stepDecision(nextAction, runPermissions)
+                if (decision === "block")
+                    stopWith(qsTr("Browser permissions block this step. %1").arg(nextAction.description))
+                else if (resumeSafe && decision === "allow")
+                    performApprovedStep(true)
+            }
+        }
         return true
     }
 
@@ -1112,7 +1140,20 @@ Rectangle {
         page.runJavaScript(workspace.pageScript({ kind: "highlight", target: action.target, value: description || "" }, snapshot.id), 1, function() {})
     }
 
+    function takeOver() {
+        if (!operating)
+            return
+        const tab = taskTab
+        stopTask(true)
+        if (tab >= 0 && shell.canUseTab(tab))
+            shell.chooseTab(tab)
+    }
+
     function cancel() {
+        stopTask(false)
+    }
+
+    function stopTask(handoff) {
         sendingFollowups = false
         if (!running)
             return
@@ -1124,13 +1165,16 @@ Rectangle {
         generation++
         settle.stop()
         responseDeadline.stop()
+        if (phase === "approval" && nextAction)
+            trace = [...trace, qsTr("Not run · %1").arg(nextAction.description)]
         nextAction = null
         pendingUserPrompt = null
         pendingAgentMcpCall = null
         phase = "idle"
+        operateUserReplyField.clear()
         backend.stop()
         researchGroup.stop()
-        status = qsTr("Task stopped.")
+        status = handoff ? qsTr("You took over the tab. Automatic steps stopped.") : qsTr("Task stopped.")
         recordRun("stopped", status)
     }
 
@@ -1180,6 +1224,18 @@ Rectangle {
         }
         if (page.failure) {
             stopWith(page.failure)
+            return
+        }
+        // A redirect or a manual page change can leave an approved origin.
+        // Pause before reading the destination or sharing its contents.
+        const origin = workspace.browserOrigin(page.url)
+        if (!approvedSites.includes(origin)) {
+            pageRevision = page.revision
+            snapshot = null
+            nextAction = { siteReview: true, address: origin,
+                description: qsTr("Allow this task to inspect and use %1?").arg(origin) }
+            phase = "approval"
+            status = qsTr("Review the new site before continuing.")
             return
         }
         const ticket = generation
@@ -1389,14 +1445,15 @@ Rectangle {
             stopWith(qsTr("The companion proposed an action it could not verify."))
             return
         }
-        const decision = workspace.browserActionDecision(runPermissions, action, snapshot?.controls || [])
+        const step = { action, description, address }
+        const decision = stepDecision(step, runPermissions)
         if (decision === "block") {
             stopWith(qsTr("Browser permissions block this step. %1").arg(description))
             return
         }
-        nextAction = { action, description, address }
+        nextAction = step
         phase = "approval"
-        if (decision === "allow" && (!address || approvedSites.some(site => workspace.sameOrigin(site, address)))) {
+        if (decision === "allow") {
             performApprovedStep(true)
         } else {
             highlightProposedStep(action, description)
@@ -1408,29 +1465,23 @@ Rectangle {
         performApprovedStep(false)
     }
 
-    function approveAndAllowSafeSteps() {
-        if (phase !== "approval" || !nextAction)
-            return
-        if (nextAction.action?.kind !== "mcp_call") {
-            const autonomous = Object.assign({}, runPermissions, {
-                worker_link: "allow",
-                navigate: "allow",
-                switch_tab: "allow",
-                scroll: "allow",
-                select: "allow",
-                type: "allow",
-                click: "allow"
-            })
-            setTaskPermissions(autonomous)
-        }
-        performApprovedStep(false)
-    }
-
     function performApprovedStep(automatic) {
         if (phase !== "approval" || !nextAction)
             return
         const step = nextAction
         nextAction = null
+        if (step.siteReview) {
+            const destination = shell.tabPage(taskTab)
+            if (automatic || !destination || !shell.canUseTab(taskTab) || destination.revision !== pageRevision
+                    || workspace.browserOrigin(destination.url) !== step.address) {
+                stopWith(qsTr("The destination tab changed before approval."))
+                return
+            }
+            rememberSite(step.address)
+            trace = [...trace, qsTr("Approved site · %1").arg(step.address)]
+            inspect()
+            return
+        }
         if (step.action.kind === "mcp_call" && step.mcp) {
             if (shell.privateWindow || typeof mcpClient === "undefined" || !mcpClient) {
                 stopWith(qsTr("MCP tools are unavailable in this window."))
@@ -1476,8 +1527,8 @@ Rectangle {
                 return
             }
             taskTab = id
-            if (!automatic && !approvedSites.some(site => workspace.sameOrigin(site, step.address)))
-                approvedSites = [...approvedSites, step.address]
+            if (!automatic)
+                rememberSite(step.address)
             stepFinished(step.description, automatic)
             return
         }
@@ -1505,7 +1556,7 @@ Rectangle {
                 return
             responseDeadline.stop()
             if (automatic && data?.reviewRequired) {
-                nextAction = step
+                nextAction = Object.assign({}, step, { requiresReview: true })
                 phase = "approval"
                 highlightProposedStep(step.action, step.description)
                 status = qsTr("Review the next step.")
@@ -1520,7 +1571,7 @@ Rectangle {
     }
 
     function stepFinished(description, automatic = false) {
-        trace = [...trace, automatic ? qsTr("Automatic · %1").arg(description) : description]
+        trace = [...trace, automatic ? qsTr("Automatic · %1").arg(description) : qsTr("Approved · %1").arg(description)]
         loadChecks = 0
         settle.restart()
     }
@@ -1941,6 +1992,36 @@ Rectangle {
             }
         }
 
+        RowLayout {
+            objectName: "operateTaskBar"
+            visible: pane.operating
+            Layout.fillWidth: true
+            spacing: 2
+            ToolButton {
+                objectName: "operateTaskPermissions"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                highlighted: pane.automaticSteps
+                text: pane.automaticSteps ? qsTr("Auto steps on") : qsTr("Review steps")
+                Accessible.name: text + " · " + qsTr("Browser permissions")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("See the actions and sites allowed for this task.")
+                onClicked: shell.openBrowserPermissions(true)
+            }
+            ToolButton {
+                objectName: "takeOverTask"
+                text: qsTr("Take over")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Stop the task and return to its tab.")
+                onClicked: pane.takeOver()
+            }
+            ToolButton {
+                objectName: "stopOperateTask"
+                text: qsTr("Stop")
+                onClicked: pane.cancel()
+            }
+        }
+
         ScrollView {
             id: transcriptScroll
             objectName: "companionBodyScroll"
@@ -2298,8 +2379,17 @@ Rectangle {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
-                    text: pane.nextAction?.description ?? ""
+                    text: pane.nextAction ? qsTr("Review required · %1").arg(pane.nextAction.description) : ""
                     font.weight: Font.DemiBold
+                }
+
+                Label {
+                    objectName: "pendingSiteScope"
+                    visible: pane.phase === "approval" && pane.approvingSite
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("Approval adds %1 to this task. Your task permissions will apply there.").arg(pane.pendingOrigin)
                 }
 
                 CheckBox {
@@ -2336,16 +2426,19 @@ Rectangle {
                         objectName: "approvePageStep"
                         visible: pane.phase === "approval"
                         highlighted: true
-                        text: qsTr("Approve step")
+                        text: pane.approvingSite ? qsTr("Approve site") : qsTr("Approve step")
                         onClicked: pane.approve()
                     }
                     Button {
                         objectName: "allowAutonomousStepButton"
-                        visible: pane.phase === "approval" && pane.nextAction?.action?.kind !== "mcp_call"
+                        visible: pane.phase === "approval" && Boolean(pane.nextAction?.action)
+                            && !pane.nextAction.mcp && !pane.nextAction.requiresReview
+                            && pane.stepDecision(pane.nextAction, pane.runPermissions) === "ask"
+                            && pane.stepDecision(pane.nextAction, workspace.autonomousPermissions(pane.runPermissions, false)) === "allow"
                         text: qsTr("Allow safe steps")
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Allow safe browsing steps for this task and run this step now. Sensitive controls still ask for review.")
-                        onClicked: pane.approveAndAllowSafeSteps()
+                        ToolTip.text: qsTr("Review sites and actions before turning on automatic steps for this task.")
+                        onClicked: shell.openBrowserPermissions(true, true)
                     }
                     Button {
                         objectName: "startBrowserWorkers"
@@ -2355,6 +2448,7 @@ Rectangle {
                     }
                     Button {
                         objectName: "stopCompanionTask"
+                        visible: !pane.operating
                         text: pane.phase === "delegated" && Boolean(browserTeam?.planId) ? qsTr("Pause workers") : qsTr("Stop task")
                         onClicked: pane.cancel()
                     }
@@ -2424,13 +2518,6 @@ Rectangle {
                                     const text = operateUserReplyField.text
                                     operateUserReplyField.clear()
                                     pane.continueAfterUserPrompt(text)
-                                }
-                            }
-                            Button {
-                                text: qsTr("Stop task")
-                                onClicked: {
-                                    operateUserReplyField.clear()
-                                    pane.cancel()
                                 }
                             }
                             Item { Layout.fillWidth: true }

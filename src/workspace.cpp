@@ -585,6 +585,19 @@ QVariantMap Workspace::defaultBrowserPermissions() const {
     return normalizeBrowserPermissions({});
 }
 
+QVariantMap Workspace::autonomousPermissions(const QVariantMap &permissions, bool includeWorkers) const {
+    auto choices = normalizeBrowserPermissions(permissions);
+    for (auto it = choices.begin(); it != choices.end(); ++it) {
+        if (it.value() == "ask" && (includeWorkers || it.key() != "worker_link"))
+            it.value() = "allow";
+    }
+    return choices;
+}
+
+QString Workspace::browserOrigin(const QUrl &url) const {
+    return isWebUrl(url) ? permissionOrigin(url).toString() : QString();
+}
+
 QVariantMap Workspace::browserPermissions() const {
     return normalizeBrowserPermissions(settings.value("browserPermissions").toMap());
 }
@@ -607,13 +620,34 @@ QString Workspace::browserActionDecision(const QVariantMap &permissions, const Q
         return QStringLiteral("ask");
     const auto effectiveKind = (kind == "press_key") ? QStringLiteral("type")
         : (kind == "go_back") ? QStringLiteral("navigate") : kind;
-    const auto decision = normalizeBrowserPermissions(permissions).value(effectiveKind, "ask").toString();
-    if (decision != "allow" || (kind != "click" && kind != "type" && kind != "select"))
+    const auto choices = normalizeBrowserPermissions(permissions);
+    const auto decision = choices.value(effectiveKind, "ask").toString();
+    if (decision == "block")
+        return decision;
+    // History destinations are unknown. Activation keys can submit or activate
+    // a focused control, even without an explicit click in the model's plan.
+    if (kind == "go_back")
+        return "ask";
+    if (kind != "click" && kind != "type" && kind != "select" && kind != "press_key")
         return decision;
     for (const auto &entry : controls) {
         const auto control = entry.toMap();
-        if (control.value("kind") == kind && control.value("id").toInt() == action.value("target").toInt())
-            return control.value("reviewRequired").toBool() ? QString("ask") : decision;
+        if (control.value("id").toInt() != action.value("target").toInt())
+            continue;
+        const auto controlKind = control.value("kind").toString();
+        if (kind == "press_key") {
+            const auto targetChoice = choices.value(controlKind, "ask").toString();
+            if (targetChoice != "allow")
+                return targetChoice;
+            const auto key = action.value("value").toString();
+            if (key == "Enter" || key == "Space")
+                return "ask";
+        } else if (controlKind != kind) {
+            return "ask";
+        }
+        if (control.contains("link") && choices.value("navigate") == "block")
+            return "block";
+        return control.value("reviewRequired", true).toBool() ? QString("ask") : decision;
     }
     return "ask";
 }

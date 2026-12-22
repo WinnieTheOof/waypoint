@@ -202,7 +202,40 @@ private slots:
         QCOMPARE(ws.browserActionDecision(perms, {{QStringLiteral("kind"), QStringLiteral("manual_step")}}, controls), QStringLiteral("ask"));
         QCOMPARE(ws.browserActionDecision(perms, {{QStringLiteral("kind"), QStringLiteral("ask_user")}}, controls), QStringLiteral("ask"));
         QCOMPARE(ws.browserActionDecision(perms, {{QStringLiteral("kind"), QStringLiteral("go_back")}}, controls), QStringLiteral("block"));
-        QCOMPARE(ws.browserActionDecision(perms, {{QStringLiteral("kind"), QStringLiteral("press_key")}, {QStringLiteral("value"), QStringLiteral("Enter")}}, controls), QStringLiteral("allow"));
+        QCOMPARE(ws.browserActionDecision(perms, {{QStringLiteral("kind"), QStringLiteral("press_key")}, {QStringLiteral("value"), QStringLiteral("Enter")}}, controls), QStringLiteral("ask"));
+    }
+
+    void autonomousPresetPreservesBlocksAndRequiresReviewForActivation() {
+        QTemporaryDir directory;
+        Workspace ws(directory.filePath("workspace.ini"));
+        auto choices = ws.defaultBrowserPermissions();
+        choices["click"] = "block";
+        choices["worker_link"] = "ask";
+        const auto task = ws.autonomousPermissions(choices, false);
+        QCOMPARE(task.value("worker_link").toString(), QString("ask"));
+        QCOMPARE(task.value("click").toString(), QString("block"));
+        QCOMPARE(task.value("type").toString(), QString("allow"));
+        QCOMPARE(ws.autonomousPermissions(choices, true).value("click").toString(), QString("block"));
+        QCOMPARE(ws.browserPermissions(), ws.defaultBrowserPermissions());
+        const QVariantList controls{
+            QVariantMap{{"id", 1}, {"kind", "type"}, {"reviewRequired", false}},
+            QVariantMap{{"id", 2}, {"kind", "click"}, {"reviewRequired", false}},
+            QVariantMap{{"id", 3}, {"kind", "type"}, {"reviewRequired", true}}
+        };
+        const auto key = [&](int id, const QString &value) {
+            return ws.browserActionDecision(task, {{"kind", "press_key"}, {"target", id}, {"value", value}}, controls);
+        };
+        QCOMPARE(key(1, "ArrowDown"), QString("allow"));
+        QCOMPARE(key(1, "Enter"), QString("ask"));
+        QCOMPARE(key(1, "Space"), QString("ask"));
+        QCOMPARE(key(2, "Enter"), QString("block"));
+        QCOMPARE(key(3, "ArrowDown"), QString("ask"));
+        QCOMPARE(key(0, "Enter"), QString("ask"));
+        QCOMPARE(ws.browserActionDecision(task, {{"kind", "go_back"}}, {}), QString("ask"));
+        QCOMPARE(ws.browserActionDecision(task, {{"kind", "scroll"}}, {}), QString("allow"));
+        QCOMPARE(ws.browserOrigin(QUrl("https://store.example:443/a?q=1#test")), QString("https://store.example"));
+        QCOMPARE(ws.browserOrigin(QUrl("https://store.example:8443/a")), QString("https://store.example:8443"));
+        QVERIFY(ws.browserOrigin(QUrl("file:///tmp/fixture")).isEmpty());
     }
 
     void backendOperateActionsAndFinalResultTable() {

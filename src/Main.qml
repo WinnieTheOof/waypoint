@@ -127,8 +127,8 @@ ApplicationWindow {
         libraryVisible = true
     }
 
-    function openBrowserPermissions(thisTask = false) {
-        browserPermissionsDialog.showFor(thisTask)
+    function openBrowserPermissions(thisTask = false, previewSafeSteps = false) {
+        browserPermissionsDialog.showFor(thisTask, previewSafeSteps)
     }
 
     function saveBrowserPermissions(permissions) {

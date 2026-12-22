@@ -52,6 +52,8 @@ public:
     QVariantMap browserPermissions() const;
     static QVariantMap normalizeBrowserPermissions(const QVariantMap &permissions);
     Q_INVOKABLE QVariantMap defaultBrowserPermissions() const;
+    Q_INVOKABLE QVariantMap autonomousPermissions(const QVariantMap &permissions, bool includeWorkers) const;
+    Q_INVOKABLE QString browserOrigin(const QUrl &url) const;
     Q_INVOKABLE bool saveBrowserPermissions(const QVariantMap &permissions);
     Q_INVOKABLE QString browserActionDecision(const QVariantMap &permissions, const QVariantMap &action,
                                                const QVariantList &controls) const;

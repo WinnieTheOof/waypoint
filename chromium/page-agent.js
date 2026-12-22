@@ -48,17 +48,18 @@ function pageAgentStep(action, snapshotId) {
     }
 
     function needsReview(element, label) {
-        const sensitive = /(?:^|[\s_/-])(buy now|purchase|checkout|place order|confirm order|submit order|pay|send|publish|post|delete|remove account|sign out|log out|create event|save event|book|reserve|kirjaudu|uloskirjaudu|osta|maksa|lähetä|poista|tilaa|köp|betala|skicka|radera)(?:$|[\s_/-])/i;
-        if (sensitive.test([label, element.name, element.pathname].join(" ")))
+        const sensitive = /(?:^|[^\p{L}\p{N}])(buy|purchase|checkout|place order|confirm order|order now|pay|payment|subscribe|transfer|send|submit|publish|post|delete|remove account|sign (in|out|up)|log (in|out)|login|logout|password|passkey|username|security|two factor|2fa|account settings|save changes|update account|create account|create event|save event|book|reserve|kirjaudu|uloskirjaudu|osta|maksa|lähetä|poista|tilaa|köp|betala|skicka|radera)(?:$|[^\p{L}\p{N}])/iu;
+        const text = [label, element.name, element.id, element.pathname, element.autocomplete]
+            .join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
+        if (sensitive.test(text))
             return true;
         if (element.matches("a[href]"))
             return !isSameSite(element.href);
         const form = element.form;
-        if (form && element.type === "submit") {
-            const method = element.getAttribute("formmethod") || form.method;
-            const address = element.getAttribute("formaction") || form.action;
-            return method.toLowerCase() !== "get" || !isSameSite(address);
-        }
+        // Even a same-origin GET submission can send a user's data.
+        if (form && (element.type === "submit" || element.type === "image" ||
+            form.querySelector('input[type=password], [autocomplete^="cc-"], [autocomplete="one-time-code"]')))
+            return true;
         return false;
     }
 
@@ -325,13 +326,18 @@ function pageAgentStep(action, snapshotId) {
             if (!entry?.element?.isConnected)
                 return { error: "The proposed control changed. Start the task again to inspect it." };
             targetEl = entry.element;
+            const current = describe(targetEl);
+            if (!current || current.kind !== entry.kind || current.label !== entry.label ||
+                entry.href !== targetEl.href || entry.checked !== current.checked)
+                return { error: "The proposed control changed. Start the task again to inspect it." };
+            if (action.automatic && current.reviewRequired)
+                return { reviewRequired: true };
+        }
+        if (action.automatic && (!action.target || action.value === "Enter" || action.value === "Space"))
+            return { reviewRequired: true };
+        if (action.target > 0) {
             showOverlay(targetEl, "Press " + action.value, 900);
             targetEl.focus();
-        }
-        if (action.value === "Enter" && targetEl?.form && action.automatic) {
-            const method = (targetEl.form.method || "get").toLowerCase();
-            if (method !== "get" || !isSameSite(targetEl.form.action || location.href))
-                return { reviewRequired: true };
         }
         const keyName = action.value === "Space" ? " " : action.value;
         const opts = { key: keyName, code: action.value, bubbles: true, cancelable: true };

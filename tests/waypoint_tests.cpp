@@ -2444,6 +2444,14 @@ private slots:
             "    sys.exit(0)\n"
             "state = input['browser_state']\n"
             "count = len(state['steps'])\n"
+            "if question == 'Review site scope':\n"
+            "    if not count:\n"
+            "        action = dict(kind='scroll', target=0, value='down')\n"
+            "    else:\n"
+            "        assert state['permissions']['scroll'] == 'allow' and count == 1\n"
+            "        action = dict(kind='navigate', target=0, value='http://127.0.0.1:1/other')\n"
+            "    output.write_text(json.dumps(dict(answer='Checking scope.', action=action)))\n"
+            "    sys.exit(0)\n"
             "if question == 'Check MCP price tool':\n"
             "    fb = state.get('user_feedback') or []\n"
             "    if fb:\n"
@@ -2638,6 +2646,70 @@ private slots:
             QTRY_VERIFY(!apply->isVisible());
         };
         openBrowserPermissions();
+        setPermission("switch_tab", 2);
+        applyPermissions();
+        const auto defaultsBeforeTask = workspace.browserPermissions();
+        const auto checkTaskPermissions = [&](QQuickWindow *host, QQuickItem *agent, bool privateRun) {
+            auto *draft = item(agent, "prompt");
+            QVERIFY(draft);
+            draft->setProperty("text", "Review site scope");
+            QVERIFY(QMetaObject::invokeMethod(agent, "start", Q_ARG(QVariant, QVariant("operate"))));
+            QTRY_COMPARE_WITH_TIMEOUT(agent->property("phase").toString(), QString("approval"), 12000);
+            auto *allow = item(agent, "allowAutonomousStepButton");
+            auto *bar = item(agent, "operateTaskBar");
+            QVERIFY(allow && allow->isVisible() && bar && bar->isVisible());
+            QVERIFY(!agent->property("automaticSteps").toBool());
+            QVERIFY(QMetaObject::invokeMethod(allow, "click"));
+            auto *sites = item(host->contentItem(), "operatePermissionSites");
+            auto *scope = item(host->contentItem(), "browserPermissionsScope");
+            auto *switchTabs = item(host->contentItem(), "browserPermission-switch_tab");
+            QTRY_VERIFY(sites && sites->isVisible());
+            QVERIFY(sites->property("text").toString().contains(QString("http://127.0.0.1:%1").arg(server.serverPort())));
+            QVERIFY(scope && !scope->isVisible());
+            QVERIFY(switchTabs);
+            QCOMPARE(switchTabs->property("currentValue").toString(), privateRun ? QString("allow") : QString("block"));
+            QCOMPARE(switchTabs->isEnabled(), privateRun);
+            if (const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR"); !privateRun && !folder.isEmpty()) {
+                QTest::qWait(320);
+                const auto shot = host->grabWindow();
+                QVERIFY(shot.save(QDir(folder).filePath("safe-steps.png")));
+                const auto margin = sites->mapToScene(QPointF(-8, sites->height() / 2));
+                const auto pixel = (margin * shot.devicePixelRatio()).toPoint();
+                QVERIFY(shot.valid(pixel));
+                QCOMPARE(shot.pixelColor(pixel).rgb(), theme.background().rgb());
+            }
+            auto *dismiss = item(host->contentItem(), "cancelBrowserPermissions");
+            QVERIFY(dismiss && QMetaObject::invokeMethod(dismiss, "click"));
+            QTRY_VERIFY(!sites->isVisible());
+            QVERIFY(!agent->property("automaticSteps").toBool());
+            QCOMPARE(agent->property("phase").toString(), QString("approval"));
+            QVERIFY(QMetaObject::invokeMethod(allow, "click"));
+            auto *apply = item(host->contentItem(), "applyBrowserPermissions");
+            QTRY_VERIFY(apply && apply->isVisible());
+            const auto before = host->property("tabCount");
+            QVERIFY(QMetaObject::invokeMethod(apply, "click"));
+            QTRY_VERIFY(agent->property("automaticSteps").toBool());
+            QTRY_COMPARE_WITH_TIMEOUT(agent->property("phase").toString(), QString("approval"), 12000);
+            QVERIFY(agent->property("nextAction").value<QJSValue>().property("address").toString().endsWith(":1/other"));
+            auto *siteScope = item(agent, "pendingSiteScope");
+            QVERIFY(siteScope && siteScope->isVisible());
+            QVERIFY(siteScope->property("text").toString().contains("http://127.0.0.1:1"));
+            QVERIFY(!allow->isVisible());
+            QCOMPARE(host->property("tabCount"), before);
+            auto *stop = item(agent, privateRun ? "stopOperateTask" : "takeOverTask");
+            QVERIFY(stop && stop->isVisible() && QMetaObject::invokeMethod(stop, "click"));
+            QVERIFY(!agent->property("running").toBool() && !bar->isVisible());
+            QVERIFY(!agent->property("automaticSteps").toBool());
+            QVERIFY(QMetaObject::invokeMethod(agent, "approve"));
+            QCOMPARE(host->property("tabCount"), before);
+        };
+        checkTaskPermissions(window, companion, false);
+        QCOMPARE(workspace.browserPermissions(), defaultsBeforeTask);
+        QVERIFY(workspace.runs().first().toMap().value("body").toString().contains("You took over"));
+        QVERIFY(workspace.runs().first().toMap().value("body").toString().contains("Not run · Open"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        openBrowserPermissions();
+        setPermission("switch_tab", 0);
         for (const QString &kind : {QString("navigate"), QString("type"), QString("select"), QString("click")})
             setPermission(kind, 1);
         applyPermissions();
@@ -2651,6 +2723,7 @@ private slots:
             return companion->property("nextAction").value<QJSValue>().toVariant().toMap().value("description").toString();
         };
         QCOMPARE(approval(), QString("Click “Save item”"));
+        QVERIFY(!item(companion, "allowAutonomousStepButton")->isVisible());
         QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("approval"), 12000);
         QVERIFY(approval().startsWith("Inspect tab"));
@@ -2659,6 +2732,7 @@ private slots:
         const auto automatedHistory = workspace.runs().first().toMap().value("body").toString();
         QVERIFY(automatedHistory.contains("Automatic · Type “marigold”"));
         QVERIFY(automatedHistory.contains("Automatic · Choose “Yellow”"));
+        QVERIFY(automatedHistory.contains("Approved · Click “Save item”"));
         QVERIFY(!automatedHistory.contains("Automatic · Click “Save item”"));
         openBrowserPermissions();
         setPermission("navigate", 2);
@@ -4049,6 +4123,16 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(privateCompanion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(privateCompanion->property("resultText").toString(),
                                   QString("Memory was left out."), 12000);
+        const auto privateStart = QString("http://127.0.0.1:%1/start").arg(server.serverPort());
+        QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, QVariant(privateStart))));
+        QTRY_VERIFY(item(privateWindow->contentItem(), "browserPage")
+                    && item(privateWindow->contentItem(), "browserPage")->property("title").toString() == "Start");
+        const auto runsBeforePrivate = restoredWorkspace.runs();
+        const auto profilePermissions = restoredWorkspace.browserPermissions();
+        checkTaskPermissions(privateWindow, privateCompanion, true);
+        QCOMPARE(restoredWorkspace.runs(), runsBeforePrivate);
+        QCOMPARE(restoredWorkspace.browserPermissions(), profilePermissions);
+        QVERIFY(privateEngine.newQObject(privateWindow).property("privateBrowserPermissions").isNull());
 
         const QVariant usageAddress("waypoint://settings/usage");
         QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, usageAddress)));
@@ -4178,6 +4262,10 @@ private slots:
                                "<div id='ram-filter' role='checkbox' aria-checked='false' tabindex='0' "
                                "onclick=\"this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')\">32GB RAM</div>"
                                "<p id='key-log'></p>"
+                               "<form method='get'><input name='query' aria-label='Search'><button>Go</button></form>"
+                               "<form><input type='password' aria-label='Password'><button type='button'>Continue</button></form>"
+                               "<button type='button'>Buy now</button><button type='button'>Change password</button>"
+                               "<button type='button'>Save changes</button><button type='button'>Pay now</button>"
                                "<script>document.getElementById('max-price').addEventListener('keydown', e => { document.getElementById('key-log').textContent = e.key; });</script>"
                                "<iframe src='/moodle-frame' width='300' height='120'></iframe>"
                                "</body></html>";
@@ -4257,6 +4345,18 @@ private slots:
 
         // Execute type on number, date, and contenteditable, click on ARIA checkbox, and press_key Enter.
         QVariant stepOut;
+        for (const QString &label : QStringList{"Go", "Continue", "Buy now", "Change password", "Save changes", "Pay now"}) {
+            const int id = findControlId("click", label);
+            QVERIFY2(id > 0, qPrintable(label));
+            const QVariantMap action{{"kind", "click"}, {"target", id}, {"automatic", true}};
+            QCOMPARE(restoredWorkspace.browserActionDecision({{"click", "allow"}}, action, richControls), QString("ask"));
+            runRichJs(restoredWorkspace.pageScript(action, snapId), &stepOut);
+            QVERIFY2(stepOut.toMap().value("reviewRequired").toBool(), qPrintable(label));
+        }
+        QCOMPARE(findControlId("type", "Password"), -1);
+        runRichJs(restoredWorkspace.pageScript({{"kind", "press_key"}, {"target", findControlId("type", "Search")},
+                                               {"value", "Enter"}, {"automatic", true}}, snapId), &stepOut);
+        QVERIFY(stepOut.toMap().value("reviewRequired").toBool());
         runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("type")}, {QStringLiteral("target"), priceId}, {QStringLiteral("value"), QStringLiteral("1400")}}, snapId), &stepOut);
         QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
         runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("type")}, {QStringLiteral("target"), dateId}, {QStringLiteral("value"), QStringLiteral("2026-05-14")}}, snapId), &stepOut);
