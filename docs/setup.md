@@ -243,6 +243,6 @@ Set `WAYPOINT_LIVE_TOKEN_USAGE=1` to check the token counts reported for that si
 
 Set `WAYPOINT_LIVE_AUTONOMY=1` to verify that a signed-in worker types a query and chooses a filter automatically, then waits for approval before clicking the results button on the catalog fixture.
 
-The earlier extension prototype and its separate test are retained for development history. The launcher and native workflow use the standalone application.
+The earlier extension prototype has a separate bridge test. Run `node tests/chromium_workflow.mjs` after building on Linux. On the Mac development host with the `waypoint-build` container running, use `just test-bridge`. Node runs on the host and the Linux bridge reads a temporary synthetic CLI from the existing project mount. Run this separately from other builds and tests. The launcher and native workflow use the standalone application.
 
 [Feature matrix](feature-matrix.md)

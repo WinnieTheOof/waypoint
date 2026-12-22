@@ -12,6 +12,12 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-22 · Codex · Linux issue verification on `dev/browser-usability-fixes`
+
+- Fetched `origin` and reviewed open issues #14–19. The development branch contains the existing planner fixture fix plus checks for #19 and changes for #18 and #16. `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 && docker exec waypoint-build env LANG=en_US.UTF-8 QT_QPA_PLATFORM=offscreen dbus-run-session -- ctest --test-dir /home/builder/build --output-on-failure --no-tests=error` passed 11/11 suites in 108.43 s. Qt skipped PDF extraction without Poppler and five opt-in provider tests. No live provider or microphone checks. This was a local Arch container run. GitHub Actions on main has not rerun.
+- `671ad8d` adds a bridge test recipe for the existing container without Node. Passed `node --check tests/chromium_workflow.mjs && node tests/page_links.mjs`, `just --dry-run test-bridge` and `just test-bridge` with the Linux binary and simulated browser APIs and CLI. Native CI retains its original path.
+- `89930cf` records the [team memory design](docs/workspace-roadmap.md#team-memory-from-meetings) for #17. No sharing service or publication was added. Next, define authenticated membership and test server policy with two fictional teams before connecting any client data. #14 remains on the Mac branch. #15 still needs live timing. No issue status changes, pushes or merges.
+
 ### 2026-12-22 · Codex · Operate completion notes on `dev/browser-usability-fixes`
 
 - `b4e9c93` addresses [#16](https://github.com/WinnieTheOof/waypoint/issues/16). Backend asks for a concise, sourced finding and discrepancies. AgentPane places the answer after the trace and preserves a local caveat for generic or empty completion notes. Empty notes stay blocked in history. No extra model call.
