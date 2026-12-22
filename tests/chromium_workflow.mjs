@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import vm from "node:vm";
 import "./page_links.mjs";
@@ -18,7 +18,18 @@ class Element {
     replaceChildren() { this.children.length = 0; }
 }
 
-const temp = await mkdtemp(join(tmpdir(), "waypoint-test-"));
+// The Mac development container has the Linux bridge but no Node runtime.
+// Put only the fixture under the existing read-only /src mount in that case.
+const containerBridge = process.env.WAYPOINT_TEST_CONTAINER_BRIDGE === "1";
+const temp = await mkdtemp(join(containerBridge ? resolve("build") : tmpdir(), "waypoint-test-"));
+function startBridge() {
+    if (containerBridge) {
+        return spawn("docker", ["exec", "-i", "waypoint-build", "sh", "-ec",
+            'test -x "$1/codex" && PATH="$1:/usr/bin" exec /home/builder/build/waypoint-native',
+            "fixture", "/src/build/" + basename(temp)]);
+    }
+    return spawn("./build/waypoint-native", { env: { ...process.env, PATH: temp + ":" + process.env.PATH } });
+}
 try {
     await writeFile(join(temp, "codex"), `#!/usr/bin/env python3
 import json, sys
@@ -104,9 +115,7 @@ Path(output).write_text(json.dumps(result))
                 connectNative(name) {
                     assert.equal(name, "local.waypoint.codex");
                     nativeRequests++;
-                    const proc = spawn("./build/waypoint-native", {
-                        env: { ...process.env, PATH: temp + ":" + process.env.PATH }
-                    });
+                    const proc = startBridge();
                     const chunks = [];
                     proc.stdout.on("data", data => chunks.push(data));
                     let onMessage;
