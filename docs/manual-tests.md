@@ -63,7 +63,7 @@ A living manual test suite and pass tracker for verifying Waypoint end-to-end on
 - Companion routes to live browser operation and proposes opening Wikipedia.
 - Set tab switching to **Block**. Choose **Allow safe steps**, check the approved site and blocked category, then cancel. Confirm no step ran. Reopen and choose **Apply to this task**. Verify routine actions continue automatically and the tab switch stays blocked.
 - Open **Auto steps on** to review the permissions. Check a different site prompts for approval. Use **Take over** to stop and return to the tab, then verify the next task has the original defaults.
-- Companion navigates to the History section and reports the correct introduction year (`1992`).
+- Companion navigates to the History section and reports the correct introduction year (`1992`). Verify the result is below the last action. Reopen the chat and check the same finding is still there.
 - On a synthetic test page check that payment controls, form submissions and Enter pause for review. Keep credentials and real payments out of the test.
 
 ---

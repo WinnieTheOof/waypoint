@@ -12,6 +12,11 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-22 · Codex · Operate completion notes on `dev/browser-usability-fixes`
+
+- `b4e9c93` addresses [#16](https://github.com/WinnieTheOof/waypoint/issues/16). Backend asks for a concise, sourced finding and discrepancies. AgentPane places the answer after the trace and preserves a local caveat for generic or empty completion notes. Empty notes stay blocked in history. No extra model call.
+- Passed `docker exec waypoint-build cmake --build /home/builder/build --parallel 1 --target waypoint waypoint_tests agentic_workflows_tests && docker exec waypoint-build env QT_QPA_PLATFORM=offscreen /home/builder/build/agentic_workflows_tests && docker exec waypoint-build env WAYPOINT_TEST_UI_DIR=/home/builder/build/workspace-review QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material /home/builder/build/waypoint_tests englishCatalogListsEveryString windowLoadsAndAnswersTheKeyboard`. Checked a missing date, a bare acknowledgment, an empty reply and a five-action trace in the synthetic Linux window. The chat and journal retain the same response. Next, run all Linux suites and check live wording separately with approved providers.
+
 ### 2026-12-22 · Codex · Per-task Operate controls on `dev/browser-usability-fixes`
 
 - `d428455` addresses [#18](https://github.com/WinnieTheOof/waypoint/issues/18) in Workspace, AgentPane, BrowserPermissionsDialog and the shared page reader. Both presets keep Block decisions. Allow safe steps previews the sites and categories for a single task. Stop and Take over stay visible. A new origin requires approval before inspection, including after a redirect. Sensitive controls, activation keys and form submissions need separate review.

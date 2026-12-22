@@ -91,6 +91,8 @@ Use **Export plan** in Task history to keep a Markdown copy. Waypoint removes th
 
 ## Use the companion on live pages
 
+When Operate finishes, its reply appears below the step list. Waypoint asks the provider to name the page or section, report what it found or changed, and flag discrepancies or missing evidence. If the provider ends with only a bare acknowledgment, the companion marks the outcome as unverified or points you to the returned table. An empty completion note is recorded as blocked. Waypoint does not repeat the actions to get a new reply.
+
 Use **Operate** (or **Auto**) to let the companion interact with signed-in sites step by step. Waypoint inspects standard HTML controls, ARIA widgets (`checkbox`, `switch`, `tab`, `option`, `menuitem`, `textbox`, `combobox`), date/time/number/`contenteditable` fields, open Shadow DOM roots, and same-origin iframes, while excluding password and payment fields. When the companion reaches a login wall, 2FA prompt, or CAPTCHA, it pauses with a **Your turn in the browser** card so you can sign in directly in the tab and click **Continue** to resume. For multi-page comparisons (such as checking store deals against specs) or cross-site workflows (such as pulling calendar deadlines from Moodle into Google Calendar), the companion collects structured items into the live **Collected items** card across pages and tabs, automatically builds comparison tables, offers one-click **Add to Calendar** links for Google Calendar, and exports collected events as an `.ics` file.
 
 ## Floating dashboard
