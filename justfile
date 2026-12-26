@@ -26,5 +26,11 @@ test:
 
 verify: configure build test
 
+# Node runs on the host. The bridge and synthetic CLI run in Linux.
+test-bridge:
+    mkdir -p build
+    docker exec {{container}} cmake --build {{build_dir}} --parallel 1 --target waypoint-native
+    WAYPOINT_TEST_CONTAINER_BRIDGE=1 node tests/chromium_workflow.mjs
+
 shell:
     docker exec -it {{container}} bash

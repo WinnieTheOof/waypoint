@@ -1,0 +1,81 @@
+# Waypoint Agent Roadmap
+
+*Last updated: 2026-12-27 · Unified cross-platform repository (`WinnieTheOof/waypoint`: Linux shipping target + Apple silicon macOS preview)*
+
+This roadmap is the concise pickup index for coding agents working on Waypoint. For full Strawberry parity details see [feature-matrix.md](feature-matrix.md), for build/coordination rules see [../AGENTS.md](../AGENTS.md), and for recent verification handoffs see [../DEVELOPMENT_LOG.md](../DEVELOPMENT_LOG.md).
+
+## Current Baseline
+
+| Target | Branch | Head | Status |
+| --- | --- | --- | --- |
+| **Unified integration branch (Linux + macOS)** | `dev/browser-usability-fixes` | `92f88a3` | `dev/browser-usability-fixes`, `dev/macos-preview`, and `dev/team-memory-contract` are now unified into one codebase (pending final verification & merge to `main`). Includes core browser, multi-provider CLI, Operate sessions (#15), completion summaries (#16), per-task Operate controls (#18), delegation approval fix (#19), guided onboarding (#20), Issue #17 Phase 1 contract/ACL harness, Mac Dec 21–26 parity sync, Mac browser import roots + System Settings guidance, and Mac native URL/appearance/locale/Finder CLI discovery. |
+| **Default branch (`main`)** | `origin/main` | `da7c1b1` (2026-12-18) | Stale relative to `dev/browser-usability-fixes`. Open Issue #19 CI failure reproduces here; #16, #18, #20, #17 Phase 1, and the unified macOS layer are implemented on `dev/browser-usability-fixes` and pending final verification & merge to `main` with owner approval. |
+
+**Safety boundaries:** Never merge to `main`, force-push, or drop `stash@{0}` without owner approval. Push only when authorized.
+
+## Open GitHub Issues Summary (`WinnieTheOof/waypoint`)
+
+| Issue | Scope | State (2026-12-27) | Next Action |
+| --- | --- | --- | --- |
+| **#20** | Guided onboarding ("Get to know me" starter profile) | **Implemented** on `dev/browser-usability-fixes` (`28079dc`) | Merge to `main` with unified branch. |
+| **#19** | Failing Linux CI approval-state test on `main` | Fixed on dev (`b2bb6cc`, `f2f9589`) | Merge dev fixes into `main` when owner approves. |
+| **#18** | Almost-autonomous Operate mode with risk-based approvals | **Implemented** on unified branch (`d428455`, synced to Mac) | Run manual case 3 on desktop. |
+| **#17** | Permissioned team memory from meeting insights | [Phase 1 harness](team-memory-contract.md) merged (`30e7a95`) | Verify production identity and policy integration before UI publication. |
+| **#16** | Operate completion summary note in companion | **Implemented** on unified branch (`b4e9c93`, synced to Mac) | Live wording check later. |
+| **#15** | Persistent `stream-json` Operate sessions (all 4 CLIs) | **Implemented** on unified branch | Run live Linux timing; debug Claude Code `liveOperateForm` timeout on Mac with owner. |
+| **#14** | Native macOS port | **Unified** onto `dev/browser-usability-fixes` (`92f88a3`) | Complete remaining [macos-roadmap.md](macos-roadmap.md) §2–§4 items and interactive checks. |
+
+## Prioritized Agent Task Queue
+
+Pick tasks in priority order, match the model tier to task complexity per [../AGENTS.md](../AGENTS.md) (`Hydrogen` for routine/doc/test work, `Neon Medium` for ordinary implementation, `Neon High`/`Carbon` only for security/architecture or hard debugging), and use isolated worktrees when editing concurrently.
+
+### Recently Completed on Unified Branch (`dev/browser-usability-fixes`)
+
+- **Issue #20: Guided onboarding ("Get to know me")** (`28079dc`) — Provider-neutral flow, **Personalize Waypoint** / **Skip for now**, **Get to know me** entry, editable **Your starter profile** preview, memory merge/diff, and synthetic provider tests.
+- **macOS Parity Sync (Dec 21–26 shared features)** (`7907e1b` / `92f88a3`) — Ported routine examples, proactive agents, transcript search, 7-day routine calendar, local `.ics` calendar, compact replies, `Ctrl/Cmd+K` search, floating dashboard, #18, #16, #19, and Dec 26 stability fixes.
+- **macOS Browser Imports & System Settings Guidance** (`075258c`) — Mac profile discovery roots, Safari HTML bookmark import, and macOS System Settings default-browser guidance.
+- **macOS Native Links, Appearance, Locale & Finder CLI Discovery** (`a6c60ac`) — `CFBundleURLTypes` (`http`/`https`), `QFileOpenEvent` queuing, native appearance/locale in `theme.cpp`/`translator.cpp`, and shared Finder-safe CLI discovery.
+- **Issue #17 Phase 1 (Contract & ACL Harness)** (`e8febc8`, merged `30e7a95`) — [team-memory-contract.md](team-memory-contract.md), reference server, ACL fixtures, and `team_memory_tests`.
+
+### P2 — Next Architecture & Feature Wave
+
+1. **Direct HTTP API Provider Adapters** (shared) — *Tier: Neon Medium*
+   - Add optional OpenAI-compatible, Anthropic, Google, and local HTTP endpoint adapters alongside the four CLI providers while preserving credential isolation and usage attribution.
+
+2. **macOS Native Menus & Remaining §2–§4 Integration** (shared) — *Tier: Neon Medium*
+   - Wire native macOS menu bar and shortcut display (`⌘L/T/W/⇧T/F/,/Q`, `Control-Tab`) and complete remaining [macos-roadmap.md](macos-roadmap.md) §2–§4 items.
+
+3. **Issue #17: Team Memory from Meetings — Phase 2 (Authenticated Policy & UI)** (shared) — *Tier: Neon High / Carbon*
+   - Verify production identity and server policy integration before enabling live publication or UI wiring.
+
+4. **Remaining Single-Device Parity Items** (shared, pick independently):
+   - Contextual help links, internal docs routes, and sidebar item hide/show — *Tier: Hydrogen Medium*.
+   - Live WebEngine site storage clearing (`LocalStorage`/`IndexedDB`) and remote EasyList filter-list updates — *Tier: Neon Medium*.
+   - Window-to-window tab moves and drag-to-split — *Tier: Neon Medium*.
+   - Opt-in local command MCP server support alongside existing HTTP MCP — *Tier: Neon Medium*.
+   - First read-only online account connector (OAuth calendar/mail read + revocation tests) — *Tier: Neon Medium*.
+   - Password/passkey credential workflow and tab/cookie import — *Tier: Neon Medium*.
+
+5. **Repo Maintenance (Owner Approval Required)** — *Tier: Hydrogen Medium*
+   - Open/merge PR from `dev/browser-usability-fixes` to `main` (resolving #19 on `main` and landing #16, #18, #20, #17 Phase 1, and unified macOS support), and close superseded PR #2.
+
+### P3 — Owner & Hardware-Gated Verification (Do Not Fabricate)
+
+- **ThinkPad native Linux (`docs/manual-tests.md` cases 8–17):** Screen sharing with audio, fractional scaling, Wayland/X11 portal pickers, floating dashboard window stacking, keyboard focus, live microphone capture, and live Linux Operate timing (#15).
+- **Apple Silicon Mac interactive & distribution (`docs/mac-checks.md`, `docs/macos-roadmap.md` §3–§4):** Finder launch, native file panels, microphone consent, ScreenCaptureKit system-audio spike, Claude Code `liveOperateForm` timeout investigation (#15), Developer ID signing + notarized DMG on a clean second Mac.
+- **Deferred:** Cross-device sync (Checkpoint 7), Intel Mac support, and dedicated security review.
+
+## Verification Commands
+
+- **Linux (primary checkout `<repo>` via Docker `waypoint-build`):**
+  ```sh
+  docker exec waypoint-build cmake -S /src -B /home/builder/build -G Ninja
+  docker exec waypoint-build cmake --build /home/builder/build --parallel 1
+  docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-failure
+  ```
+- **macOS (unified checkout `<repo>` or worktree via native arm64 Qt 6.11.3):**
+  ```sh
+  cmake -S <repo> -B <repo>/build/macos -G Ninja -DCMAKE_PREFIX_PATH=<repo>/build/mac-tools/6.11.3/macos
+  cmake --build <repo>/build/macos --parallel 4
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material ctest --test-dir <repo>/build/macos --output-on-failure -E '^waypoint_portal_test$'
+  ```

@@ -120,15 +120,18 @@ bool Workspace::saveMemory(const QString &companion, const QString &text) {
 QVariantList Workspace::runs() const { return settings.value("runs").toList(); }
 QVariantList Workspace::savedDelegations() const { return settings.value("savedDelegations").toList(); }
 QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
-QStringList Workspace::session() const { return settings.value("session").toStringList(); }
+QStringList Workspace::session() const {
+    return m_privateMode ? QStringList{} : settings.value("session").toStringList();
+}
 QVariantList Workspace::sessionTabs() const {
+    if (m_privateMode)
+        return {};
     if (settings.contains("sessionTabs"))
-        return settings.value("sessionTabs").toList();
+        return normalizedSessionTabs(settings.value("sessionTabs").toList());
     QVariantList tabs;
     for (const auto &url : session())
-        if (isWebUrl(QUrl(url)))
-            tabs.append(QVariantMap{{"url", url}, {"pinned", false}});
-    return tabs;
+        tabs.append(QVariantMap{{"url", url}});
+    return normalizedSessionTabs(tabs);
 }
 
 QVariantList Workspace::companions() const { return settings.value("companions").toList(); }
@@ -242,6 +245,22 @@ void Workspace::forgetDownload(const QString &id) {
     emit downloadHistoryChanged();
 }
 
+bool Workspace::beginSession() {
+    if (m_privateMode)
+        return false;
+    const bool interrupted = settings.value("sessionOpen", false).toBool();
+    settings.setValue("sessionOpen", true);
+    settings.sync();
+    return interrupted;
+}
+
+void Workspace::finishSession() {
+    if (m_privateMode)
+        return;
+    settings.remove("sessionOpen");
+    settings.sync();
+}
+
 void Workspace::saveSession(const QStringList &urls) {
     QVariantList tabs;
     for (const auto &url : urls)
@@ -249,8 +268,10 @@ void Workspace::saveSession(const QStringList &urls) {
     saveSessionTabs(tabs);
 }
 
-void Workspace::saveSessionTabs(const QVariantList &tabs) {
+QVariantList Workspace::normalizedSessionTabs(const QVariantList &tabs) const {
     QVariantList valid;
+    bool hasActive = false;
+    bool hasSplit = false;
     QHash<int, QVariantMap> groups;
     for (const auto &tab : tabs) {
         if (valid.size() == 30)
@@ -276,18 +297,34 @@ void Workspace::saveSessionTabs(const QVariantList &tabs) {
                                    {"collapsed", group.value("collapsed").toBool()}});
             restored["group"] = groups.value(id);
         }
+        // Selection follows the tab even when pinned entries move to the front.
+        if (!hasOwner && !hasActive && entry.value("active").toBool()) {
+            restored["active"] = true;
+            hasActive = true;
+        } else if (!hasOwner && !hasSplit && entry.value("split").toBool()) {
+            restored["split"] = true;
+            hasSplit = true;
+        }
         valid.append(restored);
     }
     std::stable_partition(valid.begin(), valid.end(), [](const QVariant &entry) {
         return entry.toMap().value("pinned").toBool();
     });
-    if (valid == sessionTabs())
+    return valid;
+}
+
+void Workspace::saveSessionTabs(const QVariantList &tabs) {
+    if (m_privateMode)
+        return;
+    const auto valid = normalizedSessionTabs(tabs);
+    if (valid == settings.value("sessionTabs").toList() && settings.contains("sessionTabs"))
         return;
     QStringList urls;
     for (const auto &tab : valid)
         urls.append(tab.toMap().value("url").toString());
     settings.setValue("sessionTabs", valid);
     settings.setValue("session", urls);
+    settings.sync();
     emit changed();
 }
 
@@ -548,6 +585,19 @@ QVariantMap Workspace::defaultBrowserPermissions() const {
     return normalizeBrowserPermissions({});
 }
 
+QVariantMap Workspace::autonomousPermissions(const QVariantMap &permissions, bool includeWorkers) const {
+    auto choices = normalizeBrowserPermissions(permissions);
+    for (auto it = choices.begin(); it != choices.end(); ++it) {
+        if (it.value() == "ask" && (includeWorkers || it.key() != "worker_link"))
+            it.value() = "allow";
+    }
+    return choices;
+}
+
+QString Workspace::browserOrigin(const QUrl &url) const {
+    return isWebUrl(url) ? permissionOrigin(url).toString() : QString();
+}
+
 QVariantMap Workspace::browserPermissions() const {
     return normalizeBrowserPermissions(settings.value("browserPermissions").toMap());
 }
@@ -570,13 +620,34 @@ QString Workspace::browserActionDecision(const QVariantMap &permissions, const Q
         return QStringLiteral("ask");
     const auto effectiveKind = (kind == "press_key") ? QStringLiteral("type")
         : (kind == "go_back") ? QStringLiteral("navigate") : kind;
-    const auto decision = normalizeBrowserPermissions(permissions).value(effectiveKind, "ask").toString();
-    if (decision != "allow" || (kind != "click" && kind != "type" && kind != "select"))
+    const auto choices = normalizeBrowserPermissions(permissions);
+    const auto decision = choices.value(effectiveKind, "ask").toString();
+    if (decision == "block")
+        return decision;
+    // History destinations are unknown. Activation keys can submit or activate
+    // a focused control, even without an explicit click in the model's plan.
+    if (kind == "go_back")
+        return "ask";
+    if (kind != "click" && kind != "type" && kind != "select" && kind != "press_key")
         return decision;
     for (const auto &entry : controls) {
         const auto control = entry.toMap();
-        if (control.value("kind") == kind && control.value("id").toInt() == action.value("target").toInt())
-            return control.value("reviewRequired").toBool() ? QString("ask") : decision;
+        if (control.value("id").toInt() != action.value("target").toInt())
+            continue;
+        const auto controlKind = control.value("kind").toString();
+        if (kind == "press_key") {
+            const auto targetChoice = choices.value(controlKind, "ask").toString();
+            if (targetChoice != "allow")
+                return targetChoice;
+            const auto key = action.value("value").toString();
+            if (key == "Enter" || key == "Space")
+                return "ask";
+        } else if (controlKind != kind) {
+            return "ask";
+        }
+        if (control.contains("link") && choices.value("navigate") == "block")
+            return "block";
+        return control.value("reviewRequired", true).toBool() ? QString("ask") : decision;
     }
     return "ask";
 }
@@ -709,11 +780,9 @@ bool Workspace::removeWorkflow(const QString &id) {
     return true;
 }
 
-void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
-                          const QString &chatId) {
-    if (goal.trimmed().isEmpty())
-        return;
-    remember("runs", {
+static QVariantMap journalEntry(const QString &goal, const QString &mode, const QString &state,
+                                const QString &result, const QString &chatId) {
+    return {
         {"title", goal.simplified().left(160)},
         {"goal", goal.left(4000)},
         {"mode", mode},
@@ -721,7 +790,28 @@ void Workspace::recordRun(const QString &goal, const QString &mode, const QStrin
         {"chatId", chatId},
         {"body", result.left(32000)},
         {"date", QDateTime::currentDateTime().toString(Qt::ISODate)}
-    }, 60);
+    };
+}
+
+void Workspace::recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
+                          const QString &chatId) {
+    if (!goal.trimmed().isEmpty())
+        remember("runs", journalEntry(goal, mode, state, result, chatId), 60);
+}
+
+void Workspace::recordRoutineRun(const QVariantMap &routine, const QString &result, const QString &chatId) {
+    auto entry = journalEntry(routine.value("question").toString(), "research",
+                              routine.value("state").toString(), result, chatId);
+    entry["routineId"] = routine.value("id");
+    entry["routineName"] = routine.value("name");
+    entry["companion"] = routine.value("companion").toString();
+    // Never copy the saved instructions into the task journal.
+    const auto run = routine.value("run").toMap();
+    for (const auto *key : {"runId", "provider", "model", "effort", "scheduled", "startedAt", "trigger", "matchedAt"})
+        if (run.contains(key))
+            entry[key] = run.value(key);
+    remember("runs", entry, 60);
+    settings.sync();
 }
 
 QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {

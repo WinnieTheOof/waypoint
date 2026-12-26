@@ -55,10 +55,11 @@ ScrollView {
         { title: qsTr("Privacy"), description: qsTr("Content blocking and site data"), route: "waypoint://settings/privacy", profileOnly: false },
         { title: qsTr("Site permissions"), description: qsTr("Camera, mic, and notifications"), route: "waypoint://settings/site-permissions", profileOnly: true },
         { title: qsTr("Browser permissions"), description: qsTr("Automatic companion actions"), route: "waypoint://settings/ai-permissions", profileOnly: false },
-        { title: qsTr("Models & effort"), description: qsTr("Default Codex model settings"), route: "waypoint://settings/models", profileOnly: false },
+        { title: qsTr("Switch AI provider"), description: qsTr("Choose your AI provider"), route: "waypoint://settings/providers", profileOnly: false },
+        { title: qsTr("Models & effort"), description: qsTr("Default model settings"), route: "waypoint://settings/models", profileOnly: false },
         { title: qsTr("Memory"), description: qsTr("Saved profile and companion facts"), route: "waypoint://settings/memory", profileOnly: true },
         { title: qsTr("Skills"), description: qsTr("Reusable companion workflows"), route: "waypoint://skills", profileOnly: true },
-        { title: qsTr("Codex usage"), description: qsTr("Token counts and model calls"), route: "waypoint://settings/usage", profileOnly: true }
+        { title: qsTr("Token usage"), description: qsTr("Token counts and model calls"), route: "waypoint://settings/usage", profileOnly: true }
     ]
 
     signal importRequested(var bookmarks, var history)
@@ -71,23 +72,39 @@ ScrollView {
     function refreshSettings() {
         if (!settingsModel)
             return
-        shortcutRows = settingsModel.shortcutEntries()
+        // Replacing the repeater while reporting an error discards the edited key.
+        if (!shortcutRows.length || !settingsModel.shortcutError)
+            shortcutRows = settingsModel.shortcutEntries()
         const engineIndex = searchEngineCombo.indexOfValue(settingsModel.searchEngine)
         if (engineIndex >= 0 && searchEngineCombo.currentIndex !== engineIndex)
             searchEngineCombo.currentIndex = engineIndex
-        if (!customSearchUrlField.activeFocus)
+        if (!customSearchUrlField.activeFocus && !settingsModel.customSearchUrlError)
             customSearchUrlField.text = settingsModel.customSearchUrl || ""
         const startupIndex = startupBehaviorCombo.indexOfValue(settingsModel.startupBehavior)
         if (startupIndex >= 0 && startupBehaviorCombo.currentIndex !== startupIndex)
             startupBehaviorCombo.currentIndex = startupIndex
-        if (!homepageField.activeFocus)
+        if (!homepageField.activeFocus && !settingsModel.homepageError)
             homepageField.text = settingsModel.homepage || ""
         const suspendIdx = idleSuspendCombo.indexOfValue(settingsModel.idleTabSuspendMinutes)
         if (suspendIdx >= 0 && idleSuspendCombo.currentIndex !== suspendIdx)
             idleSuspendCombo.currentIndex = suspendIdx
-        if (!privateWindow && typeof settingsModel.defaultBrowserStatus === "function")
-            defaultBrowserState = settingsModel.defaultBrowserStatus()
         updateSearchResults()
+    }
+
+    function saveHomepageUrl() {
+        if (!settingsModel)
+            return
+        settingsModel.homepage = homepageField.text
+        if (!settingsModel.homepageError)
+            homepageField.text = settingsModel.homepage
+    }
+
+    function saveCustomSearchUrl() {
+        if (!settingsModel)
+            return
+        settingsModel.customSearchUrl = customSearchUrlField.text
+        if (!settingsModel.customSearchUrlError)
+            customSearchUrlField.text = settingsModel.customSearchUrl
     }
 
     function updateSearchResults() {
@@ -176,6 +193,8 @@ ScrollView {
     onVisibleChanged: {
         if (visible) {
             refreshSettings()
+            if (!privateWindow && settingsModel && typeof settingsModel.defaultBrowserStatus === "function")
+                defaultBrowserState = settingsModel.defaultBrowserStatus()
             if (initialSection)
                 Qt.callLater(function() { pane.openSection(pane.initialSection) })
         }
@@ -403,18 +422,12 @@ ScrollView {
                             objectName: "customSearchUrlField"
                             Layout.fillWidth: true
                             placeholderText: "https://example.com/search?q=%s"
-                            onAccepted: {
-                                if (pane.settingsModel)
-                                    pane.settingsModel.customSearchUrl = text
-                            }
+                            onAccepted: pane.saveCustomSearchUrl()
                         }
                         Button {
                             objectName: "saveCustomSearchUrl"
                             text: qsTr("Save")
-                            onClicked: {
-                                if (pane.settingsModel)
-                                    pane.settingsModel.customSearchUrl = customSearchUrlField.text
-                            }
+                            onClicked: pane.saveCustomSearchUrl()
                         }
                     }
 
@@ -459,18 +472,12 @@ ScrollView {
                         objectName: "homepageField"
                         Layout.fillWidth: true
                         placeholderText: "https://example.com"
-                        onAccepted: {
-                            if (pane.settingsModel)
-                                pane.settingsModel.homepage = text
-                        }
+                        onAccepted: pane.saveHomepageUrl()
                     }
                     Button {
                         objectName: "saveHomepage"
                         text: qsTr("Save")
-                        onClicked: {
-                            if (pane.settingsModel)
-                                pane.settingsModel.homepage = homepageField.text
-                        }
+                        onClicked: pane.saveHomepageUrl()
                     }
                 }
 
@@ -540,19 +547,23 @@ ScrollView {
                         Label {
                             objectName: "defaultBrowserStatusLabel"
                             Layout.fillWidth: true
-                            text: pane.defaultBrowserState.isDefault
-                                ? qsTr("Waypoint is your default web browser.")
-                                : pane.defaultBrowserState.supported
-                                    ? (pane.defaultBrowserState.current
-                                        ? qsTr("Current default: %1").arg(pane.defaultBrowserState.current)
-                                        : qsTr("Waypoint is not currently set as the default browser."))
-                                    : (pane.defaultBrowserState.error || qsTr("Default browser registration is unavailable on this desktop."))
+                            text: Qt.platform.os === "osx"
+                                ? (pane.defaultBrowserState.error
+                                    || qsTr("To set Waypoint as your default browser on macOS, open System Settings → Desktop & Dock → Default web browser."))
+                                : pane.defaultBrowserState.isDefault
+                                    ? qsTr("Waypoint is your default web browser.")
+                                    : pane.defaultBrowserState.supported
+                                        ? (pane.defaultBrowserState.current
+                                            ? qsTr("Current default: %1").arg(pane.defaultBrowserState.current)
+                                            : qsTr("Waypoint is not currently set as the default browser."))
+                                        : (pane.defaultBrowserState.error || qsTr("Default browser registration is unavailable on this desktop."))
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             opacity: 0.82
                         }
                         Button {
                             objectName: "setDefaultBrowserButton"
+                            visible: Qt.platform.os !== "osx"
                             text: pane.defaultBrowserState.isDefault ? qsTr("Default") : qsTr("Set as default")
                             enabled: pane.defaultBrowserState.supported && !pane.defaultBrowserState.isDefault
                             onClicked: {

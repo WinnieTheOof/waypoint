@@ -268,11 +268,33 @@ bool AgentProvider::supportsJsonSchema(const QString &providerId) {
         || id == QLatin1String(kAntigravityId);
 }
 
+static QStringList providerPaths() {
+    auto paths = qEnvironmentVariable("PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts);
+#ifdef Q_OS_MACOS
+    // Respect intentionally isolated paths that omit the system tools.
+    if (!paths.isEmpty() && !paths.contains("/usr/bin") && !paths.contains("/bin"))
+        return paths;
+    const auto home = qEnvironmentVariable("HOME", QDir::homePath());
+    paths << "/opt/homebrew/bin" << "/usr/local/bin"
+          << home + "/.local/bin" << home + "/.npm-global/bin" << home + "/.cargo/bin";
+    paths.removeDuplicates();
+#endif
+    return paths;
+}
+
+QString AgentProvider::resolveExecutable(const QString &command) {
+    if (command.contains('/')) {
+        const QFileInfo file(command);
+        return file.isFile() && file.isExecutable() ? file.absoluteFilePath() : QString();
+    }
+    return QStandardPaths::findExecutable(command, providerPaths());
+}
+
 bool AgentProvider::isInstalled(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
     if (id.isEmpty())
         return false;
-    return !QStandardPaths::findExecutable(binaryName(id)).isEmpty();
+    return !resolveExecutable(binaryName(id)).isEmpty();
 }
 
 QVariantList AgentProvider::curatedModelsForProvider(const QString &providerId) {
@@ -435,7 +457,23 @@ QProcessEnvironment AgentProvider::sanitizedEnvironment() {
         if (allowed)
             clean.insert(key, ambient.value(key));
     }
+#ifdef Q_OS_MACOS
+    // Script launchers also need to find their interpreter via /usr/bin/env.
+    clean.insert("PATH", providerPaths().join(QDir::listSeparator()));
+#endif
     return clean;
+}
+
+bool AgentProvider::codexConfigPresent() {
+    const auto home = qEnvironmentVariable("HOME");
+    return home.isEmpty() || QFileInfo::exists(home + "/.codex/config.toml");
+}
+
+QStringList AgentProvider::codexServerArguments() {
+    return {"app-server", "--listen", "stdio://", "-c", "model_provider=\"openai\"",
+            "-c", "sandbox_mode=\"read-only\"", "-c", "mcp_servers={}",
+            "-c", "web_search=\"disabled\"", "-c", "features.hooks=false",
+            "--disable", "plugins", "--disable", "shell_tool"};
 }
 
 AgentProvider::Invocation AgentProvider::prepareInvocation(const QString &providerId, const QString &prompt,
@@ -735,6 +773,7 @@ AgentProviderRegistry::AgentProviderRegistry(const QString &profileDirectory, bo
 void AgentProviderRegistry::loadFromDisk() {
     m_activeProvider = AgentProvider::defaultProviderId();
     m_configured = false;
+    m_setupDeferred = false;
     if (m_settingsPath.isEmpty() || !QFileInfo::exists(m_settingsPath))
         return;
 
@@ -744,6 +783,8 @@ void AgentProviderRegistry::loadFromDisk() {
     if (!saved.isEmpty())
         m_activeProvider = saved;
     m_configured = settings.value(QStringLiteral("configured"), false).toBool();
+    m_setupDeferred = !m_configured && settings.value(QStringLiteral("setupDeferred"), false).toBool();
+    m_allowCodexSessionConfig = !m_privateMode && settings.value("allowCodexSessionConfig", false).toBool();
 }
 
 void AgentProviderRegistry::persist() const {
@@ -754,6 +795,8 @@ void AgentProviderRegistry::persist() const {
     QSettings settings(m_settingsPath, QSettings::IniFormat);
     settings.setValue(QStringLiteral("activeProvider"), m_activeProvider);
     settings.setValue(QStringLiteral("configured"), m_configured);
+    settings.setValue(QStringLiteral("setupDeferred"), m_setupDeferred);
+    settings.setValue("allowCodexSessionConfig", m_allowCodexSessionConfig);
     settings.sync();
 }
 
@@ -773,8 +816,16 @@ bool AgentProviderRegistry::configured() const {
     return m_configured;
 }
 
+void AgentProviderRegistry::setAllowCodexSessionConfig(bool allowed) {
+    if (m_privateMode || m_allowCodexSessionConfig == allowed)
+        return;
+    m_allowCodexSessionConfig = allowed;
+    persist();
+    emit changed();
+}
+
 bool AgentProviderRegistry::needsOnboarding() const {
-    return !m_configured && !m_privateMode;
+    return !m_configured && !m_setupDeferred && !m_privateMode;
 }
 
 bool AgentProviderRegistry::shouldAutoPromptOnboarding() const {
@@ -797,6 +848,7 @@ bool AgentProviderRegistry::setActiveProvider(const QString &providerId) {
     const bool hadChange = (m_activeProvider != normalized) || !m_configured;
     m_activeProvider = normalized;
     m_configured = true;
+    m_setupDeferred = false;
     if (hadChange) {
         persist();
         emit changed();
@@ -804,7 +856,21 @@ bool AgentProviderRegistry::setActiveProvider(const QString &providerId) {
     return true;
 }
 
+bool AgentProviderRegistry::deferSetup() {
+    if (!needsOnboarding())
+        return false;
+    m_setupDeferred = true;
+    persist();
+    emit changed();
+    return true;
+}
+
 bool AgentProviderRegistry::completeOnboarding(const QString &providerId) {
+    // Re-check the executable in case it disappeared while the picker was open.
+    if (providerId.trimmed().isEmpty() || !AgentProvider::isInstalled(providerId)) {
+        refreshAvailability();
+        return false;
+    }
     return setActiveProvider(providerId);
 }
 
@@ -827,8 +893,10 @@ QVariantList AgentProviderRegistry::effortsForProvider(const QString &providerId
 }
 
 void AgentProviderRegistry::reset() {
+    m_allowCodexSessionConfig = false;
     m_activeProvider = AgentProvider::defaultProviderId();
     m_configured = false;
+    m_setupDeferred = false;
     if (!m_privateMode && !m_settingsPath.isEmpty())
         QFile::remove(m_settingsPath);
     m_cachedProviders = AgentProvider::availableProviders();

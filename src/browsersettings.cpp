@@ -281,7 +281,8 @@ QString BrowserSettings::normalizeShortcut(const QString &sequence) {
     const QString trimmed = sequence.trimmed();
     if (trimmed.isEmpty() || trimmed.size() > 64)
         return {};
-    if (trimmed.endsWith(QLatin1Char('+')) && !trimmed.endsWith(QStringLiteral("++")))
+    if (trimmed.size() > 1 && trimmed.endsWith(QLatin1Char('+'))
+        && !trimmed.endsWith(QStringLiteral("++")))
         return {};
 
     const QKeySequence parsed = QKeySequence::fromString(trimmed, QKeySequence::PortableText);
@@ -566,7 +567,11 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
         {
             QStringLiteral("default-browser"),
             tr("Default browser"),
+#ifdef Q_OS_MACOS
+            tr("To set Waypoint as your default browser on macOS, open System Settings → Desktop & Dock → Default web browser."),
+#else
             tr("Check whether Waypoint is registered as the system default web browser on Linux."),
+#endif
             tr("General"),
             QStringLiteral("waypoint://settings"),
             {QStringLiteral("default"), QStringLiteral("browser"), QStringLiteral("xdg"),
@@ -643,6 +648,16 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
              QStringLiteral("operate"), QStringLiteral("click"), QStringLiteral("type")},
         },
         {
+            QStringLiteral("providers"),
+            tr("Switch AI provider"),
+            tr("Choose your AI provider"),
+            tr("Companion"),
+            QStringLiteral("waypoint://settings/providers"),
+            {QStringLiteral("switch"), QStringLiteral("change"), QStringLiteral("provider"),
+             QStringLiteral("codex"), QStringLiteral("claude"), QStringLiteral("gemini"),
+             QStringLiteral("antigravity"), QStringLiteral("agy"), QStringLiteral("cli")},
+        },
+        {
             QStringLiteral("models"),
             tr("AI providers & models"),
             tr("Choose your active CLI provider (OpenAI Codex, Claude Code, Gemini CLI, or Antigravity CLI), default model, and reasoning effort."),
@@ -675,11 +690,12 @@ QVariantList BrowserSettings::searchSettings(const QString &query) const {
         },
         {
             QStringLiteral("usage"),
-            tr("Codex token usage"),
+            tr("Token usage"),
             tr("Inspect input, cached, and output token counts and model calls by category."),
             tr("Companion"),
             QStringLiteral("waypoint://settings/usage"),
             {QStringLiteral("usage"), QStringLiteral("tokens"), QStringLiteral("codex"),
+             QStringLiteral("claude"), QStringLiteral("gemini"), QStringLiteral("antigravity"), QStringLiteral("agy"),
              QStringLiteral("calls"), QStringLiteral("stats"), QStringLiteral("input"), QStringLiteral("output")},
         },
         {
@@ -815,6 +831,10 @@ bool BrowserSettings::privateMode() const {
 }
 
 QVariantMap BrowserSettings::defaultBrowserStatus() const {
+#ifdef Q_OS_MACOS
+    return {{"supported", false}, {"isDefault", false}, {"current", QString()},
+            {"error", tr("To set Waypoint as your default browser on macOS, open System Settings → Desktop & Dock → Default web browser.")}};
+#else
     const QString xdg = QStandardPaths::findExecutable(QStringLiteral("xdg-settings"));
     if (xdg.isEmpty()) {
         return {
@@ -847,9 +867,13 @@ QVariantMap BrowserSettings::defaultBrowserStatus() const {
         {QStringLiteral("current"), ok ? current : QString()},
         {QStringLiteral("error"), ok ? QString() : QString::fromUtf8(proc.readAllStandardError()).trimmed()}
     };
+#endif
 }
 
 QVariantMap BrowserSettings::setAsDefaultBrowser() const {
+#ifdef Q_OS_MACOS
+    return {{"ok", false}, {"isDefault", false}, {"message", defaultBrowserStatus().value("error")}};
+#else
     if (m_privateMode) {
         return {
             {QStringLiteral("ok"), false},
@@ -896,4 +920,5 @@ QVariantMap BrowserSettings::setAsDefaultBrowser() const {
             ? tr("Waypoint is now your default web browser.")
             : tr("Desktop settings did not confirm Waypoint as default.")}
     };
+#endif
 }

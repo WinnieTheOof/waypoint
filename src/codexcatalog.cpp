@@ -70,8 +70,8 @@ void CodexCatalog::refresh() {
     process.setWorkingDirectory(directory.path());
     process.setStandardErrorFile(QProcess::nullDevice());
     timeout.start(timeoutMs);
-    process.start("codex", {"app-server", "--listen", "stdio://", "-c", "model_provider=\"openai\"",
-        "-c", "sandbox_mode=\"read-only\"", "-c", "mcp_servers={}", "--disable", "plugins", "--disable", "shell_tool"});
+    const auto executable = AgentProvider::resolveExecutable("codex");
+    process.start(executable.isEmpty() ? QStringLiteral("codex") : executable, AgentProvider::codexServerArguments());
 }
 
 QString CodexCatalog::defaultModelId() const {

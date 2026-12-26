@@ -52,10 +52,14 @@ public:
     QVariantMap browserPermissions() const;
     static QVariantMap normalizeBrowserPermissions(const QVariantMap &permissions);
     Q_INVOKABLE QVariantMap defaultBrowserPermissions() const;
+    Q_INVOKABLE QVariantMap autonomousPermissions(const QVariantMap &permissions, bool includeWorkers) const;
+    Q_INVOKABLE QString browserOrigin(const QUrl &url) const;
     Q_INVOKABLE bool saveBrowserPermissions(const QVariantMap &permissions);
     Q_INVOKABLE QString browserActionDecision(const QVariantMap &permissions, const QVariantMap &action,
                                                const QVariantList &controls) const;
     Q_INVOKABLE QStringList requestedSites(const QString &goal) const;
+    Q_INVOKABLE bool beginSession();
+    Q_INVOKABLE void finishSession();
     void saveSession(const QStringList &urls);
     void saveSessionTabs(const QVariantList &tabs);
     void saveInstructions(const QString &text);
@@ -89,6 +93,7 @@ public:
     Q_INVOKABLE void saveCompanion(const QString &name, const QString &instructions);
     Q_INVOKABLE void recordRun(const QString &goal, const QString &mode, const QString &state, const QString &result,
                               const QString &chatId = {});
+    void recordRoutineRun(const QVariantMap &routine, const QString &result, const QString &chatId = {});
     Q_INVOKABLE QString saveDelegation(const QString &id, const QVariantMap &plan);
     Q_INVOKABLE void forgetDelegations(const QString &id, bool byChat = false);
     void saveMeetingReport(const QString &meetingId, const QString &title, const QString &body);
@@ -129,6 +134,7 @@ signals:
     void browserPermissionsChanged();
     void tokenUsageChanged();
 private:
+    QVariantList normalizedSessionTabs(const QVariantList &tabs) const;
     QSettings settings;
     QPointer<BrowserSettings> m_browserSettings;
     bool m_privateMode = false;

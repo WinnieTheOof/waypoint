@@ -17,7 +17,13 @@
         const label = (element.innerText || element.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
         if (!label || !element.getClientRects().length || element.hasAttribute("download"))
             continue;
-        const url = new URL(element.href);
+        let url;
+        try {
+            url = new URL(element.href);
+        } catch {
+            // Browsers can expose an unparseable href verbatim.
+            continue;
+        }
         if (url.origin !== location.origin || url.username || url.password)
             continue;
         if (/(?:^|[\s/_-])(logout|signout|delete|remove|checkout|basket|cart|unsubscribe|kirjaudu|ostoskori)(?:$|[\s/_-])/i

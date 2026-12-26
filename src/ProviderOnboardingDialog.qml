@@ -10,26 +10,34 @@ Dialog {
     property bool privateWindow: false
     property string selectedProvider: "codex"
 
-    signal providerSelected(string providerId)
+    readonly property bool canDefer: Boolean(registry && registry.needsOnboarding && !privateWindow)
+    readonly property bool selectedInstalled: Boolean(registry && registry.providers.some(
+        entry => entry.id === selectedProvider && entry.installed))
+    signal providerSelected(string providerId, bool initialSetup)
+    signal setupSkipped()
 
     anchors.centerIn: parent
     width: Math.min(540, Math.max(320, (shell ? shell.width : (parent ? parent.width : 560)) - 30))
-    title: qsTr("Choose your AI provider")
+    height: Math.min(700, (shell ? shell.height : (parent ? parent.height : 640)) - 30)
+    title: canDefer ? qsTr("Welcome to Waypoint") : qsTr("Choose your AI provider")
     modal: true
+    onRejected: {
+        if (canDefer && registry.deferSetup())
+            setupSkipped()
+    }
+
+    function refresh(preferred) {
+        if (!registry)
+            return
+        registry.refreshAvailability()
+        const list = registry.providers
+        const current = list.find(entry => entry.id === preferred && entry.installed)
+        selectedProvider = current?.id || list.find(entry => entry.installed)?.id || ""
+    }
 
     onOpened: {
-        if (registry) {
-            registry.refreshAvailability()
-            let initial = registry.activeProvider || "codex"
-            const list = registry.providers || []
-            const activeEntry = list.find(entry => entry.id === initial)
-            if (!registry.configured && (!activeEntry || !activeEntry.installed)) {
-                const firstInstalled = list.find(entry => entry.installed)
-                if (firstInstalled)
-                    initial = firstInstalled.id
-            }
-            selectedProvider = initial
-        }
+        refresh(registry?.activeProvider || "")
+        codexConfig.checked = Boolean(registry?.allowCodexSessionConfig)
     }
 
     function capabilitySummary(entry) {
@@ -52,15 +60,17 @@ Dialog {
 
         Label {
             Layout.fillWidth: true
-            text: qsTr("Waypoint runs browser actions locally and sends page context only to the CLI provider you choose. Pick the CLI you are signed into on this machine.")
+            text: dialog.canDefer
+                ? qsTr("Start browsing now or choose an AI provider for the companion. You can set it up later from Companion.")
+                : qsTr("Choose a command-line tool you’ve installed and signed into. Waypoint sends your request and selected context to that provider.")
             wrapMode: Text.Wrap
         }
 
         ScrollView {
             id: providerScroll
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(providerColumn.implicitHeight + 8,
-                Math.max(260, (dialog.shell ? dialog.shell.height : (dialog.parent ? dialog.parent.height : 640)) - 220))
+            Layout.fillHeight: true
+            Layout.minimumHeight: 60
             contentWidth: availableWidth
             contentHeight: providerColumn.implicitHeight
             ScrollBar.vertical.policy: ScrollBar.AsNeeded
@@ -91,6 +101,7 @@ Dialog {
                         }
 
                         TapHandler {
+                            enabled: card.modelData.installed
                             onTapped: dialog.selectedProvider = card.modelData.id
                         }
 
@@ -105,6 +116,7 @@ Dialog {
                                     text: card.modelData.name
                                     topPadding: 0
                                     bottomPadding: 0
+                                    enabled: card.modelData.installed
                                     checked: dialog.selectedProvider === card.modelData.id
                                     onClicked: dialog.selectedProvider = card.modelData.id
                                 }
@@ -142,9 +154,29 @@ Dialog {
             }
         }
 
+        ColumnLayout {
+            visible: !dialog.privateWindow && dialog.selectedProvider === "codex" && dialog.selectedInstalled
+                && Boolean(dialog.registry?.codexConfigPresent || dialog.registry?.allowCodexSessionConfig)
+            Layout.fillWidth: true
+            spacing: 0
+            CheckBox {
+                id: codexConfig
+                objectName: "allowCodexSessionConfig"
+                text: qsTr("Reuse Codex with my local configuration")
+            }
+            Label {
+                Layout.fillWidth: true
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                text: qsTr("Faster browser steps can use your Codex settings, including custom instructions and integrations. Enable only if you trust this configuration.")
+            }
+        }
+
         Label {
             Layout.fillWidth: true
-            text: qsTr("Each provider keeps separate model defaults, token usage attribution, and chat tags. Switching providers never silently shares an earlier chat’s context.")
+            text: dialog.selectedInstalled
+                ? qsTr("Installed means Waypoint found the tool. Sign in separately before sending a request.")
+                : qsTr("No supported tools found. Install one and re-check, or keep browsing without AI.")
             wrapMode: Text.Wrap
             opacity: 0.78
             font.pixelSize: 12
@@ -156,22 +188,30 @@ Dialog {
                 objectName: "refreshProvidersButton"
                 text: qsTr("Re-check CLIs")
                 enabled: Boolean(dialog.registry)
-                onClicked: if (dialog.registry) dialog.registry.refreshAvailability()
+                onClicked: dialog.refresh(dialog.selectedProvider)
             }
             Item { Layout.fillWidth: true }
             Button {
-                text: qsTr("Cancel")
-                onClicked: dialog.close()
+                objectName: "browseWithoutAI"
+                text: dialog.canDefer ? qsTr("Browse without AI") : qsTr("Cancel")
+                highlighted: dialog.canDefer && !dialog.selectedInstalled
+                onClicked: dialog.reject()
             }
             Button {
                 objectName: "confirmProviderOnboarding"
-                text: qsTr("Use selected provider")
+                text: qsTr("Use provider")
+                visible: dialog.selectedInstalled
                 highlighted: true
-                enabled: Boolean(dialog.registry)
+                enabled: dialog.selectedInstalled
                 onClicked: {
+                    const wasConfigured = Boolean(dialog.registry && dialog.registry.configured)
                     if (dialog.registry && dialog.registry.completeOnboarding(dialog.selectedProvider)) {
-                        dialog.providerSelected(dialog.selectedProvider)
+                        if (dialog.selectedProvider === "codex" && !dialog.privateWindow)
+                            dialog.registry.allowCodexSessionConfig = codexConfig.checked
+                        dialog.providerSelected(dialog.selectedProvider, !wasConfigured)
                         dialog.close()
+                    } else {
+                        dialog.refresh(dialog.selectedProvider)
                     }
                 }
             }

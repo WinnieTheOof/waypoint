@@ -539,7 +539,7 @@ Item {
             spacing: 2
 
             CheckBox { id: resetChats; objectName: "resetChatsCheck"; text: qsTr("Saved chats") }
-            CheckBox { id: resetMeetings; objectName: "resetMeetingsCheck"; text: qsTr("Meeting recordings and notes") }
+            CheckBox { id: resetMeetings; objectName: "resetMeetingsCheck"; text: qsTr("Meeting recordings, notes and dashboard tasks") }
             CheckBox { id: resetReports; objectName: "resetReportsCheck"; text: qsTr("Saved report files") }
             CheckBox { id: resetSettings; objectName: "resetSettingsCheck"; text: qsTr("Browser settings") }
             CheckBox { id: resetPrivacy; objectName: "resetPrivacyCheck"; text: qsTr("Content blocker rules and allowlist") }

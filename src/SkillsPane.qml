@@ -10,6 +10,8 @@ ColumnLayout {
     property string notice: ""
     readonly property var modes: ["ask", "research", "delegate", "operate", "auto"]
     readonly property var starters: [
+        { title: qsTr("Get to know me"), category: qsTr("Onboarding"), mode: "ask", builtInAction: "onboarding",
+            goal: qsTr("Answer up to four short questions to draft an editable starter profile for your companions. Nothing is saved to Memory until you review and confirm.") },
         { title: qsTr("Compare education store deals"), category: qsTr("Shopping"), mode: "operate",
             goal: qsTr("Open the store I name (pause with a manual step if I need to sign in first), apply my budget and spec filters, save each matching deal with price, CPU, RAM, storage, and display details, and finish with a ranked comparison table.") },
         { title: qsTr("Sync course deadlines to calendar"), category: qsTr("Productivity"), mode: "operate",
@@ -30,7 +32,7 @@ ColumnLayout {
     spacing: 8
 
     function reset() {
-        catalog.currentIndex = 0
+        catalog.currentIndex = workspace.workflows.length ? 0 : 1
         filter.clear()
         selected = null
         notice = ""
@@ -61,6 +63,7 @@ ColumnLayout {
         TextField {
             id: filter
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             placeholderText: qsTr("Find a skill")
         }
         Button {
@@ -68,6 +71,13 @@ ColumnLayout {
             text: qsTr("New skill")
             onClicked: pane.edit(null)
         }
+    }
+
+    Label {
+        Layout.fillWidth: true
+        visible: catalog.currentIndex === 1 && !workspace.workflows.length && !filter.text
+        text: qsTr("Choose a starter skill to review its steps or save your own version.")
+        wrapMode: Text.Wrap
     }
 
     ListView {
@@ -114,12 +124,20 @@ ColumnLayout {
         spacing: 4
         Button {
             objectName: "useSkill"
-            text: qsTr("Use skill")
-            enabled: pane.canUse(pane.selected) && !pane.shell.companionRunning
-            onClicked: pane.shell.useSkill(pane.selected)
+            text: pane.selected?.builtInAction === "onboarding" ? qsTr("Start setup") : qsTr("Use skill")
+            enabled: pane.selected?.builtInAction === "onboarding"
+                ? !pane.shell.privateWindow
+                : (pane.canUse(pane.selected) && !pane.shell.companionRunning)
+            onClicked: {
+                if (pane.selected?.builtInAction === "onboarding")
+                    pane.shell.openProfileOnboarding(false)
+                else
+                    pane.shell.useSkill(pane.selected)
+            }
         }
         Button {
             objectName: "editSkill"
+            visible: pane.selected?.builtInAction !== "onboarding"
             text: pane.selected?.id ? qsTr("Edit skill") : qsTr("Save a copy")
             onClicked: pane.edit(pane.selected)
         }
@@ -139,6 +157,7 @@ ColumnLayout {
 
     Dialog {
         id: editor
+        background: Rectangle { radius: 24; color: pane.shell.surface }
         objectName: "skillEditor"
         parent: Overlay.overlay
         anchors.centerIn: parent

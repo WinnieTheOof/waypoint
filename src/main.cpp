@@ -1,4 +1,4 @@
-// Waypoint browser and Codex companion.
+// Waypoint browser and AI companion.
 
 #include <QGuiApplication>
 #include <QCommandLineParser>
@@ -29,26 +29,34 @@
 #include "libraryprojects.h"
 #include "mcpclient.h"
 #include "modelprefs.h"
-#include "portalfilepicker.h"
+#include "filepicker.h"
+#include "profileonboarding.h"
 #include "researchgroup.h"
 #include "routinescheduler.h"
 #include "sitedatamanager.h"
 #include "tablifecycle.h"
 #include "taskscratchpad.h"
 #include "meetings.h"
+#include "meetingcalendar.h"
 #include "theme.h"
+#include "externallinks.h"
 #include "translator.h"
 #include "workspace.h"
+#include "workspacecontext.h"
 
 int main(int argc, char *argv[]) {
     QtWebEngineQuick::initialize();
     qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
     QGuiApplication app(argc, argv);
+#ifdef Q_OS_MACOS
+    ExternalLinks links;
+    app.installEventFilter(&links);
+#endif
     app.setApplicationName("waypoint");
     app.setApplicationVersion("0.11.2");
 
     QCommandLineParser arguments;
-    arguments.setApplicationDescription("Waypoint web browser and Codex companion");
+    arguments.setApplicationDescription("Waypoint web browser and AI companion");
     arguments.addHelpOption();
     arguments.addVersionOption();
     const QCommandLineOption privateOption("private", "Open without saving browser history or session.");
@@ -74,6 +82,16 @@ int main(int argc, char *argv[]) {
         qWarning("This Waypoint profile is already open.");
         return 2;
     }
+
+#ifdef Q_OS_MACOS
+    const bool defaultWindow = !privateWindow && profileName == "default";
+    const auto linkSocket = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        + "/profiles/default/links.sock";
+    if (defaultWindow)
+        links.listen(linkSocket);
+    else
+        links.forwardTo(linkSocket);
+#endif
 
     // Matches the window to waypoint.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -116,8 +134,9 @@ int main(int argc, char *argv[]) {
         QObject::connect(&researchGroup, &ResearchGroup::tokenUsage, &workspace, &Workspace::recordTokenUsage);
     }
     DocumentAttachments documentAttachments(workspace);
-    PortalFilePicker filePicker;
-    PortalFilePicker downloadPicker;
+    auto filePicker = makeFilePicker();
+    auto downloadPicker = makeFilePicker();
+    auto calendarPicker = makeFilePicker();
     ChatHistory chatHistory(profileDirectory + "/chats.ini", !privateWindow);
     RoutineScheduler routines(workspace, profileDirectory + "/routines.ini", !privateWindow);
     routines.setChatHistory(&chatHistory);
@@ -126,10 +145,18 @@ int main(int argc, char *argv[]) {
     Meetings meetings(workspace, profileDirectory + "/meetings", !privateWindow);
     meetings.setProviderRegistry(&agentProviders);
     meetings.setModelPrefs(&modelPrefs);
+    routines.watchMeetings(meetings);
+    MeetingCalendar meetingCalendar(profileDirectory + "/calendar.ini", !privateWindow);
+    routines.watchCalendar(meetingCalendar);
+    WorkspaceContext workspaceContext(profileDirectory, privateWindow, workspace, meetings, libraryProjects);
+    ProfileOnboarding profileOnboarding(workspace, &agentProviders, &modelPrefs, privateWindow);
+    if (!privateWindow)
+        QObject::connect(&profileOnboarding, &ProfileOnboarding::tokenUsage, &workspace, &Workspace::recordTokenUsage);
     if (!privateWindow) {
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetingCalendar] { meetingCalendar.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("reports"), [&workspace] { workspace.clearReports(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&mcpClient] { mcpClient.reset(); });
@@ -164,11 +191,15 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("researchGroup", &researchGroup);
     engine.rootContext()->setContextProperty("workspace", &workspace);
     engine.rootContext()->setContextProperty("documentAttachments", &documentAttachments);
-    engine.rootContext()->setContextProperty("filePicker", &filePicker);
-    engine.rootContext()->setContextProperty("downloadPicker", &downloadPicker);
+    engine.rootContext()->setContextProperty("filePicker", filePicker.get());
+    engine.rootContext()->setContextProperty("downloadPicker", downloadPicker.get());
     engine.rootContext()->setContextProperty("chatHistory", &chatHistory);
     engine.rootContext()->setContextProperty("routineScheduler", &routines);
     engine.rootContext()->setContextProperty("meetings", &meetings);
+    engine.rootContext()->setContextProperty("meetingCalendar", &meetingCalendar);
+    engine.rootContext()->setContextProperty("calendarPicker", calendarPicker.get());
+    engine.rootContext()->setContextProperty("workspaceContext", &workspaceContext);
+    engine.rootContext()->setContextProperty("profileOnboarding", &profileOnboarding);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
     engine.rootContext()->setContextProperty("profileName", profileName);
     engine.rootContext()->setContextProperty("profileDirectory", privateWindow ? QString() : profileDirectory);
@@ -176,6 +207,17 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+#ifdef Q_OS_MACOS
+    // Local QML loading returns after Component.onCompleted restores the tabs.
+    if (defaultWindow) {
+        auto *root = engine.rootObjects().constFirst();
+        QObject::connect(&links, &ExternalLinks::openRequested, root, [root](const QUrl &url) {
+            QMetaObject::invokeMethod(root, "openExternalLink", Q_ARG(QVariant, url.toString(QUrl::FullyEncoded)));
+        });
+    }
+    links.setReady();
+#endif
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

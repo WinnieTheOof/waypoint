@@ -9,9 +9,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QPointer>
+#include <QPromise>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QUuid>
 #include <utility>
 #include <algorithm>
@@ -28,18 +31,45 @@ QString privateSpeechPath(const QString &name) {
 }
 
 bool hasAudio(const QString &path) {
+#ifdef Q_OS_MACOS
+    return QFileInfo::exists(path) && MacMicrophone::hasSamples(path);
+#else
     // All Waypoint recordings are PCM wave files. A header alone is not a recording.
     return QFileInfo(path).size() > 128;
+#endif
+}
+
+QString readTranscript(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink() || QFileInfo(info.absolutePath()).isSymLink())
+        return {};
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(2000000)) : QString();
 }
 }
 
 Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObject *parent)
     : QObject(parent), workspace(store), root(directory),
       settings(QDir(directory).filePath("meetings.ini"), QSettings::IniFormat), enabled(active) {
+    searchDelay.setSingleShot(true);
+    searchDelay.setInterval(200);
+    connect(&searchDelay, &QTimer::timeout, this, &Meetings::scanTranscripts);
+    connect(&search, &QFutureWatcher<QStringList>::finished, this, [this] {
+        if (search.isCanceled())
+            return;
+        matchedIds = search.result();
+        emit transcriptSearchChanged();
+    });
     clock.setInterval(1000);
     stopTimeout.setSingleShot(true);
     stopTimeout.setInterval(4500);
     connect(&clock, &QTimer::timeout, this, &Meetings::elapsedChanged);
+#ifdef Q_OS_MACOS
+    connect(&clock, &QTimer::timeout, this, [this] {
+        if (phase == "recording" && microphoneRecorder && !MacMicrophone::isRecording(*microphoneRecorder))
+            finishRecording();
+    });
+#endif
     connect(&stopTimeout, &QTimer::timeout, &process, &QProcess::terminate);
     connect(&process, &QProcess::finished, this, &Meetings::mediaFinished);
     connect(&process, &QProcess::started, this, [this] {
@@ -59,7 +89,9 @@ Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObj
                 setPhase("paused", tr("Could not resume FFmpeg. Save the recorded sections or try again."));
                 return;
             }
-            updateRecord("state", "interrupted");
+            if (phase != "transcribing")
+                updateRecord("state", "interrupted");
+            dictationId.clear();
             setPhase("idle", tr("Could not start %1. Check that it is installed.").arg(process.program()));
         }
     });
@@ -112,6 +144,7 @@ Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObj
             workspace.recordTokenUsage("meeting", {}, usage);
         });
         records = settings.value("records").toList();
+        followUps = settings.value("tasks").toList();
         bool repaired = false;
         for (auto &entry : records) {
             auto record = entry.toMap();
@@ -137,6 +170,119 @@ void Meetings::setModelPath(const QString &path) {
         return;
     settings.setValue("model", path.trimmed());
     emit changed();
+}
+
+bool Meetings::autoTranscribe() const {
+    return enabled && settings.value("autoTranscribe", true).toBool();
+}
+
+void Meetings::setAutoTranscribe(bool value) {
+    if (!enabled || value == autoTranscribe())
+        return;
+    settings.setValue("autoTranscribe", value);
+    settings.sync();
+    emit changed();
+}
+
+static QVariantMap makeTask(const QString &text, const QString &meetingId = {}) {
+    return {{"id", QUuid::createUuid().toString(QUuid::Id128)}, {"text", text},
+            {"meetingId", meetingId}, {"done", false}};
+}
+
+bool Meetings::addTask(const QString &text) {
+    const auto title = text.simplified();
+    if (!enabled || title.isEmpty() || title.size() > 240)
+        return false;
+    const auto task = makeTask(title);
+    followUps.prepend(task);
+    saveRecords();
+    if (settings.status() == QSettings::NoError)
+        emit taskAdded(task.value("id").toString(), title);
+    return true;
+}
+
+void Meetings::setTaskDone(const QString &id, bool done) {
+    if (!enabled || id.isEmpty())
+        return;
+    for (auto &entry : followUps) {
+        auto task = entry.toMap();
+        if (task.value("id") != id)
+            continue;
+        task["done"] = done;
+        entry = task;
+        saveRecords();
+        return;
+    }
+}
+
+void Meetings::removeTask(const QString &id) {
+    if (enabled && !id.isEmpty() && followUps.removeIf([&](const QVariant &v) {
+            return v.toMap().value("id") == id;
+        }))
+        saveRecords();
+}
+
+// Short extractive notes stay on the device. Quote explicit commitments rather
+// than guessing an owner or date, and keep ordinary discussion out of the queue.
+void Meetings::saveTranscriptDetails(const QString &text) {
+    const auto index = indexOf(selected);
+    if (index < 0)
+        return;
+    auto row = records[index].toMap();
+    const bool first = row.value("state") != "transcribed";
+    row["state"] = "transcribed";
+    if (selected == dictationId)
+        row["dictation"] = true;
+    if (!row.value("dictation").toBool()) {
+        static const QRegularExpression boundaries(R"((?<=[.!?])\s+|[\r\n]+)");
+        static const QRegularExpression action(
+            R"(\b(action items?|to[- ]do|follow[- ]up|owns the|responsible for|please (send|share|review|check|book|update)|(?:i|we)['’]ll|[\p{L}]+ (?:will|must|need to|needs to|agreed to) (?!not\b|be\b)|tehtävä|toimenpide|minä hoidan|lähetän|sovittiin että|jag ska|vi ska|att göra)\b)",
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+        static const QRegularExpression important(
+            R"(\b(decision|decided|agreed|approved|deadline|due|blocked|next steps?|launch|sovittiin|päätös|päätettiin|määräaika|beslut|beslutade|överens)\b)",
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+        static const QRegularExpression filler(
+            R"(^(?:thanks?(?: you)?(?: everyone)?|can you hear me|good morning|hello everyone|kiitos|tack)[.!]*$)",
+            QRegularExpression::CaseInsensitiveOption);
+        QStringList decisions, context, actions;
+        const QStringList labels{tr("Microphone: "), tr("Desktop audio: "), tr("Mixed audio: ")};
+        for (const auto &part : text.split(boundaries, Qt::SkipEmptyParts)) {
+            auto line = part.simplified();
+            for (const auto &label : labels)
+                if (line.startsWith(label))
+                    line.remove(0, label.size());
+            if (line.size() < 8 || line.startsWith('[') || line.endsWith('?') || filler.match(line).hasMatch())
+                continue;
+            const bool actionable = line.size() <= 240 && action.match(line).hasMatch();
+            auto &list = actionable ? actions : important.match(line).hasMatch() ? decisions : context;
+            if (list.size() < (actionable ? 8 : 3)) {
+                if (!actionable && line.size() > 180)
+                    line = line.left(177).trimmed() + "…";
+                if (!list.contains(line, Qt::CaseInsensitive))
+                    list.append(line);
+            }
+            if (actions.size() == 8 && decisions.size() == 3)
+                break;
+        }
+        const auto points = decisions + context;
+        row["keyPoints"] = (points.isEmpty() ? actions : points).mid(0, 3);
+        // Keep completion and dismissal choices on a repeat transcription.
+        const auto previous = row.value("suggestions").toStringList();
+        followUps.removeIf([&](const QVariant &v) {
+            const auto task = v.toMap();
+            return task.value("meetingId") == selected && !actions.contains(task.value("text").toString());
+        });
+        for (auto it = actions.crbegin(); it != actions.crend(); ++it)
+            if (!previous.contains(*it))
+                followUps.prepend(makeTask(*it, selected));
+        row["suggestions"] = actions;
+    }
+    records[index] = row;
+    saveRecords();
+    if (!searchQuery.isEmpty())
+        refreshSearch();
+    if (first && !row.value("dictation").toBool() && settings.status() == QSettings::NoError)
+        emit firstTranscript(row.value("id").toString(), row.value("title").toString(), text);
 }
 
 bool Meetings::captureActive() const {
@@ -197,6 +343,7 @@ void Meetings::updateRecord(const QString &key, const QVariant &value) {
 
 void Meetings::saveRecords() {
     settings.setValue("records", records);
+    settings.setValue("tasks", followUps);
     settings.sync();
     emit changed();
 }
@@ -204,12 +351,43 @@ void Meetings::saveRecords() {
 void Meetings::refreshDevices() {
     if (!enabled || enumerate.state() != QProcess::NotRunning)
         return;
+#ifdef Q_OS_MACOS
+    audioDevices = {QVariantMap{{"name", "default"}, {"description", tr("Default microphone")}, {"monitor", false}}};
+    emit changed();
+#else
     enumerate.start("pactl", {"-f", "json", "list", "sources"});
+#endif
 }
 
 void Meetings::start(const QString &title, const QString &microphone, const QString &monitor) {
     if (!enabled || phase != "idle")
         return;
+#ifdef Q_OS_MACOS
+    if (microphone != "default" || !monitor.isEmpty()) {
+        setPhase("idle", tr("Choose the default microphone. System audio capture is unavailable on macOS."));
+        return;
+    }
+    if (!createRecord(title))
+        return;
+    updateRecord("channels", 1);
+    setPhase("starting", tr("Waiting for microphone access…"));
+    MacMicrophone::requestPermission([guard = QPointer<Meetings>(this), id = selected](bool granted) {
+        if (!guard || guard->phase != "starting" || guard->selected != id)
+            return;
+        auto &meeting = *guard;
+        if (granted)
+            meeting.microphoneRecorder = MacMicrophone::open(QDir(meeting.directoryFor(id)).filePath("audio.wav"));
+        if (!meeting.microphoneRecorder) {
+            meeting.discardRecording();
+            meeting.setPhase("idle", granted ? tr("Could not start the default microphone.")
+                : tr("Microphone access is blocked. Allow Waypoint in System Settings → Privacy & Security → Microphone."));
+            return;
+        }
+        meeting.segmentClock.start();
+        meeting.clock.start();
+        meeting.setPhase("recording", tr("Recording the microphone locally."));
+    });
+#else
     QStringList sources;
     for (const auto &choice : {microphone, monitor}) {
         if (choice.isEmpty() || sources.contains(choice))
@@ -232,6 +410,7 @@ void Meetings::start(const QString &title, const QString &microphone, const QStr
         updateRecord("channels", captureSources.size());
         startPart();
     }
+#endif
 }
 
 void Meetings::startDictation(const QString &microphone) {
@@ -265,16 +444,62 @@ void Meetings::startPart() {
 }
 
 void Meetings::pause() {
-    if (phase == "recording")
-        stopPart("pause");
+    if (phase != "recording")
+        return;
+#ifdef Q_OS_MACOS
+    MacMicrophone::pause(*microphoneRecorder);
+    clock.stop();
+    elapsedSeconds += int(segmentClock.elapsed() / 1000);
+    segmentClock.invalidate();
+    setPhase("paused", tr("Recording paused."));
+#else
+    stopPart("pause");
+#endif
 }
 
 void Meetings::resume() {
-    if (phase == "paused")
-        startPart();
+    if (phase != "paused")
+        return;
+#ifdef Q_OS_MACOS
+    if (microphoneRecorder) {
+        if (MacMicrophone::resume(*microphoneRecorder)) {
+            segmentClock.start();
+            clock.start();
+            setPhase("recording", tr("Recording the microphone locally."));
+        } else {
+            setPhase("paused", tr("Could not resume the microphone. Save the captured audio or try again."));
+        }
+        return;
+    }
+    combineParts();
+#else
+    startPart();
+#endif
 }
 
 void Meetings::finishRecording() {
+#ifdef Q_OS_MACOS
+    if (phase == "starting") {
+        discardRecording();
+        return;
+    }
+    if (microphoneRecorder) {
+        microphoneRecorder.reset();
+        clock.stop();
+        if (segmentClock.isValid())
+            elapsedSeconds += int(segmentClock.elapsed() / 1000);
+        segmentClock.invalidate();
+        if (hasAudio(QDir(directoryFor(selected)).filePath("audio.wav"))) {
+            updateRecord("state", "saved");
+            finishSavedAudio();
+        } else {
+            dictationId.clear();
+            updateRecord("state", "interrupted");
+            setPhase("idle", tr("No audio was captured."));
+        }
+        return;
+    }
+#endif
     if (phase == "recording" || phase == "starting")
         stopPart("finish");
     else if (phase == "paused")
@@ -282,6 +507,17 @@ void Meetings::finishRecording() {
 }
 
 void Meetings::discardRecording() {
+#ifdef Q_OS_MACOS
+    if (phase == "starting" || microphoneRecorder) {
+        microphoneRecorder.reset();
+        clock.stop();
+        segmentClock.invalidate();
+        const auto id = selected;
+        setPhase("idle", "");
+        remove(id);
+        return;
+    }
+#endif
     if (phase == "recording" || phase == "starting") {
         stopPart("discard");
     } else if (phase == "paused") {
@@ -354,6 +590,21 @@ void Meetings::importAudio(const QUrl &file, const QString &title) {
                           "audio.wav"});
 }
 
+void Meetings::finishSavedAudio() {
+    const bool dictate = !dictationId.isEmpty() && dictationId == selected;
+    const bool automatic = phase != "importing" && autoTranscribe();
+    if (dictate || (automatic && !modelPath().isEmpty())) {
+        // Transition directly to local speech processing. Imports remain manual.
+        phase = "idle";
+        transcribe(selected, "auto", "");
+        if (phase != "transcribing")
+            dictationId.clear();
+    } else {
+        setPhase("idle", automatic ? tr("Audio saved. Choose a model in Speech settings to transcribe locally.")
+                                   : tr("Audio saved locally."));
+    }
+}
+
 void Meetings::startMedia(const QString &program, const QStringList &arguments) {
     cancelled = false;
     process.setWorkingDirectory(directoryFor(selected));
@@ -404,12 +655,7 @@ void Meetings::mediaFinished(int code, QProcess::ExitStatus exit) {
             QFile::remove(directory.filePath(part));
         QFile::remove(directory.filePath("parts.txt"));
         parts.clear();
-        setPhase("idle", tr("Audio saved locally."));
-        if (!dictationId.isEmpty() && dictationId == selected) {
-            transcribe(selected, "auto", "");
-            if (phase != "transcribing")
-                dictationId.clear();
-        }
+        finishSavedAudio();
         return;
     }
 
@@ -434,7 +680,7 @@ void Meetings::mediaFinished(int code, QProcess::ExitStatus exit) {
             setPhase("idle", tr("The speech engine returned no usable transcript."));
             return;
         }
-        updateRecord("state", "transcribed");
+        saveTranscriptDetails(text);
         setPhase("idle", tr("Transcript ready."));
         if (!dictationId.isEmpty() && dictationId == selected) {
             dictationId.clear();
@@ -474,10 +720,55 @@ void Meetings::transcribe(const QString &id, const QString &language, const QStr
 }
 
 QString Meetings::transcript(const QString &id) const {
-    if (indexOf(id) < 0)
+    if (!enabled || indexOf(id) < 0 || !QRegularExpression("^[a-zA-Z0-9_-]+$").match(id).hasMatch())
         return {};
-    QFile file(QDir(directoryFor(id)).filePath("transcript.txt"));
-    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(2000000)) : QString();
+    return readTranscript(QDir(directoryFor(id)).filePath("transcript.txt"));
+}
+
+void Meetings::searchTranscripts(const QString &query) {
+    const auto next = enabled ? query.trimmed() : QString();
+    if (next == searchQuery)
+        return;
+    searchQuery = next;
+    refreshSearch();
+}
+
+void Meetings::refreshSearch() {
+    searchDelay.stop();
+    search.cancel();
+    search.setFuture({});
+    matchedIds.clear();
+    if (!searchQuery.isEmpty() && !records.isEmpty())
+        searchDelay.start();
+    emit transcriptSearchChanged();
+}
+
+void Meetings::scanTranscripts() {
+    QList<QPair<QString, QString>> files;
+    static const QRegularExpression validId("^[a-zA-Z0-9_-]+$");
+    for (const auto &value : std::as_const(records)) {
+        const auto row = value.toMap();
+        const auto id = row.value("id").toString();
+        if (row.value("state") == "transcribed" && !row.value("dictation").toBool() && validId.match(id).hasMatch())
+            files.append({id, QDir(directoryFor(id)).filePath("transcript.txt")});
+    }
+
+    // The worker never touches the profile object. Read one file at a time and
+    // return IDs only, so changing a query or closing the pane drops old results.
+    QPromise<QStringList> promise;
+    promise.start();
+    search.setFuture(promise.future());
+    QThreadPool::globalInstance()->start([files, query = searchQuery, promise = std::move(promise)]() mutable {
+        QStringList results;
+        for (const auto &[id, path] : files) {
+            if (promise.isCanceled())
+                break;
+            if (readTranscript(path).contains(query, Qt::CaseInsensitive))
+                results.append(id);
+        }
+        promise.addResult(std::move(results));
+        promise.finish();
+    });
 }
 
 void Meetings::play(const QString &id) const {
@@ -578,16 +869,23 @@ void Meetings::remove(const QString &id) {
         return;
     }
     records.removeAt(index);
+    followUps.removeIf([&](const QVariant &task) { return task.toMap().value("meetingId") == id; });
     if (selected == id)
         selected.clear();
     if (dictationId == id)
         dictationId.clear();
     workspace.removeMeetingReport(id);
     saveRecords();
+    if (!searchQuery.isEmpty())
+        refreshSearch();
     setPhase("idle", tr("Meeting removed."));
 }
 
 void Meetings::reset() {
+#ifdef Q_OS_MACOS
+    microphoneRecorder.reset();
+    segmentClock.invalidate();
+#endif
     cancelWork();
     stopTimeout.stop();
     clock.stop();
@@ -597,6 +895,8 @@ void Meetings::reset() {
     }
     summaryBackend.stop();
     records.clear();
+    followUps.clear();
+    searchTranscripts({});
     selected.clear();
     parts.clear();
     partFile.clear();

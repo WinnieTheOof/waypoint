@@ -1,0 +1,268 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ScrollView {
+    id: dashboard
+    objectName: "workspaceDashboard"
+    required property var shell
+    required property var recorder
+    required property var agent
+    property bool webMode: shell.setupDeferred
+    readonly property bool compose: !shell.companionVisible && !shell.splitVisible && !agent.running
+    readonly property bool drafting: compose && !webMode
+    required property var store
+    readonly property var recentMeetings: recorder.entries.filter(row => row.state !== "capturing").slice(0, 3)
+    readonly property var reports: store.reports.filter(row => !row.meetingId).slice(0, 3)
+    readonly property var recentPages: store.history.slice(0, 4)
+    readonly property color secondaryText: Qt.alpha(theme.foreground, 0.68)
+    property var recentChats: []
+    function refreshChats() {
+        recentChats = chatHistory.search("", false).slice(0, 4)
+    }
+    Component.onCompleted: refreshChats()
+    Connections {
+        target: chatHistory
+        function onChanged() { dashboard.refreshChats() }
+    }
+    property date today: new Date()
+    Timer {
+        interval: 60000
+        running: dashboard.visible
+        repeat: true
+        onTriggered: dashboard.today = new Date()
+    }
+    readonly property int gutter: width < 460 ? 14 : 32
+    contentWidth: availableWidth
+    contentHeight: body.implicitHeight + gutter * 2
+    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    clip: true
+
+    function meetingDetail(entry) {
+        if (entry.summary)
+            return entry.summary.replace(/\s+/g, " ").trim()
+        if (entry.keyPoints?.length)
+            return entry.keyPoints[0]
+        if (entry.state === "transcribed")
+            return qsTr("Transcript ready")
+        if (entry.state === "interrupted")
+            return qsTr("Recording interrupted")
+        return qsTr("Audio saved")
+    }
+
+    component Section: DashboardSection {
+        shell: dashboard.shell
+        describe: entry => kind === "meetings" ? dashboard.meetingDetail(entry)
+            : kind === "chats" ? [entry.pinned ? qsTr("Pinned") : "",
+                entry.unread ? qsTr("Unread") : "", entry.companion
+                || new Date(entry.updated).toLocaleDateString()].filter(Boolean).join(" · ")
+            : kind === "history" ? entry.url : (entry.body || "").replace(/\s+/g, " ").trim()
+    }
+
+    ColumnLayout {
+        id: body
+        width: Math.min(900, Math.max(0, dashboard.availableWidth - 2 * dashboard.gutter))
+        x: (dashboard.availableWidth - width) / 2
+        y: dashboard.gutter
+        spacing: 16
+        RowLayout {
+            Layout.fillWidth: true
+            Label {
+                text: qsTr("Workspace")
+                font.pixelSize: body.width < 400 ? 25 : 32
+                font.weight: Font.DemiBold
+                color: theme.foreground
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+            Label {
+                visible: body.width > 680
+                color: dashboard.secondaryText
+                text: Qt.formatDate(dashboard.today, "dddd, d MMMM")
+            }
+            ToolButton {
+                objectName: "workspaceFloatDashboard"
+                visible: body.width >= 460
+                text: dashboard.shell.floatingDashboard ? qsTr("Close floating dashboard") : qsTr("Float dashboard")
+                onClicked: dashboard.shell.toggleFloatingDashboard()
+            }
+            Button {
+                objectName: "reviewWorkspaceContext"
+                text: qsTr("Context")
+                Accessible.name: qsTr("Review workspace context")
+                onClicked: dashboard.shell.reviewWorkspaceContext()
+            }
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            implicitHeight: composer.implicitHeight + 20
+            radius: 18
+            color: dashboard.shell.surface
+            border.color: chatDraft.activeFocus || webSearch.activeFocus ? theme.accent : dashboard.shell.edge
+            ColumnLayout {
+                id: composer
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 3
+                TextField {
+                    id: webSearch
+                    objectName: "dashboardSearch"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: !dashboard.drafting
+                    background: null
+                    placeholderText: qsTr("Search the web")
+                    onAccepted: if (text.trim()) dashboard.shell.navigate(text)
+                }
+                TextField {
+                    id: chatDraft
+                    objectName: "dashboardDraft"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: dashboard.drafting
+                    background: null
+                    font.pixelSize: 17
+                    placeholderText: qsTr("Work with %1…").arg(dashboard.store.selectedCompanion || qsTr("Companion"))
+                    text: dashboard.agent.draftText
+                    maximumLength: 4000
+                    onTextEdited: dashboard.agent.draftText = text
+                    onAccepted: dashboard.shell.reviewDraft()
+                }
+                RowLayout {
+                    visible: dashboard.compose
+                    Layout.fillWidth: true
+                    ToolButton {
+                        objectName: "dashboardChatMode"
+                        text: qsTr("Chat")
+                        highlighted: dashboard.drafting
+                        onClicked: {
+                            dashboard.webMode = false
+                            chatDraft.forceActiveFocus()
+                        }
+                    }
+                    ToolButton {
+                        objectName: "dashboardWebMode"
+                        text: qsTr("Web")
+                        highlighted: dashboard.webMode
+                        onClicked: {
+                            dashboard.webMode = true
+                            webSearch.forceActiveFocus()
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Button {
+                        id: composerAction
+                        objectName: "reviewDashboardDraft"
+                        // The Material elevation effect may disappear on the software renderer.
+                        background: Rectangle {
+                            implicitWidth: 96
+                            implicitHeight: 40
+                            radius: height / 2
+                            color: composerAction.enabled ? theme.accent : dashboard.shell.edge
+                            border.color: theme.accentForeground
+                            border.width: composerAction.visualFocus || composerAction.down ? 2
+                                : composerAction.hovered && composerAction.enabled ? 1 : 0
+                        }
+                        contentItem: Label {
+                            text: composerAction.text
+                            color: composerAction.enabled ? theme.accentForeground : dashboard.secondaryText
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font.weight: Font.DemiBold
+                        }
+                        text: dashboard.drafting ? qsTr("Open chat") : qsTr("Search")
+                        enabled: dashboard.drafting || Boolean(webSearch.text.trim())
+                        onClicked: dashboard.drafting ? dashboard.shell.reviewDraft() : dashboard.shell.navigate(webSearch.text)
+                    }
+                }
+            }
+        }
+        Flow {
+            visible: !dashboard.shell.sidebarDocked && body.width >= 300
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 4
+            ToolButton { text: qsTr("Chats"); onClicked: dashboard.shell.openChats() }
+            ToolButton { text: qsTr("Routines"); onClicked: dashboard.shell.openDashboardLibrary("routines") }
+            ToolButton { text: qsTr("Skills"); onClicked: dashboard.shell.openSkills() }
+            ToolButton { text: qsTr("Meetings"); onClicked: dashboard.shell.openMeetings() }
+        }
+        RowLayout {
+            visible: !dashboard.shell.privateWindow && routineScheduler.pendingCount > 0
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                wrapMode: Text.Wrap
+                font.weight: Font.DemiBold
+                text: qsTr("Agent suggestions (%1)").arg(routineScheduler.pendingCount)
+            }
+            Button {
+                objectName: "reviewAgentMatches"
+                text: qsTr("Review")
+                onClicked: dashboard.shell.reviewAgentMatches()
+            }
+        }
+        CalendarReminder {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            shell: dashboard.shell
+        }
+        MeetingPanel {
+            Layout.fillWidth: true
+            recorder: dashboard.recorder
+            onShowMeeting: id => dashboard.shell.openDashboardMeeting(id)
+            onSetupRequested: dashboard.shell.setupRecording()
+        }
+        FollowUpPanel {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            shell: dashboard.shell
+            recorder: dashboard.recorder
+        }
+        ActivityPanel {
+            shell: dashboard.shell
+            agent: dashboard.agent
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: body.width < 610 ? 1 : 2
+            columnSpacing: 14
+            rowSpacing: 14
+            Section {
+                heading: qsTr("Meeting notes")
+                kind: "meetings"
+                rows: dashboard.recentMeetings
+                emptyText: qsTr("Record or import a meeting to see its notes here.")
+                onBrowse: dashboard.shell.openMeetings()
+                onSelected: entry => dashboard.shell.openDashboardMeeting(entry.id)
+            }
+            Section {
+                heading: qsTr("Saved reports")
+                kind: "reports"
+                rows: dashboard.reports
+                emptyText: qsTr("Save a comparison or research reply from chat to revisit it here.")
+                onBrowse: dashboard.shell.openDashboardLibrary("reports")
+                onSelected: entry => dashboard.shell.openDashboardLibrary("reports", entry)
+            }
+            Section {
+                heading: qsTr("Continue chatting")
+                kind: "chats"
+                rows: dashboard.recentChats
+                emptyText: qsTr("Pin a chat to keep it at the top of this list.")
+                onBrowse: dashboard.shell.openChats()
+                onSelected: entry => dashboard.shell.resumeChat(entry.id)
+            }
+            Section {
+                heading: qsTr("Continue browsing")
+                kind: "history"
+                rows: dashboard.recentPages
+                emptyText: qsTr("Recent pages will appear here as you browse.")
+                onBrowse: dashboard.shell.openDashboardLibrary("history")
+                onSelected: entry => dashboard.shell.navigate(entry.url)
+            }
+        }
+    }
+}

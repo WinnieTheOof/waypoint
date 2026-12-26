@@ -16,6 +16,10 @@ void TabLifecycle::setIdleTimeoutMinutes(int minutes) {
     if (m_idleTimeoutMinutes == clamped)
         return;
     m_idleTimeoutMinutes = clamped;
+    if (clamped == 0) {
+        for (auto &tab : m_tabs)
+            tab.state = QStringLiteral("active");
+    }
     emit changed();
 }
 
@@ -104,6 +108,7 @@ QVariantList TabLifecycle::evaluateTabs(const QVariantList &tabs, qint64 nowMs) 
         const bool split = map.value(QStringLiteral("split")).toBool();
         const bool pinned = map.value(QStringLiteral("pinned")).toBool();
         const bool audible = map.value(QStringLiteral("audible")).toBool();
+        const bool capturingMedia = map.value(QStringLiteral("capturingMedia")).toBool();
         const bool worker = map.value(QStringLiteral("worker")).toBool();
         const bool initialized = map.value(QStringLiteral("initialized"), true).toBool();
 
@@ -111,8 +116,8 @@ QVariantList TabLifecycle::evaluateTabs(const QVariantList &tabs, qint64 nowMs) 
         if (it == m_tabs.end())
             it = m_tabs.insert(tabId, TabRecord{now, QStringLiteral("active")});
 
-        if (active || split || pinned || audible || worker || !initialized) {
-            if (active || split || audible)
+        if (active || split || pinned || audible || capturingMedia || worker || !initialized) {
+            if (active || split || audible || capturingMedia)
                 it.value().lastActiveMs = now;
             if (it.value().state != QStringLiteral("active")) {
                 it.value().state = QStringLiteral("active");

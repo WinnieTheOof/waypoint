@@ -7,14 +7,74 @@ ColumnLayout {
     required property var shell
     property bool dictation: false
     property string selectedId: ""
-    readonly property var record: meetings.entries.find(entry => entry.id === selectedId)
+    readonly property bool upcoming: meetingTabs.currentIndex === 2
+    readonly property var listedMeetings: {
+        if (upcoming)
+            return []
+        const source = meetingTabs.currentIndex === 1 ? meetings.entries
+            : meetings.entries.filter(entry => entry.state === "transcribed" && !entry.dictation)
+        const query = meetingSearch.text.trim().toLowerCase()
+        return query ? source.filter(entry => meetings.transcriptMatches.includes(entry.id) ||
+            [entry.title, entry.summary, ...(entry.keyPoints || [])].some(value =>
+                String(value || "").toLowerCase().includes(query))) : source
+    }
+    readonly property var record: listedMeetings.find(entry => entry.id === selectedId)
+    readonly property bool macOS: Qt.platform.os === "osx"
     readonly property bool idle: meetings.state === "idle"
     readonly property string transcriptText: record?.state === "transcribed" ? meetings.transcript(record.id) : ""
 
     spacing: 9
 
-    function openRecorder(voiceOnly) {
+    onVisibleChanged: {
+        if (!visible && upcoming)
+            meetingTabs.currentIndex = 0
+        meetings.searchTranscripts(visible ? meetingSearch.text : "")
+    }
+
+    function selectPassage(id, phrase) {
+        if (!phrase || record?.id !== id)
+            return
+        const start = transcriptText.toLowerCase().indexOf(phrase.toLowerCase())
+        if (start < 0)
+            return
+        detailMode.currentIndex = 0
+        Qt.callLater(() => {
+            if (pane.record?.id !== id || detailMode.currentIndex !== 0)
+                return
+            detail.select(start, start + phrase.length)
+            const y = detail.positionToRectangle(start).y
+            const viewport = detailScroll.contentItem
+            viewport.contentY = Math.max(0, Math.min(y - viewport.height / 3, viewport.contentHeight - viewport.height))
+        })
+    }
+
+    function showEntry(id, phrase = "") {
+        const entry = meetings.entries.find(item => item.id === id)
+        if (!entry)
+            return
+        meetingTabs.currentIndex = entry.state === "transcribed" && !entry.dictation ? 0 : 1
+        meetingSearch.clear()
+        selectedId = id
+        detailMode.currentIndex = record?.summary ? 1 : 0
+        meetingList.positionViewAtIndex(listedMeetings.findIndex(item => item.id === id), ListView.Contain)
+        selectPassage(id, phrase)
+    }
+
+    function showCalendar() {
+        meetingTabs.currentIndex = 2
+    }
+
+    function revealEvent(id) {
+        calendarAgenda.reveal(id)
+    }
+
+    function openSpeechSettings() {
+        modelDialog.open()
+    }
+
+    function openRecorder(voiceOnly, title = "") {
         dictation = Boolean(voiceOnly)
+        titleField.text = title
         meetings.refreshDevices()
         recordDialog.open()
     }
@@ -28,16 +88,20 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
+    Flow {
         Layout.fillWidth: true
+        visible: !pane.upcoming
+        spacing: 5
         Label {
             text: qsTr("Meetings")
             font.pixelSize: 19
             font.weight: Font.DemiBold
-            Layout.fillWidth: true
+            height: recordButton.implicitHeight
+            verticalAlignment: Text.AlignVCenter
         }
         Button {
             text: qsTr("Record")
+            id: recordButton
             objectName: "recordMeeting"
             visible: !shell.privateWindow
             enabled: pane.idle
@@ -66,7 +130,8 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
-    RowLayout {
+    Flow {
+        spacing: 4
         visible: meetings.captureActive || ["importing", "transcribing", "summarizing"].includes(meetings.state)
         Layout.fillWidth: true
         Label {
@@ -93,36 +158,88 @@ ColumnLayout {
         }
     }
 
+    TabBar {
+        id: meetingTabs
+        objectName: "meetingTabs"
+        visible: !shell.privateWindow
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        onCurrentIndexChanged: if (pane.upcoming) meetingSearch.clear()
+        TabButton { text: qsTr("Meetings") }
+        TabButton { text: qsTr("Recordings") }
+        TabButton { objectName: "upcomingTab"; text: qsTr("Upcoming") }
+    }
+
+    UpcomingMeetings {
+        id: calendarAgenda
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.minimumWidth: 0
+        visible: pane.upcoming && !shell.privateWindow
+        shell: pane.shell
+        onSetupRecording: title => pane.openRecorder(false, title)
+    }
+
+    TextField {
+        id: meetingSearch
+        objectName: "meetingSearch"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        visible: !shell.privateWindow && !pane.upcoming && meetings.entries.length > 0
+        placeholderText: qsTr("Search meetings, notes and transcripts")
+        onTextChanged: if (pane.visible) meetings.searchTranscripts(text)
+        selectByMouse: true
+        Keys.onEscapePressed: clear()
+    }
+
     ListView {
         id: meetingList
+        visible: !pane.upcoming
+        objectName: "meetingList"
         Layout.fillWidth: true
         Layout.fillHeight: !pane.record
         Layout.preferredHeight: pane.record ? 119 : 220
         clip: true
-        model: meetings.entries
+        model: pane.listedMeetings
         delegate: ItemDelegate {
             required property var modelData
+            objectName: "meetingResult-" + modelData.id
             width: meetingList.width
             highlighted: modelData.id === pane.selectedId
             text: qsTr("%1 · %2").arg(modelData.title).arg(pane.meetingState(modelData.state))
-            onClicked: pane.selectedId = modelData.id
+            onClicked: {
+                pane.selectedId = modelData.id
+                detailMode.currentIndex = 0
+                pane.selectPassage(modelData.id, meetingSearch.text.trim())
+            }
         }
         Label {
             anchors.centerIn: parent
             visible: meetingList.count === 0 && !shell.privateWindow
-            text: qsTr("Record a meeting or import existing audio.")
+            width: parent.width
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            text: !meetingSearch.text && meetingTabs.currentIndex === 0
+                ? qsTr("Transcribed meetings appear here. Open Recordings to play or transcribe saved audio.")
+                : meetings.searchingTranscripts ? qsTr("Searching transcripts…")
+                : meetings.entries.length ? qsTr("No matching meetings.") : qsTr("Record a meeting or import existing audio.")
         }
     }
 
     Connections {
         target: meetings
         function onChanged() {
+            if (meetings.captureActive || meetings.state === "importing")
+                meetingTabs.currentIndex = 1
+            if (meetings.captureActive || meetings.state === "importing" || !meetings.entries.length)
+                meetingSearch.clear()
             if (meetings.activeId && (!pane.selectedId || meetings.captureActive || meetings.state === "importing"))
                 pane.selectedId = meetings.activeId
         }
     }
 
-    RowLayout {
+    Flow {
+        spacing: 4
         visible: Boolean(pane.record)
         Layout.fillWidth: true
         Button {
@@ -146,7 +263,7 @@ ColumnLayout {
             visible: Boolean(pane.transcriptText)
             text: qsTr("Make notes")
             enabled: pane.idle
-            onClicked: meetings.summarize(pane.selectedId)
+            onClicked: if (shell.requireProvider()) meetings.summarize(pane.selectedId)
         }
         Button {
             visible: Boolean(pane.transcriptText)
@@ -172,14 +289,18 @@ ColumnLayout {
         TabButton { text: qsTr("Notes"); enabled: Boolean(pane.record?.summary) }
     }
     ScrollView {
+        id: detailScroll
         visible: Boolean(pane.record)
         Layout.fillWidth: true
         Layout.fillHeight: true
         contentWidth: availableWidth
         clip: true
         TextArea {
+            id: detail
+            objectName: "meetingDetailText"
             readOnly: true
             selectByMouse: true
+            persistentSelection: true
             textFormat: TextEdit.PlainText
             wrapMode: TextEdit.Wrap
             text: detailMode.currentIndex === 1 && pane.record?.summary ? pane.record.summary : pane.transcriptText
@@ -229,6 +350,7 @@ ColumnLayout {
 
         Dialog {
             id: recordDialog
+            background: Rectangle { radius: 24; color: pane.shell.surface }
             parent: Overlay.overlay
             anchors.centerIn: parent
             width: Math.min(440, shell.width - 30)
@@ -239,42 +361,59 @@ ColumnLayout {
                 width: parent.width
                 TextField {
                     id: titleField
+                    objectName: "recordingTitle"
                     visible: !pane.dictation
                     Layout.fillWidth: true
                     placeholderText: qsTr("Meeting title")
                     maximumLength: 160
                 }
-                Label { text: qsTr("Microphone") }
+                Label { visible: !pane.macOS; text: qsTr("Microphone") }
                 ComboBox {
                     id: mic
+                    visible: !pane.macOS
                     Layout.fillWidth: true
                     model: [{ name: "", description: qsTr("No microphone") }].concat(meetings.devices.filter(device => !device.monitor))
                     textRole: "description"
                     valueRole: "name"
                 }
-                Label { visible: !pane.dictation; text: qsTr("Desktop audio output") }
+                Label { visible: !pane.dictation && !pane.macOS; text: qsTr("Desktop audio output") }
                 ComboBox {
                     id: monitor
-                    visible: !pane.dictation
+                    visible: !pane.dictation && !pane.macOS
                     Layout.fillWidth: true
                     model: [{ name: "", description: qsTr("No desktop audio") }].concat(meetings.devices.filter(device => device.monitor))
                     textRole: "description"
                     valueRole: "name"
                 }
                 Label {
+                    visible: pane.macOS
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: pane.dictation ? qsTr("Uses the default microphone in macOS Sound settings.")
+                        : qsTr("Uses the default microphone in macOS Sound settings. System audio capture is unavailable.")
+                }
+                Label {
+                    visible: !pane.macOS || pane.dictation
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: pane.dictation ? qsTr("After you stop, the local transcript goes into the companion draft.")
                         : qsTr("The selected desktop output can include audio from other apps. Recording starts when you choose Start recording.")
                 }
+                Label {
+                    visible: !pane.dictation && meetings.autoTranscribe && Boolean(meetings.modelPath)
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Saving starts local transcription. You can turn this off in Speech settings.")
+                }
                 Button {
                     text: qsTr("Start recording")
-                    enabled: Boolean(mic.currentValue || (!pane.dictation && monitor.currentValue)) && pane.idle
+                    enabled: (pane.macOS || Boolean(mic.currentValue || (!pane.dictation && monitor.currentValue))) && pane.idle
                     onClicked: {
                         if (pane.dictation)
-                            meetings.startDictation(mic.currentValue)
+                            meetings.startDictation(pane.macOS ? "default" : mic.currentValue)
                         else
-                            meetings.start(titleField.text, mic.currentValue, monitor.currentValue)
+                            meetings.start(titleField.text, pane.macOS ? "default" : mic.currentValue,
+                                           pane.macOS ? "" : monitor.currentValue)
                         recordDialog.close()
                     }
                 }
@@ -335,8 +474,14 @@ ColumnLayout {
             modal: true
             title: qsTr("Speech settings")
             standardButtons: Dialog.Save | Dialog.Cancel
-            onOpened: modelField.text = meetings.modelPath
-            onAccepted: meetings.modelPath = modelField.text
+            onOpened: {
+                modelField.text = meetings.modelPath
+                automatic.checked = meetings.autoTranscribe
+            }
+            onAccepted: {
+                meetings.modelPath = modelField.text
+                meetings.autoTranscribe = automatic.checked
+            }
             ColumnLayout {
                 width: parent.width
                 Label {
@@ -349,6 +494,16 @@ ColumnLayout {
                     Layout.fillWidth: true
                     placeholderText: qsTr("Model file path")
                     selectByMouse: true
+                }
+                CheckBox {
+                    id: automatic
+                    objectName: "autoTranscribeMeetings"
+                    text: qsTr("Transcribe new recordings automatically")
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("After saving, Waypoint uses the local model to transcribe audio. It extracts short points and suggested tasks on this device.")
                 }
             }
         }

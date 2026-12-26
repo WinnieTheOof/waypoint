@@ -10,18 +10,18 @@ Dialog {
     property string notice: ""
     anchors.centerIn: parent
     width: Math.min(580, shell.width - 30)
-    title: requestMode ? qsTr("Revise with Codex") : qsTr("Edit plan")
+    title: requestMode ? qsTr("Revise plan with AI") : qsTr("Edit plan")
     modal: true
     onClosed: {
         run = null
         roster.clear()
     }
 
-    function showFor(plan, askCodex) {
+    function showFor(plan, askCompanion) {
         if (plan?.phase !== "approval")
             return
         run = plan
-        requestMode = askCodex
+        requestMode = askCompanion
         notice = ""
         revision.clear()
         overview.text = plan.summary

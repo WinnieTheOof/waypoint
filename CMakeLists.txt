@@ -9,27 +9,52 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 6.9 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Sql Test WebEngineQuick)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Sql Test WebEngineQuick)
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 17)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+else()
+  find_package(Qt6 6.9 REQUIRED COMPONENTS DBus)
+endif()
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB waypoint_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM waypoint_sources ${CMAKE_SOURCE_DIR}/src/main.cpp ${CMAKE_SOURCE_DIR}/src/native_host.cpp)
+if(APPLE)
+  list(REMOVE_ITEM waypoint_sources ${CMAKE_SOURCE_DIR}/src/portalfilepicker.cpp ${CMAKE_SOURCE_DIR}/src/portalfilepicker.h)
+  list(APPEND waypoint_sources src/mac/filepicker.mm src/mac/microphone.mm)
+endif()
 add_library(waypoint_core STATIC ${waypoint_sources})
 target_include_directories(waypoint_core PUBLIC src)
 target_link_libraries(waypoint_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Sql Qt6::WebEngineQuick)
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::WebEngineQuick)
 target_compile_options(waypoint_core PUBLIC -Wall -Wextra)
 
 add_executable(waypoint src/main.cpp src/resources.qrc)
 target_link_libraries(waypoint PRIVATE waypoint_core)
-add_executable(waypoint-native src/native_host.cpp)
-target_link_libraries(waypoint-native PRIVATE waypoint_core)
+if(APPLE)
+  target_compile_options(waypoint_core PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+  target_link_libraries(waypoint_core PRIVATE "-framework AppKit" "-framework AVFoundation" "-framework Foundation" "-framework UniformTypeIdentifiers")
+  target_sources(waypoint PRIVATE share/macos/Waypoint.icns)
+  set_source_files_properties(share/macos/Waypoint.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_target_properties(waypoint PROPERTIES MACOSX_BUNDLE TRUE OUTPUT_NAME Waypoint INSTALL_RPATH "@executable_path/../Frameworks"
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/share/macos/Info.plist.in")
+else()
+  target_link_libraries(waypoint_core PUBLIC Qt6::DBus)
+  add_executable(waypoint-native src/native_host.cpp)
+  target_link_libraries(waypoint-native PRIVATE waypoint_core)
+endif()
 
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
 add_executable(waypoint_tests tests/waypoint_tests.cpp src/resources.qrc)
 target_link_libraries(waypoint_tests PRIVATE waypoint_core Qt6::Test)
+# GCC runs out of memory optimizing the large window fixture on 2 GB builders.
+# Keep the browser and the shared core at their normal release settings.
+set_property(SOURCE tests/waypoint_tests.cpp APPEND PROPERTY COMPILE_OPTIONS
+  "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<CONFIG:Release>>:-O0>")
 add_test(NAME waypoint_tests COMMAND waypoint_tests)
 set_tests_properties(waypoint_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
@@ -78,7 +103,7 @@ target_link_libraries(extensions_tests PRIVATE waypoint_core Qt6::Test)
 add_test(NAME extensions_tests COMMAND extensions_tests)
 set_tests_properties(extensions_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 find_program(DBUS_RUN_SESSION dbus-run-session)
-if(DBUS_RUN_SESSION)
+if(NOT APPLE AND DBUS_RUN_SESSION)
   add_executable(waypoint_portal_tests tests/portal_tests.cpp)
   target_link_libraries(waypoint_portal_tests PRIVATE waypoint_core Qt6::Test)
   add_test(NAME waypoint_portal_test
@@ -86,10 +111,25 @@ if(DBUS_RUN_SESSION)
   set_tests_properties(waypoint_portal_test PROPERTIES TIMEOUT 25)
 endif()
 
-# `cmake --install build --prefix ~/.local` puts the app in the launcher
-# before it is packaged; a package installs the same files under /usr.
-include(GNUInstallDirs)
-install(TARGETS waypoint RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES share/waypoint.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES share/waypoint.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/waypoint)
+if(APPLE)
+  install(TARGETS waypoint BUNDLE DESTINATION .)
+else()
+  # `cmake --install build --prefix ~/.local` puts the app in the launcher
+  # before it is packaged; a package installs the same files under /usr.
+  include(GNUInstallDirs)
+  install(TARGETS waypoint RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES share/waypoint.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES share/waypoint.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+  install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/waypoint)
+endif()
+
+add_executable(team_memory_tests tests/team_memory_tests.cpp src/teammemory.cpp)
+target_include_directories(team_memory_tests PRIVATE src)
+target_link_libraries(team_memory_tests PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME team_memory_tests COMMAND team_memory_tests)
+
+find_program(PYTHON3_EXECUTABLE python3)
+if(PYTHON3_EXECUTABLE)
+  add_test(NAME team_memory_contract_tests
+    COMMAND ${PYTHON3_EXECUTABLE} -B -m unittest discover -s ${CMAKE_SOURCE_DIR}/tests -p team_memory_contract_tests.py -v)
+endif()

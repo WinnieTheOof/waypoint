@@ -9,6 +9,18 @@ Rectangle {
     color: shell.surface
     border.color: shell.edge
 
+    property bool dashboardExpanded: false
+    property alias draftText: prompt.text
+    function focusDraft() {
+        prompt.forceActiveFocus()
+        prompt.cursorPosition = prompt.length
+    }
+    readonly property bool captureActive: !shell.privateWindow && meetings.captureActive
+    onCaptureActiveChanged: {
+        if (captureActive)
+            dashboardExpanded = true
+    }
+
     property string phase: "idle"
     property int generation: 0
     property int taskTab: -1
@@ -23,19 +35,54 @@ Rectangle {
     property string requestMode: "auto"
     property var runPermissions: ({})
     property var approvedSites: []
+    readonly property bool operating: running && mode === "operate"
+    readonly property bool automaticSteps: operating && Object.keys(runPermissions)
+        .some(key => key !== "worker_link" && runPermissions[key] === "allow")
     property string status: ""
     property string workflowMode: ""
     property string suggestedUrl: ""
     property string suggestedFind: ""
     property string resultText: ""
     property var trace: []
+    property bool traceHasReply: false
+    onTraceChanged: traceHasReply = false
     property var attachedPages: []
+    readonly property bool hasWorkspaceContext: attachedPages.some(entry => entry.tabId === "workspace:context")
     property var sourceTabs: []
     property string sourceMessage: ""
     property bool mentionFeedback: false
     property int sourceGeneration: 0
     property int sourceTab: -1
     property var conversation: []
+    property bool expandedReplies: false
+    readonly property bool hasLongReplies: conversation.some(turn => turn.role === "assistant" && turn.text.length > 1800)
+    readonly property var displayedTurns: conversation.map(turn =>
+        (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n"
+            + (turn.role === "assistant" && !expandedReplies ? shortReply(turn.text) : turn.text))
+
+    // Use verbatim excerpts and retain links from the omitted middle. The
+    // conversation, clipboard, saved reports and requests still use full text.
+    function shortReply(text) {
+        if (text.length <= 1800)
+            return text
+        let start = text.lastIndexOf("\n", 480)
+        if (start < 220)
+            start = Math.max(360, text.lastIndexOf(" ", 480))
+        let end = text.indexOf("\n", text.length - 680)
+        if (end < 0 || end > text.length - 380)
+            end = text.length - 600
+        const head = text.slice(0, start).trim()
+        const tail = text.slice(end).trim()
+        const links = (text.match(/https?:\/\/[^\s<>\x22\x27]+/gi) || [])
+            .filter(link => !head.includes(link) && !tail.includes(link))
+        return [head, "…", tail].concat(Array.from(new Set(links))).join("\n\n")
+    }
+
+    function saveReadingPosition() {
+        if (shell.privateWindow || !chatId || running || !hasLongReplies || followups.length)
+            return
+        chatHistory.saveReadingPosition(chatId, expandedReplies, transcriptScroll.fraction(), conversation.length)
+    }
     property bool earlierTableExpanded: false
     readonly property var replyTable: conversation[conversation.length - 1]?.table || {}
     readonly property bool latestTurnHasTable: Boolean(replyTable?.rows?.length)
@@ -59,6 +106,8 @@ Rectangle {
     property var heldFollowups: ({})
     property bool sendingFollowups: false
     property var nextAction: null
+    readonly property string pendingOrigin: nextAction?.address ? workspace.browserOrigin(nextAction.address) : ""
+    readonly property bool approvingSite: Boolean(pendingOrigin) && !approvedSites.includes(pendingOrigin)
     property var snapshot: null
     property int modelPrefsRevision: 0
     property int companionExtrasRevision: 0
@@ -261,8 +310,7 @@ Rectangle {
         return "Codex"
     }
 
-    function activeModelOptions() {
-        const provider = activeProviderId()
+    function activeModelOptions(provider = activeProviderId()) {
         const opts = typeof modelPrefs !== "undefined" && modelPrefs
             ? modelPrefs.effectiveOptionsForProvider(chatId, provider) : ({})
         return Object.assign({ provider }, opts)
@@ -291,6 +339,8 @@ Rectangle {
     }
 
     function openModelPicker(preferChatScope = true) {
+        if (!shell.requireProvider())
+            return
         if (typeof modelPrefs !== "undefined" && modelPrefs && typeof codexCatalog !== "undefined" && codexCatalog)
             modelPickerDialog.showFor(chatId, preferChatScope)
     }
@@ -322,6 +372,8 @@ Rectangle {
             return true
         if (saveCurrent && draftTimer.running)
             persistDraft()
+        if (saveCurrent)
+            saveReadingPosition()
         draftTimer.stop()
         if (!shell.privateWindow && !chatHistory.select(id))
             return false
@@ -337,6 +389,8 @@ Rectangle {
         chatId = id
         chatTitle = entry.title || ""
         conversation = entry.turns || []
+        expandedReplies = Boolean(entry.expandedReplies)
+        transcriptScroll.restore(!run && !followups.length ? entry.readingFraction ?? 1 : 1)
         earlierTableExpanded = false
         phase = run ? "delegated" : "idle"
         mode = run ? "delegate" : "operate"
@@ -372,6 +426,9 @@ Rectangle {
     }
 
     function clearActiveChatAfterReset() {
+        generation++
+        settle.stop()
+        responseDeadline.stop()
         draftTimer.stop()
         heldFollowups = {}
         followups = []
@@ -379,8 +436,11 @@ Rectangle {
         chatId = ""
         chatTitle = ""
         conversation = []
+        expandedReplies = false
+        transcriptScroll.restore(1)
         earlierTableExpanded = false
         phase = "idle"
+        backend.stop()
         goal = ""
         resultText = ""
         status = ""
@@ -431,35 +491,10 @@ Rectangle {
     }
 
     function openComparisonTabs(urls) {
-        if (!urls || !urls.length)
-            return 0
-        const unique = []
-        const seen = {}
-        for (let i = 0; i < urls.length; i++) {
-            const raw = String(urls[i] || "").trim()
-            if (!raw || seen[raw] || !workspace.isWebUrl(raw))
-                continue
-            seen[raw] = true
-            unique.push(raw)
-        }
-        if (!unique.length)
-            return 0
-        const owner = shell.chatLayout !== "side" ? chatId : ""
-        let opened = 0
-        for (let i = 0; i < unique.length; i++) {
-            const id = shell.openTab(unique[i], i === 0, null, "", false, false, null, owner)
-            if (id < 0)
-                break
-            opened++
-        }
-        if (opened > 0) {
-            status = opened === unique.length
-                ? qsTr("Opened %n tab(s).", "", opened)
-                : qsTr("Opened %1 of %2 tabs (tab limit reached).").arg(opened).arg(unique.length)
-        } else {
-            status = qsTr("Could not open comparison tabs (tab limit reached).")
-        }
-        return opened
+        const result = shell.openComparisonTabs(urls, shell.chatLayout !== "side" ? chatId : "")
+        if (result.message)
+            status = result.message
+        return result.opened
     }
 
     function previousTurns() {
@@ -638,15 +673,34 @@ Rectangle {
         prompt.forceActiveFocus()
     }
 
+    function clearWorkspaceContext(stale = false) {
+        if (!hasWorkspaceContext)
+            return
+        attachedPages = attachedPages.filter(entry => entry.tabId !== "workspace:context")
+        if (stale)
+            status = qsTr("Workspace changed. Review the context again to attach it.")
+    }
+
+    function attachWorkspaceContext(text) {
+        if (shell.privateWindow || !text)
+            return
+        if (attachTextSource("workspace:context", qsTr("Workspace context"), text))
+            status = qsTr("Workspace context attached.")
+    }
+
     function attachMeeting(id, title, text) {
-        const key = "meeting:" + id
+        if (attachTextSource("meeting:" + id, title, text))
+            status = text.length > 12000 ? qsTr("Attached the first part of the transcript.") : qsTr("Transcript attached.")
+    }
+
+    function attachTextSource(key, title, text) {
         const others = attachedPages.filter(entry => entry.tabId !== key)
         if (others.length >= 4) {
             status = qsTr("Remove a source before attaching another.")
-            return
+            return false
         }
         attachedPages = [...others, { tabId: key, title, page: "", text: text.slice(0, 12000) }]
-        status = text.length > 12000 ? qsTr("Attached the first part of the transcript.") : qsTr("Transcript attached.")
+        return true
     }
 
     function attachDocuments(urls) {
@@ -696,23 +750,33 @@ Rectangle {
     }
 
     function draftRequest(selectedMode) {
+        // Explicit Operate targets the active tab. Other modes receive only
+        // the pages selected at send or queue time, including their URLs.
+        const operate = selectedMode === "operate"
+        const pages = includePage.checked && !operate ? shell.visiblePageContext() : []
+        const active = operate && shell.page ? {
+            id: shell.activeTabId, url: String(shell.page.url), revision: shell.page.revision
+        } : pages[0]
         return {
             text: prompt.text.trim(),
             mode: selectedMode,
             browserPermissions: shell.browserPermissions,
-            tabId: shell.page ? shell.activeTabId : -1,
-            pageUrl: shell.page ? String(shell.page.url) : "",
-            revision: shell.page?.revision ?? -1,
+            tabId: active?.id ?? -1,
+            pageUrl: active?.url || "",
+            revision: active?.revision ?? -1,
             includePage: includePage.checked,
-            visiblePages: includePage.checked && selectedMode !== "operate" ? shell.visiblePageContext() : [],
+            visiblePages: pages,
             instructions: workspace.instructions,
-            useMemory: !shell.privateWindow && memoryAvailable && includeMemory.checked,
+            useMemory: !shell.privateWindow && !hasWorkspaceContext && memoryAvailable && includeMemory.checked,
             memoryOwner: workspace.selectedCompanion,
-            sources: attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text }))
+            sources: attachedPages.map(entry => ({ name: entry.title, page: entry.page, text: entry.text,
+                                                   workspaceContext: entry.tabId === "workspace:context" }))
         }
     }
 
     function start(selectedMode) {
+        if (!shell.requireProvider())
+            return
         const request = draftRequest(selectedMode)
         if (!request.text || !ready || !sourcesReady)
             return
@@ -789,6 +853,16 @@ Rectangle {
     function startFollowing() {
         if (!ready || !followups.length)
             return
+        if (!shell.requireProvider()) {
+            sendingFollowups = false
+            return
+        }
+        if (!shell.privateWindow && chatId && conversation.length > 0
+                && (chatHistory.chat(chatId).provider || "codex") !== activeProviderId()) {
+            sendingFollowups = false
+            status = qsTr("The provider changed. Move the queued message to the draft to review it before sending.")
+            return
+        }
         const request = followups[0]
         if (request.reviewPage) {
             sendingFollowups = false
@@ -819,9 +893,11 @@ Rectangle {
         prompt.text = request.text
         workflowMode = request.mode
         includePage.checked = request.includePage
-        includeMemory.checked = Boolean(request.useMemory)
+        if (!request.sources.some(entry => entry.workspaceContext))
+            includeMemory.checked = Boolean(request.useMemory)
         attachedPages = request.sources.map((entry, position) => ({
-            tabId: "queued:" + position, title: entry.name, page: entry.page, text: entry.text
+            tabId: entry.workspaceContext ? "workspace:context" : "queued:" + position,
+            title: entry.name, page: entry.page, text: entry.text
         }))
         prompt.forceActiveFocus()
     }
@@ -834,8 +910,8 @@ Rectangle {
         runProvider = activeProviderId()
         runPermissions = request.browserPermissions || workspace.defaultBrowserPermissions()
         approvedSites = workspace.requestedSites(request.text)
-        if ((request.mode === "operate" || request.includePage) && workspace.isWebUrl(request.pageUrl))
-            approvedSites = [...approvedSites, request.pageUrl]
+        if (request.mode === "operate" || request.includePage)
+            rememberSite(request.pageUrl)
         goal = request.text
         lastFailedGoal = ""
         lastFailedMode = ""
@@ -843,7 +919,9 @@ Rectangle {
         runUsesMemory = Boolean(request.useMemory) && !shell.privateWindow
         runMemoryOwner = request.memoryOwner || ""
         runMemory = runUsesMemory ? workspace.memoryContext(runMemoryOwner) : ""
-        runSources = request.sources
+        runSources = request.sources.map(entry => ({ name: entry.name, page: entry.page, text: entry.text }))
+        if (request.sources.some(entry => entry.workspaceContext))
+            clearWorkspaceContext()
         if (!shell.privateWindow && typeof companionExtras !== "undefined" && companionExtras && runMemoryOwner) {
             const filesText = companionExtras.filesContext(runMemoryOwner)
             if (filesText)
@@ -891,7 +969,7 @@ Rectangle {
         phase = "delegated"
         run.requestedMode = requestMode
         run.browserPermissions = runPermissions
-        run.modelOptions = activeModelOptions()
+        run.modelOptions = activeModelOptions(runProvider)
         if (proposed) {
             run.setContext(goal, runInstructions, previousTurns(), runSources, runUsesMemory, runMemoryOwner)
             run.presentPlan(proposed.summary, proposed.assignments)
@@ -901,7 +979,7 @@ Rectangle {
     }
 
     function reviewSavedPlan(id) {
-        if (!canSwitchChat || shell.privateWindow || !sourcesReady)
+        if (!canSwitchChat || shell.privateWindow || !sourcesReady || !shell.requireProvider())
             return false
         const plan = workspace.savedDelegations.find(entry => entry.planId === id)
         if (!plan || delegations.forChat(plan.chatId) || !openChat(plan.chatId))
@@ -932,13 +1010,36 @@ Rectangle {
         return shell.canUseTab(entry.id) && page && page.revision === entry.revision && String(page.url) === entry.url
     }
 
-    function setTaskPermissions(permissions) {
+    function rememberSite(address) {
+        const origin = workspace.browserOrigin(address)
+        if (origin && !approvedSites.includes(origin))
+            approvedSites = [...approvedSites, origin]
+    }
+
+    function stepDecision(step, permissions) {
+        const decision = workspace.browserActionDecision(permissions, step.action, snapshot?.controls || [])
+        if (decision !== "allow")
+            return decision
+        if (step.requiresReview || (step.address && !approvedSites.includes(workspace.browserOrigin(step.address))))
+            return "ask"
+        return "allow"
+    }
+
+    function setTaskPermissions(permissions, resumeSafe = false) {
         if (!running)
             return false
         if (phase === "delegated" && browserTeam)
             browserTeam.updateBrowserPermissions(permissions)
-        else
+        else {
             runPermissions = permissions
+            if (phase === "approval" && nextAction && !nextAction.mcp && !nextAction.siteReview) {
+                const decision = stepDecision(nextAction, runPermissions)
+                if (decision === "block")
+                    stopWith(qsTr("Browser permissions block this step. %1").arg(nextAction.description))
+                else if (resumeSafe && decision === "allow")
+                    performApprovedStep(true)
+            }
+        }
         return true
     }
 
@@ -1041,7 +1142,20 @@ Rectangle {
         page.runJavaScript(workspace.pageScript({ kind: "highlight", target: action.target, value: description || "" }, snapshot.id), 1, function() {})
     }
 
+    function takeOver() {
+        if (!operating)
+            return
+        const tab = taskTab
+        stopTask(true)
+        if (tab >= 0 && shell.canUseTab(tab))
+            shell.chooseTab(tab)
+    }
+
     function cancel() {
+        stopTask(false)
+    }
+
+    function stopTask(handoff) {
         sendingFollowups = false
         if (!running)
             return
@@ -1053,17 +1167,21 @@ Rectangle {
         generation++
         settle.stop()
         responseDeadline.stop()
+        if (phase === "approval" && nextAction)
+            trace = [...trace, qsTr("Not run · %1").arg(nextAction.description)]
         nextAction = null
         pendingUserPrompt = null
         pendingAgentMcpCall = null
         phase = "idle"
+        operateUserReplyField.clear()
         backend.stop()
         researchGroup.stop()
-        status = qsTr("Task stopped.")
+        status = handoff ? qsTr("You took over the tab. Automatic steps stopped.") : qsTr("Task stopped.")
         recordRun("stopped", status)
     }
 
     function stopWith(message, journal = true) {
+        backend.endOperateSession()
         clearTargetHighlight()
         settle.stop()
         responseDeadline.stop()
@@ -1110,6 +1228,18 @@ Rectangle {
             stopWith(page.failure)
             return
         }
+        // A redirect or a manual page change can leave an approved origin.
+        // Pause before reading the destination or sharing its contents.
+        const origin = workspace.browserOrigin(page.url)
+        if (!approvedSites.includes(origin)) {
+            pageRevision = page.revision
+            snapshot = null
+            nextAction = { siteReview: true, address: origin,
+                description: qsTr("Allow this task to inspect and use %1?").arg(origin) }
+            phase = "approval"
+            status = qsTr("Review the new site before continuing.")
+            return
+        }
         const ticket = generation
         const revision = page.revision
         responseDeadline.restart()
@@ -1127,8 +1257,15 @@ Rectangle {
         })
     }
 
+    Binding {
+        target: backend
+        property: "allowCodexSessionConfig"
+        value: !pane.shell.privateWindow && typeof agentProviders !== "undefined"
+            && Boolean(agentProviders?.allowCodexSessionConfig)
+    }
+
     function askModel(data) {
-        const modelOpts = activeModelOptions()
+        const modelOpts = activeModelOptions(runProvider)
         if (mode === "research") {
             phase = "research"
             snapshot = data
@@ -1150,6 +1287,7 @@ Rectangle {
             effort: modelOpts.effort || "",
             browser_role: automatic ? "auto" : "",
             operate_tab: mode === "operate",
+            operate_session: mode === "operate" && !shell.privateWindow ? String(generation) : "",
             result_table: true,
             browser_state: data && mode === "operate" ? {
                 page: data.url, text: data.text, controls: data.controls,
@@ -1202,7 +1340,7 @@ Rectangle {
             }
             break
         default:
-            stopWith(qsTr("Codex did not choose a workflow. Try again or select a mode."))
+            stopWith(qsTr("The companion could not choose a workflow. Try again or select a mode."))
         }
         return true
     }
@@ -1309,14 +1447,15 @@ Rectangle {
             stopWith(qsTr("The companion proposed an action it could not verify."))
             return
         }
-        const decision = workspace.browserActionDecision(runPermissions, action, snapshot?.controls || [])
+        const step = { action, description, address }
+        const decision = stepDecision(step, runPermissions)
         if (decision === "block") {
             stopWith(qsTr("Browser permissions block this step. %1").arg(description))
             return
         }
-        nextAction = { action, description, address }
+        nextAction = step
         phase = "approval"
-        if (decision === "allow" && (!address || approvedSites.some(site => workspace.sameOrigin(site, address)))) {
+        if (decision === "allow") {
             performApprovedStep(true)
         } else {
             highlightProposedStep(action, description)
@@ -1328,29 +1467,23 @@ Rectangle {
         performApprovedStep(false)
     }
 
-    function approveAndAllowSafeSteps() {
-        if (phase !== "approval" || !nextAction)
-            return
-        if (nextAction.action?.kind !== "mcp_call") {
-            const autonomous = Object.assign({}, runPermissions, {
-                worker_link: "allow",
-                navigate: "allow",
-                switch_tab: "allow",
-                scroll: "allow",
-                select: "allow",
-                type: "allow",
-                click: "allow"
-            })
-            setTaskPermissions(autonomous)
-        }
-        performApprovedStep(false)
-    }
-
     function performApprovedStep(automatic) {
         if (phase !== "approval" || !nextAction)
             return
         const step = nextAction
         nextAction = null
+        if (step.siteReview) {
+            const destination = shell.tabPage(taskTab)
+            if (automatic || !destination || !shell.canUseTab(taskTab) || destination.revision !== pageRevision
+                    || workspace.browserOrigin(destination.url) !== step.address) {
+                stopWith(qsTr("The destination tab changed before approval."))
+                return
+            }
+            rememberSite(step.address)
+            trace = [...trace, qsTr("Approved site · %1").arg(step.address)]
+            inspect()
+            return
+        }
         if (step.action.kind === "mcp_call" && step.mcp) {
             if (shell.privateWindow || typeof mcpClient === "undefined" || !mcpClient) {
                 stopWith(qsTr("MCP tools are unavailable in this window."))
@@ -1396,8 +1529,8 @@ Rectangle {
                 return
             }
             taskTab = id
-            if (!automatic && !approvedSites.some(site => workspace.sameOrigin(site, step.address)))
-                approvedSites = [...approvedSites, step.address]
+            if (!automatic)
+                rememberSite(step.address)
             stepFinished(step.description, automatic)
             return
         }
@@ -1425,7 +1558,7 @@ Rectangle {
                 return
             responseDeadline.stop()
             if (automatic && data?.reviewRequired) {
-                nextAction = step
+                nextAction = Object.assign({}, step, { requiresReview: true })
                 phase = "approval"
                 highlightProposedStep(step.action, step.description)
                 status = qsTr("Review the next step.")
@@ -1440,16 +1573,28 @@ Rectangle {
     }
 
     function stepFinished(description, automatic = false) {
-        trace = [...trace, automatic ? qsTr("Automatic · %1").arg(description) : description]
+        trace = [...trace, automatic ? qsTr("Automatic · %1").arg(description) : qsTr("Approved · %1").arg(description)]
         loadChecks = 0
         settle.restart()
     }
 
-    function complete(answer, table = {}) {
-        recordRun("finished", answer + workspace.tableText(table))
+    function operateNote(answer, table) {
+        const text = answer.trim()
+        if (text && !/^(?:ok(?:ay)?|done|finished|completed|all done|task (?:complete|completed|done))[.!\s]*$/i.test(text))
+            return text
+        const origin = snapshot?.id ? workspace.browserOrigin(snapshot.url) : ""
+        const note = origin ? qsTr("Inspected %1.").arg(origin) : qsTr("The browsing task ended.")
+        if (table?.rows?.length)
+            return note + " " + qsTr("The companion returned a table with %1 rows. Check the entries against their sources.").arg(table.rows.length)
+        return note + " " + qsTr("The companion reported no specific finding. The outcome is unverified.")
+    }
+
+    function complete(answer, table = {}, outcome = "finished") {
+        recordRun(outcome, answer + workspace.tableText(table))
         resultText = answer
         const reply = table?.rows?.length ? { role: "assistant", text: answer, table } : { role: "assistant", text: answer }
         conversation = [...conversation, { role: "user", text: goal }, reply]
+        traceHasReply = mode === "operate"
         earlierTableExpanded = false
         draftTimer.stop()
         const id = shell.privateWindow ? "" : chatHistory.appendExchange(chatId, goal, answer, prompt.text, table)
@@ -1528,7 +1673,7 @@ Rectangle {
                 return
             pane.phase = "thinking"
             pane.status = qsTr("Comparing the research reports…")
-            const modelOpts = pane.activeModelOptions()
+            const modelOpts = pane.activeModelOptions(pane.runProvider)
             backend.askWithContext({
                 question: ("Synthesize the supplied research reports for this task. "
                     + "Cite direct sources, distinguish uncertainty and note any failed searches.\n\n" + pane.goal),
@@ -1554,6 +1699,13 @@ Rectangle {
             if (pane.phase !== "thinking")
                 return
             if (!backend.succeeded) {
+                // Preserve an explicit end-of-task signal with a missing note
+                // without reporting a successful run or retrying any actions.
+                if (pane.mode === "operate" && backend.action.kind === "done") {
+                    pane.sendingFollowups = false
+                    pane.complete(pane.operateNote("", backend.resultTable), backend.resultTable, "blocked")
+                    return
+                }
                 pane.stopWith(backend.answer)
                 return
             }
@@ -1570,7 +1722,7 @@ Rectangle {
                         && taskScratchpad.itemCount(pane.chatId || "active") >= 2) {
                     finalTable = taskScratchpad.toResultTable(pane.chatId || "active", "")
                 }
-                pane.complete(backend.answer, finalTable)
+                pane.complete(pane.mode === "operate" ? pane.operateNote(backend.answer, finalTable) : backend.answer, finalTable)
                 return
             }
             if (pane.trace.length >= pane.actionLimit) {
@@ -1631,8 +1783,8 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        anchors.leftMargin: Math.max(16, (pane.width - 900) / 2)
+        anchors.margins: pane.width < 380 ? 10 : 16
+        anchors.leftMargin: Math.max(pane.width < 380 ? 10 : 16, (pane.width - 900) / 2)
         anchors.rightMargin: anchors.leftMargin
         spacing: 9
 
@@ -1654,16 +1806,50 @@ Rectangle {
                     font.bold: true
                 }
             }
-            Label {
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: workspace.selectedCompanion || qsTr("Companion")
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                font.pixelSize: 24
-                font.weight: Font.DemiBold
+                Layout.minimumWidth: 0
+                spacing: 0
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: workspace.selectedCompanion || qsTr("Companion")
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    font.pixelSize: pane.width < 380 ? 17 : 20
+                    font.weight: Font.DemiBold
+                }
+                ToolButton {
+                    objectName: "switchProviderButton"
+                    Layout.preferredHeight: 28
+                    Layout.maximumWidth: parent.width
+                    leftPadding: 0
+                    font.pixelSize: 13
+                    text: shell.setupDeferred ? qsTr("Set up AI")
+                        : qsTr("%1 ▾").arg(pane.providerShortName(pane.activeProviderId()))
+                    Accessible.name: qsTr("Switch AI provider")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    enabled: !pane.running
+                    onClicked: shell.navigate("waypoint://settings/providers")
+                }
+            }
+            ToolButton {
+                objectName: "toggleDashboard"
+                implicitWidth: pane.captureActive ? 87 : pane.width < 390 ? 32 : 97
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.name
+                visible: !shell.privateWindow
+                text: pane.captureActive ? (meetings.state === "recording" ? "● " + meetingPanel.clock : meetingPanel.status)
+                    : pane.width < 390 ? "⊞" : qsTr("Dashboard")
+                font.pixelSize: !pane.captureActive && pane.width < 390 ? 19 : 13
+                Accessible.name: pane.dashboardExpanded ? qsTr("Hide dashboard") : qsTr("Show dashboard")
+                highlighted: pane.dashboardExpanded
+                onClicked: pane.dashboardExpanded = !pane.dashboardExpanded
             }
             ToolButton {
                 objectName: "newCompanionChat"
+                implicitWidth: 32
                 text: "+"
                 Accessible.name: qsTr("New chat")
                 enabled: pane.canSwitchChat
@@ -1671,11 +1857,18 @@ Rectangle {
             }
             ToolButton {
                 objectName: "companionMenuButton"
+                implicitWidth: 32
                 text: "⋯"
                 Accessible.name: qsTr("Companion menu")
                 onClicked: companionMenu.open()
                 Menu {
                     id: companionMenu
+                    MenuItem {
+                        objectName: "floatDashboard"
+                        visible: !shell.privateWindow
+                        text: shell.floatingDashboard ? qsTr("Close floating dashboard") : qsTr("Float dashboard")
+                        onTriggered: shell.toggleFloatingDashboard()
+                    }
                     MenuItem {
                         text: qsTr("Chat history")
                         visible: !shell.privateWindow
@@ -1758,16 +1951,96 @@ Rectangle {
                     }
                 }
             }
-            ToolButton { text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
+            ToolButton { implicitWidth: 32; text: "×"; Accessible.name: qsTr("Hide companion"); onClicked: shell.toggleCompanion() }
         }
 
-        Label {
-            visible: Boolean(text)
+        CalendarReminder {
             Layout.fillWidth: true
-            text: pane.running ? pane.goal : pane.chatTitle
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            font.weight: Font.Medium
+            Layout.minimumWidth: 0
+            shell: pane.shell
+            expanded: pane.dashboardExpanded && !pane.captureActive
+        }
+        MeetingPanel {
+            id: meetingPanel
+            objectName: "compactDashboard"
+            visible: pane.dashboardExpanded && !shell.privateWindow
+            compact: true
+            recorder: meetings
+            Layout.fillWidth: true
+            onShowMeeting: id => pane.shell.openDashboardMeeting(id)
+            onSetupRequested: pane.shell.setupRecording()
+        }
+
+        RowLayout {
+            visible: meetingPanel.visible
+            Layout.fillWidth: true
+            ToolButton {
+                objectName: "compactFloatDashboard"
+                Layout.fillWidth: true
+                text: pane.shell.floatingDashboard ? qsTr("Close floating dashboard") : qsTr("Float dashboard")
+                onClicked: pane.shell.toggleFloatingDashboard()
+            }
+            ToolButton {
+                objectName: "compactAgentMatches"
+                visible: routineScheduler.pendingCount > 0
+                text: qsTr("Review (%1)").arg(routineScheduler.pendingCount)
+                Accessible.name: qsTr("Review agent suggestions (%1)").arg(routineScheduler.pendingCount)
+                onClicked: pane.shell.reviewAgentMatches()
+            }
+        }
+
+        RowLayout {
+            visible: Boolean(chatHeading.text) || expandReplies.visible
+            Layout.fillWidth: true
+            Label {
+                id: chatHeading
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: pane.running ? pane.goal : pane.chatTitle
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                font.weight: Font.Medium
+            }
+            ToolButton {
+                id: expandReplies
+                objectName: "expandChatReplies"
+                visible: pane.hasLongReplies && !pane.running
+                text: pane.expandedReplies ? qsTr("Collapse replies") : qsTr("Show full replies")
+                onClicked: {
+                    pane.expandedReplies = !pane.expandedReplies
+                    transcriptScroll.restore(pane.expandedReplies ? 0 : 1)
+                }
+            }
+        }
+
+        RowLayout {
+            objectName: "operateTaskBar"
+            visible: pane.operating
+            Layout.fillWidth: true
+            spacing: 2
+            ToolButton {
+                objectName: "operateTaskPermissions"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                highlighted: pane.automaticSteps
+                text: pane.automaticSteps ? qsTr("Auto steps on") : qsTr("Review steps")
+                Accessible.name: text + " · " + qsTr("Browser permissions")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("See the actions and sites allowed for this task.")
+                onClicked: shell.openBrowserPermissions(true)
+            }
+            ToolButton {
+                objectName: "takeOverTask"
+                text: qsTr("Take over")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Stop the task and return to its tab.")
+                onClicked: pane.takeOver()
+            }
+            ToolButton {
+                objectName: "stopOperateTask"
+                text: qsTr("Stop")
+                onClicked: pane.cancel()
+            }
         }
 
         ScrollView {
@@ -1789,6 +2062,9 @@ Rectangle {
                     id: transcript
                     objectName: "chatTranscript"
                     Layout.fillWidth: true
+                    // Material derives negative padding from a missing background.
+                    topPadding: 4
+                    bottomPadding: 4
                     readOnly: true
                     selectByMouse: true
                     persistentSelection: true
@@ -1796,8 +2072,7 @@ Rectangle {
                     textFormat: TextEdit.PlainText
                     background: null
                     text: {
-                        const turns = pane.conversation.map(turn =>
-                            (turn.role === "user" ? qsTr("You") : qsTr("Companion")) + "\n" + turn.text)
+                        const turns = pane.displayedTurns.slice()
                         if (pane.phase === "delegated" && browserTeam) {
                             if (browserTeam.phase === "approval" || browserTeam.phase === "revising") {
                                 turns.push(browserTeam.planText())
@@ -1805,7 +2080,12 @@ Rectangle {
                                 turns.push(...browserTeam.progress.map(entry => entry.name + " · " + entry.status))
                             }
                         } else {
-                            turns.push(...pane.trace.map((step, index) => (index + 1) + ". " + step))
+                            const steps = pane.trace.map((step, index) => (index + 1) + ". " + step)
+                            // Leave the finding visible below the steps when scrolled to the end.
+                            if (pane.traceHasReply && turns.length)
+                                turns.splice(turns.length - 1, 0, ...steps)
+                            else
+                                turns.push(...steps)
                             if (pane.running && pane.resultText)
                                 turns.push(pane.resultText)
                         }
@@ -1839,7 +2119,8 @@ Rectangle {
                                     required property int index
                                     required property var modelData
                                     objectName: "quickWorkflow-" + index
-                                    text: modelData.title
+                                    text: modelData.title.replace(/&/g, "&&")
+                                    width: Math.min(implicitWidth, parent.width)
                                     onClicked: pane.loadWorkflow(modelData)
                                 }
                             }
@@ -1899,6 +2180,7 @@ Rectangle {
                     spacing: 4
                     visible: !pane.running && Boolean(pane.resultText)
                     ToolButton {
+                        objectName: "copyChatResult"
                         text: qsTr("Copy result")
                         font.pixelSize: 12
                         topPadding: 3
@@ -2123,8 +2405,17 @@ Rectangle {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
-                    text: pane.nextAction?.description ?? ""
+                    text: pane.nextAction ? qsTr("Review required · %1").arg(pane.nextAction.description) : ""
                     font.weight: Font.DemiBold
+                }
+
+                Label {
+                    objectName: "pendingSiteScope"
+                    visible: pane.phase === "approval" && pane.approvingSite
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("Approval adds %1 to this task. Your task permissions will apply there.").arg(pane.pendingOrigin)
                 }
 
                 CheckBox {
@@ -2161,16 +2452,19 @@ Rectangle {
                         objectName: "approvePageStep"
                         visible: pane.phase === "approval"
                         highlighted: true
-                        text: qsTr("Approve step")
+                        text: pane.approvingSite ? qsTr("Approve site") : qsTr("Approve step")
                         onClicked: pane.approve()
                     }
                     Button {
                         objectName: "allowAutonomousStepButton"
-                        visible: pane.phase === "approval" && pane.nextAction?.action?.kind !== "mcp_call"
+                        visible: pane.phase === "approval" && Boolean(pane.nextAction?.action)
+                            && !pane.nextAction.mcp && !pane.nextAction.requiresReview
+                            && pane.stepDecision(pane.nextAction, pane.runPermissions) === "ask"
+                            && pane.stepDecision(pane.nextAction, workspace.autonomousPermissions(pane.runPermissions, false)) === "allow"
                         text: qsTr("Allow safe steps")
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Allow safe browsing steps for this task and run this step now. Sensitive controls still ask for review.")
-                        onClicked: pane.approveAndAllowSafeSteps()
+                        ToolTip.text: qsTr("Review sites and actions before turning on automatic steps for this task.")
+                        onClicked: shell.openBrowserPermissions(true, true)
                     }
                     Button {
                         objectName: "startBrowserWorkers"
@@ -2180,6 +2474,7 @@ Rectangle {
                     }
                     Button {
                         objectName: "stopCompanionTask"
+                        visible: !pane.operating
                         text: pane.phase === "delegated" && Boolean(browserTeam?.planId) ? qsTr("Pause workers") : qsTr("Stop task")
                         onClicked: pane.cancel()
                     }
@@ -2249,13 +2544,6 @@ Rectangle {
                                     const text = operateUserReplyField.text
                                     operateUserReplyField.clear()
                                     pane.continueAfterUserPrompt(text)
-                                }
-                            }
-                            Button {
-                                text: qsTr("Stop task")
-                                onClicked: {
-                                    operateUserReplyField.clear()
-                                    pane.cancel()
                                 }
                             }
                             Item { Layout.fillWidth: true }
@@ -2408,11 +2696,41 @@ Rectangle {
                     }
                 }
             }
-            onContentHeightChanged: Qt.callLater(() => {
-                const flickable = transcriptScroll.contentItem
-                if (flickable)
-                    flickable.contentY = Math.max(0, transcriptScroll.contentHeight - transcriptScroll.availableHeight)
-            })
+            property real pendingFraction: -1
+            function fraction() {
+                if (pendingFraction >= 0)
+                    return pendingFraction
+                const range = contentHeight - availableHeight
+                return range > 0 ? Math.max(0, Math.min(1, contentItem.contentY / range)) : 1
+            }
+            function restore(value) {
+                pendingFraction = value
+                settleReading.restart()
+                Qt.callLater(transcriptScroll.scrollToLatestReply)
+            }
+            Timer {
+                id: settleReading
+                interval: 120
+                onTriggered: {
+                    if (transcriptScroll.visible) {
+                        transcriptScroll.scrollToLatestReply()
+                        transcriptScroll.pendingFraction = -1
+                    }
+                }
+            }
+            onVisibleChanged: if (visible && pendingFraction >= 0) settleReading.restart()
+            function scrollToLatestReply() {
+                const flickable = transcriptScroll?.contentItem
+                if (flickable) {
+                    const target = !pane.running && !pane.followups.length && pendingFraction >= 0 ? pendingFraction : 1
+                    flickable.contentY = target * Math.max(0, transcriptScroll.contentHeight - transcriptScroll.availableHeight)
+                }
+            }
+            onContentHeightChanged: Qt.callLater(transcriptScroll.scrollToLatestReply)
+            onAvailableHeightChanged: {
+                if (pane.followups.length)
+                    Qt.callLater(transcriptScroll.scrollToLatestReply)
+            }
         }
 
         Rectangle {
@@ -2505,19 +2823,21 @@ Rectangle {
                 onActivated: pane.loadWorkflow(pane.matchingSkills[currentIndex])
             }
 
-            CheckBox {
+            PageContextControl {
                 id: includePage
-                objectName: "includePageContext"
-                visible: shell.browserVisible && !shell.libraryVisible
+                Layout.fillWidth: true
                 checked: !shell.privateWindow
-                text: shell.splitVisible && !shell.libraryVisible
-                    ? qsTr("Include both visible pages") : qsTr("Include the visible page")
+                operating: (pane.workflowMode || (pane.running ? pane.requestMode : modePicker.currentValue)) === "operate"
+                pages: {
+                    const visible = shell.visiblePageContext()
+                    return operating ? visible.filter(page => page.id === shell.activeTabId) : visible
+                }
             }
 
             CheckBox {
                 id: includeMemory
                 objectName: "includeSavedMemory"
-                visible: !shell.privateWindow && pane.memoryAvailable
+                visible: !shell.privateWindow && pane.memoryAvailable && !pane.hasWorkspaceContext
                 checked: !shell.privateWindow
                 text: qsTr("Use saved memory")
             }
@@ -2527,7 +2847,11 @@ Rectangle {
                 spacing: 4
                 ToolButton {
                     objectName: "attachSources"
-                    text: pane.attachedPages.length > 0
+                    Accessible.name: qsTr("Attach sources")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    implicitWidth: pane.width < 380 ? 42 : implicitContentWidth + leftPadding + rightPadding
+                    text: pane.width < 380 ? (pane.attachedPages.length ? "+" + pane.attachedPages.length : "+") : pane.attachedPages.length > 0
                         ? qsTr("Sources (%1)").arg(pane.attachedPages.length) : qsTr("Attach sources")
                     onClicked: sourceDialog.open()
                 }
@@ -2566,7 +2890,8 @@ Rectangle {
                 }
                 ToolButton {
                     objectName: "modelPickerButton"
-                    text: pane.activeModelLabel()
+                    width: Math.min(implicitWidth, parent.width)
+                    text: shell.setupDeferred ? qsTr("Set up AI") : pane.activeModelLabel()
                     onClicked: pane.openModelPicker(true)
                 }
                 Button {
@@ -2584,6 +2909,7 @@ Rectangle {
                 ComboBox {
                     id: modePicker
                     objectName: "companionMode"
+                    Layout.minimumWidth: 0
                     Layout.fillWidth: true
                     Accessible.name: qsTr("Companion mode")
                     textRole: "label"

@@ -19,6 +19,9 @@ Dialog {
     property var chatHistoryModel: typeof chatHistory !== "undefined" ? chatHistory : null
     property var workspaceModel: typeof workspace !== "undefined" ? workspace : null
     property var settingsModel: typeof browserSettings !== "undefined" ? browserSettings : null
+    property var meetingModel: typeof meetings !== "undefined" ? meetings : null
+    property var calendarModel: typeof meetingCalendar !== "undefined" ? meetingCalendar : null
+    property var routineModel: typeof routineScheduler !== "undefined" ? routineScheduler : null
     property bool privateWindow: false
     property var results: []
 
@@ -35,7 +38,7 @@ Dialog {
         { id: "privacy", title: qsTr("Privacy"), section: qsTr("Settings"), route: "waypoint://settings/privacy", keywords: "content blocker trackers cookies cache clear data", privateAllowed: true },
         { id: "downloads", title: qsTr("Downloads"), section: qsTr("Settings"), route: "waypoint://settings/downloads", keywords: "folder save files", privateAllowed: true },
         { id: "permissions", title: qsTr("Site permissions"), section: qsTr("Settings"), route: "waypoint://settings/site-permissions", keywords: "camera microphone location notifications", privateAllowed: false },
-        { id: "usage", title: qsTr("Codex usage"), section: qsTr("Settings"), route: "waypoint://settings/usage", keywords: "tokens usage", privateAllowed: false },
+        { id: "usage", title: qsTr("Token usage"), section: qsTr("Settings"), route: "waypoint://settings/usage", keywords: "tokens usage codex claude gemini antigravity agy", privateAllowed: false },
         { id: "skills", title: qsTr("Skills"), section: qsTr("Skills"), route: "waypoint://skills", keywords: "workflows templates", privateAllowed: false },
         { id: "memory", title: qsTr("Memory"), section: qsTr("Memory"), route: "waypoint://settings/memory", keywords: "notes facts preferences", privateAllowed: false },
         { id: "chats", title: qsTr("Chats"), section: qsTr("Chats"), route: "waypoint://chats", keywords: "conversations history", privateAllowed: false },
@@ -104,21 +107,70 @@ Dialog {
         return score
     }
 
+    function workspaceMatches(tokens, items, limit) {
+        if (privateWindow || !tokens.length)
+            return
+        // Search metadata only. Large transcripts are scanned in the Meetings pane.
+        const matches = []
+        function add(kind, id, badge, title, detail, extra = "") {
+            if (!id || !title)
+                return
+            const score = matchScore(tokens, title, [badge, detail, extra].join(" "))
+            if (score > 0)
+                matches.push({kind, badge, title, subtitle: detail, score: score + 16,
+                              priority: 4, payload: {id}})
+        }
+        const entries = meetingModel?.entries || []
+        const titles = new Map()
+        for (const meeting of entries) {
+            if (meeting.dictation)
+                continue
+            titles.set(meeting.id, meeting.title)
+            const notes = (meeting.keyPoints || []).join(" ")
+            add("meeting", meeting.id, meeting.state === "transcribed" ? qsTr("Meeting") : qsTr("Recording"),
+                meeting.title, notes || meeting.date || "", meeting.summary || "")
+        }
+        for (const task of meetingModel?.tasks || [])
+            add("task", task.id, qsTr("Task"), task.text,
+                [task.done ? qsTr("Completed") : qsTr("Open"), titles.get(task.meetingId)].filter(Boolean).join(" · "))
+        for (const row of routineModel?.routines || [])
+            add("routine", row.id, row.trigger ? qsTr("Agent") : qsTr("Routine"), row.name,
+                row.paused ? qsTr("Paused") : row.pendingId && !row.queued ? qsTr("Needs review") : row.question,
+                [row.keyword, row.companion, row.question].join(" "))
+        if (calendarModel?.connected) {
+            for (const event of calendarModel.events)
+                add("event", event.id, qsTr("Upcoming"), event.title,
+                    new Date(event.start).toLocaleString(Qt.locale(), Locale.ShortFormat))
+        }
+        matches.sort((a, b) => b.score - a.score)
+        const counts = {}
+        for (const match of matches) {
+            const count = counts[match.kind] || 0
+            if (count < limit) {
+                items.push(match)
+                counts[match.kind] = count + 1
+            }
+        }
+    }
+
     function refreshResults() {
         const trimmed = queryField.text.trim()
         const tokens = trimmed ? trimmed.toLowerCase().split(/\s+/).filter(Boolean) : []
         const perCategoryLimit = tokens.length > 0 ? 10 : 6
         const items = []
+        workspaceMatches(tokens, items, perCategoryLimit)
 
         // 1. Open Tabs
         if (tabsModel) {
-            const count = typeof tabsModel.count === "number" ? tabsModel.count : (Array.isArray(tabsModel) ? tabsModel.length : 0)
+            const count = typeof tabsModel.count === "number" ? tabsModel.count : (tabsModel.length || 0)
             let added = 0
             for (let i = 0; i < count && added < perCategoryLimit; i++) {
                 const row = typeof tabsModel.get === "function" ? tabsModel.get(i) : tabsModel[i]
                 if (!row || row.workerOrigin)
                     continue
                 const tabId = row.tabId !== undefined ? row.tabId : (row.id !== undefined ? row.id : i)
+                if (row.ownerChat && shell && !shell.canUseTab(tabId))
+                    continue
                 const liveView = shell && typeof shell.tabPage === "function" ? shell.tabPage(tabId) : null
                 const url = String(liveView?.url || row.url || row.initialUrl || row.page || "")
                 const title = String(liveView?.title || row.heading || row.title || url || qsTr("Tab"))
@@ -223,7 +275,7 @@ Dialog {
         }
 
         // 5. Reports
-        if (workspaceModel && workspaceModel.reports) {
+        if (!privateWindow && workspaceModel && workspaceModel.reports) {
             const reports = workspaceModel.reports
             let added = 0
             for (let i = 0; i < reports.length && added < perCategoryLimit; i++) {
@@ -249,7 +301,7 @@ Dialog {
         }
 
         // 5b. Workspace Projects
-        if (typeof libraryProjects !== "undefined" && libraryProjects && libraryProjects.projects) {
+        if (!privateWindow && typeof libraryProjects !== "undefined" && libraryProjects && libraryProjects.projects) {
             const projList = libraryProjects.projects
             let added = 0
             for (let i = 0; i < projList.length && added < perCategoryLimit; i++) {
@@ -388,7 +440,7 @@ Dialog {
             id: queryField
             objectName: "universalSearchInput"
             Layout.fillWidth: true
-            placeholderText: qsTr("Search tabs, chats, bookmarks, history, reports, skills, and settings")
+            placeholderText: qsTr("Search tabs, chats, meetings, tasks, routines and more")
             Accessible.name: qsTr("Quick search")
             onTextChanged: dialog.refreshResults()
             Keys.onDownPressed: function(event) {

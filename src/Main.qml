@@ -18,9 +18,53 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
-    property bool companionVisible: true
+    readonly property bool setupDeferred: typeof agentProviders !== "undefined" && agentProviders
+        ? agentProviders.setupDeferred : false
+    property bool companionVisible: !setupDeferred
     property bool libraryVisible: false
+    property bool showSidebar: true
+    property var floatingDashboard: null
+    function activateBrowser() {
+        if (visibility === Window.Minimized)
+            showNormal()
+        if (!active)
+            requestActivate()
+    }
+
+    function openExternalLink(address) {
+        if (privateWindow || profileName !== "default")
+            return
+        if (openTab(address, true, null) >= 0)
+            activateBrowser()
+    }
+    function toggleFloatingDashboard() {
+        if (privateWindow)
+            return
+        if (floatingDashboard)
+            floatingDashboard.close()
+        else
+            floatingDashboard = floatingComponent.createObject(win, {shell: win, agent: companion})
+    }
+    Component {
+        id: floatingComponent
+        FloatingDashboard {
+            onClosing: {
+                win.floatingDashboard = null
+                destroy()
+            }
+        }
+    }
+    readonly property bool canDockSidebar: width >= 1150
+    readonly property bool sidebarDocked: canDockSidebar && showSidebar && !privateWindow
+    function openWorkspaceSearch() { universalSearch.openSearch() }
+    function reviewDraft() {
+        companionVisible = true
+        libraryVisible = false
+        companion.focusDraft()
+    }
+    onCanDockSidebarChanged: if (canDockSidebar && sideDrawer.opened) sideDrawer.close()
     property bool privateWindow: privateSession
+    property bool sessionReady: false
     property int activeIndex: 0
     property int lastRegularTab: -1
     property int splitTabId: -1
@@ -45,6 +89,7 @@ ApplicationWindow {
     readonly property bool companionRunning: companion.running
     readonly property var page: viewEpoch > 0 && browserVisible && !libraryVisible ? viewAt(activeIndex) : null
     readonly property int tabCount: tabs.count
+    readonly property var tabModel: tabs
     readonly property bool splitVisible: browserVisible && splitTabId >= 0 && splitTabId !== activeTabId
         && tabs.get(tabIndex(splitTabId))?.ownerChat === activeOwner
     readonly property int activeTabId: tabs.count ? (tabs.get(activeIndex)?.tabId ?? -1) : -1
@@ -78,6 +123,14 @@ ApplicationWindow {
             skillsPane.edit(draft)
     }
 
+    function openProfileOnboarding(offerFirst = false) {
+        if (privateWindow || typeof profileOnboarding === "undefined" || !profileOnboarding)
+            return false
+        if (!offerFirst && !requireProvider())
+            return false
+        return offerFirst ? profileOnboardingDialog.openOffer() : profileOnboardingDialog.openInterview()
+    }
+
     function openUsage(chatId = "") {
         if (privateWindow)
             return
@@ -88,8 +141,8 @@ ApplicationWindow {
         libraryVisible = true
     }
 
-    function openBrowserPermissions(thisTask = false) {
-        browserPermissionsDialog.showFor(thisTask)
+    function openBrowserPermissions(thisTask = false, previewSafeSteps = false) {
+        browserPermissionsDialog.showFor(thisTask, previewSafeSteps)
     }
 
     function saveBrowserPermissions(permissions) {
@@ -110,6 +163,70 @@ ApplicationWindow {
         libraryMode = "meetings"
         selectedReport = null
         librarySection.currentIndex = librarySection.indexOfValue("meetings")
+        libraryVisible = true
+    }
+
+    function openDashboardMeeting(id) {
+        if (privateWindow)
+            return
+        openMeetings()
+        if (id)
+            meetingsPane.showEntry(id)
+    }
+
+    function showCalendar() {
+        if (privateWindow)
+            return
+        openMeetings()
+        meetingsPane.showCalendar()
+    }
+
+    function prepareCalendarAgent() {
+        if (privateWindow)
+            return
+        openDashboardLibrary("routines")
+        routinesPane.openDraft("", "", 0, "calendar")
+    }
+
+    function openAgentSource(id, phrase) {
+        if (privateWindow || !id)
+            return
+        openMeetings()
+        meetingsPane.showEntry(id, phrase)
+    }
+
+    function openSpeechSettings() {
+        if (!privateWindow && meetings.state === "idle")
+            meetingsPane.openSpeechSettings()
+    }
+
+    function setupRecording() {
+        if (privateWindow || meetings.state !== "idle")
+            return
+        meetingsPane.openRecorder()
+    }
+
+    function reviewAgentMatches() {
+        if (privateWindow)
+            return
+        openDashboardLibrary("routines")
+        routinesPane.showPending()
+    }
+
+    function revealRoutine(id) {
+        if (!privateWindow) {
+            openDashboardLibrary("routines")
+            routinesPane.showList(false, id)
+        }
+    }
+
+    function openDashboardLibrary(section, entry = null) {
+        if (privateWindow)
+            return
+        libraryMode = section
+        librarySection.currentIndex = librarySection.indexOfValue(section)
+        libraryFilter.clear()
+        selectedReport = entry
         libraryVisible = true
     }
 
@@ -272,6 +389,13 @@ ApplicationWindow {
         return openTab("", true, null) >= 0
     }
 
+    function requireProvider() {
+        if (!setupDeferred)
+            return true
+        providerOnboardingDialog.open()
+        return false
+    }
+
     function toggleCompanion() {
         if (companionVisible && chatLayout !== "side") {
             const wasLibrary = libraryVisible
@@ -311,6 +435,38 @@ ApplicationWindow {
     function openCompanionPage(address) {
         const owner = chatLayout !== "side" ? companion.chatId : ""
         return openTab(address, true, null, "", false, false, null, owner)
+    }
+
+    function openComparisonTabs(urls, owner) {
+        if (!urls || !urls.length)
+            return { opened: 0, message: "" }
+        const unique = []
+        const seen = {}
+        for (let i = 0; i < urls.length; i++) {
+            const raw = String(urls[i] || "").trim()
+            if (!raw || seen[raw] || !workspace.isWebUrl(raw))
+                continue
+            seen[raw] = true
+            unique.push(raw)
+        }
+        if (!unique.length)
+            return { opened: 0, message: "" }
+        let opened = 0
+        for (let i = 0; i < unique.length; i++) {
+            const id = openTab(unique[i], i === 0, null, "", false, false, null, owner)
+            if (id < 0)
+                break
+            opened++
+        }
+        let message
+        if (opened > 0) {
+            message = opened === unique.length
+                ? qsTr("Opened %n tab(s).", "", opened)
+                : qsTr("Opened %1 of %2 tabs (tab limit reached).").arg(opened).arg(unique.length)
+        } else {
+            message = qsTr("Could not open comparison tabs (tab limit reached).")
+        }
+        return { opened, message }
     }
 
     function toggleWidePages() {
@@ -399,6 +555,112 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: win.privateWindow ? null : workspaceContext
+        function onChanged() { companion.clearWorkspaceContext(true) }
+    }
+
+    function reviewWorkspaceContext() {
+        if (privateWindow)
+            return
+        workspaceContext.refresh()
+        contextDialog.open()
+    }
+
+    Dialog {
+        id: contextDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(640, win.width - 44)
+        height: Math.min(640, win.height - 44)
+        modal: true
+        title: qsTr("Workspace context")
+
+        contentItem: ColumnLayout {
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Choose what to attach. This preview replaces saved memory for one message. The local file stays complete.")
+            }
+            TextField {
+                Layout.fillWidth: true
+                readOnly: true
+                selectByMouse: true
+                text: win.privateWindow ? "" : workspaceContext.path
+                Accessible.name: qsTr("Context file path")
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 4
+                Repeater {
+                    model: [
+                        { key: "tasks", label: qsTr("Tasks") },
+                        { key: "projects", label: qsTr("Projects") },
+                        { key: "notes", label: qsTr("Profile notes") },
+                        { key: "meetings", label: qsTr("Meeting points") }
+                    ]
+                    delegate: CheckBox {
+                        required property var modelData
+                        objectName: "contextInclude-" + modelData.key
+                        text: modelData.label
+                        checked: true
+                        onToggled: workspaceContext.setIncluded(modelData.key, checked)
+                    }
+                }
+            }
+            Label {
+                visible: Boolean(text)
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: win.privateWindow ? "" : workspaceContext.failed
+                    ? qsTr("Could not update the file. An older copy may remain on disk.")
+                    : workspaceContext.truncated ? qsTr("Some sections were shortened to fit. Review the excerpt below.") : ""
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                TextArea {
+                    id: contextPreview
+                    objectName: "contextPreview"
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    text: win.privateWindow ? "" : workspaceContext.preview
+                    onTextChanged: cursorPosition = 0
+                    placeholderText: length ? "" : qsTr("No content selected. Choose another section or add a task or note.")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    text: qsTr("Edit profile notes")
+                    onClicked: {
+                        contextDialog.close()
+                        win.openMemory()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Close"); onClicked: contextDialog.close() }
+                Button {
+                    objectName: "attachWorkspaceContext"
+                    text: qsTr("Attach to chat")
+                    highlighted: true
+                    enabled: contextPreview.length > 0 && !companion.running
+                    onClicked: {
+                        win.companionVisible = true
+                        companion.attachWorkspaceContext(contextPreview.text)
+                        contextDialog.close()
+                    }
+                }
+            }
+        }
+        onOpened: contextPreview.cursorPosition = 0
+    }
+
     function useMeetingTranscript(id, title, text) {
         companionVisible = true
         companion.attachMeeting(id, title, text)
@@ -480,6 +742,7 @@ ApplicationWindow {
                 split: splitVisible && row.tabId === splitTabId,
                 pinned: Boolean(row.pinned),
                 audible: Boolean(view?.audible),
+                capturingMedia: Boolean(view?.capturingMedia),
                 worker: Boolean(row.workerOrigin),
                 initialized: Boolean(row.initialized)
             })
@@ -546,13 +809,14 @@ ApplicationWindow {
         return Boolean(row) && (!row.ownerChat || row.ownerChat === companion.chatId)
     }
     function visiblePageContext() {
-        if (!browserVisible || libraryVisible)
+        if (viewEpoch <= 0 || !browserVisible || libraryVisible)
             return []
         const ids = splitVisible ? [activeTabId, splitTabId] : [activeTabId]
         return ids.map(id => {
             const view = tabPage(id)
             return view && workspace.isWebUrl(view.url) ? {
-                id, url: String(view.url), revision: view.revision
+                id, url: String(view.url), revision: view.revision,
+                title: (view.title || String(view.url).split(/[?#]/)[0]).slice(0, 180)
             } : null
         }).filter(Boolean)
     }
@@ -753,6 +1017,7 @@ ApplicationWindow {
             const match = rawUrl.match(/^https?:\/\/([^\/?#]+)/i)
             host = match ? match[1] : rawUrl
         }
+        void lifecycleRevision
         const suspended = typeof tabLifecycle !== "undefined" && Boolean(tabLifecycle) && tabLifecycle.isSuspended(tabId)
         const capturingMic = Boolean(view?.capturingMic)
         const capturingCamera = Boolean(view?.capturingCamera)
@@ -890,7 +1155,9 @@ ApplicationWindow {
         const row = tabs.get(index)
         if (!row)
             return
-        if (row.tabId === splitTabId)
+        // Preserve the other visible page when closing either side of a split.
+        const partner = row.tabId === activeTabId && splitVisible ? splitTabId : -1
+        if (row.tabId === splitTabId || row.tabId === activeTabId)
             splitTabId = -1
         const view = tabPage(row.tabId)
         if (view && workspace.isWebUrl(view.url))
@@ -907,7 +1174,9 @@ ApplicationWindow {
         const previousIndex = activeIndex
         tabs.remove(index)
         activeIndex = Math.max(0, Math.min(tabs.count - 1, previousIndex - (index < previousIndex ? 1 : 0)))
-        if (selected) {
+        if (partner >= 0) {
+            chooseTab(partner)
+        } else if (selected) {
             const remaining = firstTabFor(owner)
             if (tabs.get(activeIndex)?.ownerChat !== owner) {
                 if (remaining >= 0)
@@ -922,9 +1191,19 @@ ApplicationWindow {
         dropEmptyGroups()
         saveSession()
     }
+    // Coalesce selection, redirects and in-page URL changes. Structural edits
+    // and a normal close still checkpoint immediately.
+    Timer { id: sessionTimer; interval: 200; onTriggered: win.saveSession() }
+    function scheduleSessionSave() {
+        if (sessionReady && !privateWindow && !sessionTimer.running)
+            sessionTimer.start()
+    }
+    onSplitTabIdChanged: scheduleSessionSave()
+
     function saveSession() {
-        if (privateWindow)
+        if (!sessionReady || privateWindow)
             return
+        sessionTimer.stop()
         const entries = []
         for (let i = 0; i < tabs.count; i++) {
             const tab = tabs.get(i)
@@ -934,6 +1213,10 @@ ApplicationWindow {
                 const entry = { url: String(address), pinned: tab.pinned }
                 if (tab.ownerChat)
                     entry.ownerChat = tab.ownerChat
+                else if (tab.tabId === activeTabId)
+                    entry.active = true
+                else if (tab.tabId === splitTabId)
+                    entry.split = true
                 const group = tabGroup(tab.groupId)
                 if (group)
                     entry.group = group
@@ -966,6 +1249,20 @@ ApplicationWindow {
         }
         if (address === "waypoint://skills") {
             openSkills()
+            return
+        }
+        if (address === "waypoint://meetings" || address === "waypoint://calendar"
+                || address === "waypoint://routines" || address === "waypoint://agents") {
+            if (privateWindow)
+                return
+            if (address === "waypoint://meetings")
+                openMeetings()
+            else if (address === "waypoint://calendar")
+                showCalendar()
+            else {
+                openDashboardLibrary("routines")
+                routinesPane.showList(address === "waypoint://agents")
+            }
             return
         }
         if (address === "waypoint://settings") {
@@ -1001,6 +1298,10 @@ ApplicationWindow {
             providerOnboardingDialog.open()
             return
         }
+        if (address === "waypoint://onboarding") {
+            openProfileOnboarding(false)
+            return
+        }
         if (address === "waypoint://chats") {
             openChats()
             return
@@ -1032,26 +1333,64 @@ ApplicationWindow {
         }
         if (!privateWindow && typeof extensionRegistry !== "undefined" && extensionRegistry)
             extensionRegistry.attachProfile(regularProfile)
-        if (typeof agentProviders !== "undefined" && agentProviders && agentProviders.shouldAutoPromptOnboarding)
-            providerOnboardingDialog.open()
-        const startupBehavior = !privateWindow && typeof browserSettings !== "undefined" && browserSettings
-            ? browserSettings.startupBehavior : "restore"
-        const restored = privateWindow || startupBehavior !== "restore" ? [] : workspace.sessionTabs
+        const interrupted = !privateWindow && workspace.beginSession()
+        const previous = !privateWindow && startupBehavior === "restore" ? workspace.sessionTabs : []
+        if (interrupted && previous.length) {
+            recoveryDialog.entries = previous
+            recoveryDialog.open()
+        } else {
+            startSession(previous)
+        }
+    }
+
+    readonly property string startupBehavior: !privateWindow && typeof browserSettings !== "undefined" && browserSettings
+        ? browserSettings.startupBehavior : "restore"
+
+    function startSession(restored) {
+        if (sessionReady)
+            return
+        let primary = -1
+        let secondary = -1
         for (const tab of restored) {
             const owner = tab.ownerChat && chatHistory.chat(tab.ownerChat).id ? tab.ownerChat : ""
-            openTab(tab.url, false, null, "", false, tab.pinned, tab.group, owner)
+            const id = openTab(tab.url, false, null, "", false, tab.pinned, tab.group, owner)
+            if (tab.active)
+                primary = id
+            if (tab.split)
+                secondary = id
         }
-        for (const address of startupPages)
-            openTab(workspace.destination(address), true, null)
+        let launched = false
+        for (const address of startupPages) {
+            if (openTab(workspace.destination(address), true, null) >= 0)
+                launched = true
+        }
         if (!tabs.count) {
-            const home = startupBehavior === "homepage" && typeof browserSettings !== "undefined" && browserSettings
-                ? browserSettings.homepage : ""
+            const home = startupBehavior === "homepage" ? browserSettings.homepage : ""
             openTab(home, true, null)
+            if (!home && !privateWindow && !companion.chatId && !companion.draftText)
+                companionVisible = false
         }
-        if (!startupPages.length && firstTabFor("") >= 0)
-            activeIndex = firstTabFor("")
+        if (!launched) {
+            const regular = firstTabFor("")
+            if (primary >= 0)
+                activeIndex = tabIndex(primary)
+            else if (regular >= 0)
+                activeIndex = regular
+            if (primary >= 0 && secondary >= 0)
+                splitTabId = secondary
+        }
         if (activeOwner)
             chatLayout = "full"
+        sessionReady = true
+        saveSession()
+        if (typeof agentProviders !== "undefined" && agentProviders && agentProviders.shouldAutoPromptOnboarding)
+            providerOnboardingDialog.open()
+    }
+
+    SessionRecoveryDialog {
+        id: recoveryDialog
+        parent: Overlay.overlay
+        onChosen: function(entries) { win.startSession(entries) }
     }
     onClosing: function(event) {
         if (meetings.captureActive) {
@@ -1059,7 +1398,15 @@ ApplicationWindow {
             openMeetings()
             return
         }
+        // Closing the chooser leaves the previous checkpoint intact.
+        if (sessionReady && !privateWindow) {
+            saveSession()
+            workspace.finishSession()
+        }
         companion.persistDraft()
+        if (floatingDashboard)
+            floatingDashboard.close()
+        companion.saveReadingPosition()
         companion.cancel()
         delegatedRuns.pauseAll()
         meetings.cancelWork()
@@ -1114,12 +1461,16 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: win.configuredShortcut("reload", "Ctrl+R"); enabled: win.page !== null; onActivated: win.page.reload() }
-    Shortcut { sequence: win.configuredShortcut("find", "Ctrl+F"); enabled: win.page !== null; onActivated: { findBar.visible = true; findField.forceActiveFocus() } }
+    Shortcut { sequence: win.configuredShortcut("find", "Ctrl+F"); enabled: win.page !== null; onActivated: findBar.open() }
     Shortcut { sequence: "Alt+Left"; enabled: win.page?.canGoBack ?? false; onActivated: win.page.goBack() }
     Shortcut { sequence: "Alt+Right"; enabled: win.page?.canGoForward ?? false; onActivated: win.page.goForward() }
     Shortcut { sequence: win.configuredShortcut("bookmark", "Ctrl+D"); enabled: win.page !== null && !win.privateWindow; onActivated: workspace.toggleBookmark(win.page.url, win.page.title) }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.browserVisible && tabs.count > 1; onActivated: win.nextVisibleTab() }
 
+    TaskDetails {
+        id: taskDetails
+        shell: win
+    }
     UniversalSearchDialog {
         id: universalSearch
         shell: win
@@ -1134,6 +1485,15 @@ ApplicationWindow {
                 }
             } else if (kind === "chat") {
                 win.resumeChat(payload.id)
+            } else if (kind === "meeting") {
+                win.openDashboardMeeting(payload.id)
+            } else if (kind === "event" && !win.privateWindow) {
+                win.showCalendar()
+                meetingsPane.revealEvent(payload.id)
+            } else if (kind === "task" && !win.privateWindow) {
+                taskDetails.showTask(payload.id)
+            } else if (kind === "routine" && !win.privateWindow) {
+                win.revealRoutine(payload.id)
             } else if (kind === "project") {
                 if (typeof libraryProjects !== "undefined" && libraryProjects)
                     libraryProjects.selectProject(payload.id)
@@ -1141,14 +1501,14 @@ ApplicationWindow {
             } else if (kind === "url") {
                 win.openTab(payload.url, true, null)
             } else if (kind === "report") {
-                win.libraryMode = "reports"
-                librarySection.currentIndex = librarySection.indexOfValue("reports")
-                win.selectedReport = payload
-                win.libraryVisible = true
+                win.openDashboardLibrary("reports", payload)
             } else if (kind === "skill") {
                 win.useSkill(payload)
             } else if (kind === "route") {
-                win.navigate(payload.route)
+                if (payload.route === "waypoint://settings")
+                    win.openSettings(payload.id)
+                else
+                    win.navigate(payload.route)
             }
         }
     }
@@ -1305,7 +1665,24 @@ ApplicationWindow {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
                 spacing: 6
+                ToolButton {
+                    objectName: "toggleActivitySidebar"
+                    visible: !win.privateWindow
+                    text: "☰"
+                    font.pixelSize: 17
+                    implicitWidth: 34
+                    Accessible.name: qsTr("Toggle sidebar")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: {
+                        if (win.canDockSidebar)
+                            win.showSidebar = !win.showSidebar
+                        else
+                            sideDrawer.open()
+                    }
+                }
                 Label {
+                    visible: win.width >= 880
                     text: "Waypoint"
                     color: win.profileAccent
                     font.bold: true
@@ -1411,12 +1788,39 @@ ApplicationWindow {
         }
     }
 
+    Drawer {
+        id: sideDrawer
+        objectName: "activityDrawer"
+        parent: Overlay.overlay
+        width: 252
+        height: parent.height
+        interactive: !win.privateWindow && !win.canDockSidebar
+        dragMargin: 0
+        contentItem: ActivitySidebar {
+            shell: win
+            tabs: win.tabModel
+            agent: companion
+            onPicked: sideDrawer.close()
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
+        ActivitySidebar {
+            objectName: "dockedSidebar"
+            shell: win
+            tabs: win.tabModel
+            agent: companion
+            visible: win.sidebarDocked
+            Layout.preferredWidth: 226
+            Layout.fillHeight: true
+        }
         ColumnLayout {
+            id: browserColumn
+            Layout.minimumWidth: 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: win.browserVisible
@@ -1424,11 +1828,15 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
+                id: navigation
+                readonly property bool compact: browserColumn.width < 710
                 Layout.margins: 7
-                spacing: 4
-                ToolButton { text: "‹"; Accessible.name: qsTr("Back"); enabled: win.page?.canGoBack ?? false; onClicked: win.page.goBack() }
-                ToolButton { text: "›"; Accessible.name: qsTr("Forward"); enabled: win.page?.canGoForward ?? false; onClicked: win.page.goForward() }
+                Layout.minimumWidth: 0
+                spacing: compact ? 1 : 4
+                ToolButton { implicitWidth: 30; text: "‹"; Accessible.name: qsTr("Back"); enabled: win.page?.canGoBack ?? false; onClicked: win.page.goBack() }
+                ToolButton { implicitWidth: 30; text: "›"; Accessible.name: qsTr("Forward"); enabled: win.page?.canGoForward ?? false; onClicked: win.page.goForward() }
                 ToolButton {
+                    implicitWidth: 30
                     text: win.page?.loading ? "×" : "↻"
                     Accessible.name: win.page?.loading ? qsTr("Stop loading") : qsTr("Reload")
                     enabled: win.page !== null
@@ -1438,8 +1846,21 @@ ApplicationWindow {
                     id: addressField
                     objectName: "addressField"
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 94
+                    leftPadding: 12
+                    rightPadding: 12
+                    background: Rectangle {
+                        radius: 11
+                        implicitHeight: 40
+                        color: win.surface
+                        border.color: addressField.activeFocus ? win.profileAccent : win.edge
+                    }
                     selectByMouse: true
-                    placeholderText: qsTr("Search or enter an address")
+                    Accessible.name: qsTr("Search or enter an address")
+                    placeholderText: activeFocus ? "" : Accessible.name
+                    topPadding: 8
+                    bottomPadding: 8
+                    verticalAlignment: TextInput.AlignVCenter
                     text: win.page ? String(win.page.url) : ""
                     onAccepted: win.navigate(text)
                     Connections {
@@ -1465,14 +1886,41 @@ ApplicationWindow {
                     }
                 }
                 ToolButton {
-                    text: "☆"
+                    implicitWidth: 32
+                    text: {
+                        void workspace.bookmarks
+                        return win.page && workspace.isBookmarked(win.page.url) ? "★" : "☆"
+                    }
                     Accessible.name: qsTr("Toggle bookmark")
                     enabled: win.page !== null && !win.privateWindow
                     onClicked: workspace.toggleBookmark(win.page.url, win.page.title)
                 }
-                ToolButton { text: qsTr("Library"); onClicked: win.libraryVisible = !win.libraryVisible }
-                ToolButton { objectName: "openSettingsButton"; text: qsTr("Settings"); onClicked: win.openSettings("") }
-                ToolButton { text: qsTr("Companion"); highlighted: win.companionVisible; onClicked: win.toggleCompanion() }
+                ToolButton {
+                    text: navigation.compact ? "☷" : qsTr("Library")
+                    implicitWidth: navigation.compact ? 32 : 70
+                    Accessible.name: qsTr("Library")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: win.libraryVisible = !win.libraryVisible
+                }
+                ToolButton {
+                    objectName: "openSettingsButton"
+                    text: navigation.compact ? "⚙" : qsTr("Settings")
+                    implicitWidth: navigation.compact ? 32 : 76
+                    Accessible.name: qsTr("Settings")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: win.openSettings("")
+                }
+                ToolButton {
+                    text: navigation.compact ? "◫" : qsTr("Companion")
+                    implicitWidth: navigation.compact ? 32 : 107
+                    Accessible.name: qsTr("Companion")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    highlighted: win.companionVisible
+                    onClicked: win.toggleCompanion()
+                }
             }
 
             RowLayout {
@@ -1495,23 +1943,11 @@ ApplicationWindow {
                 }
             }
 
-            RowLayout {
+            FindBar {
                 id: findBar
-                visible: false
+                page: win.page
                 Layout.fillWidth: true
                 Layout.margins: 7
-                TextField {
-                    id: findField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Find on page")
-                    onTextEdited: win.page?.findText(text)
-                    onAccepted: win.page?.findText(text)
-                }
-                ToolButton {
-                    text: "×"
-                    Accessible.name: qsTr("Close find")
-                    onClicked: { win.page?.findText(""); findBar.visible = false }
-                }
             }
 
             Item {
@@ -1557,11 +1993,12 @@ ApplicationWindow {
                                     if (index >= 0)
                                         tabs.setProperty(index, "heading", tabLoader.workerOrigin ? "↳ " + title : title)
                                 }
+                                onUrlChanged: if (!tabLoader.workerOrigin) win.scheduleSessionSave()
                                 onVisited: function(address, heading) {
                                     if (!tabLoader.workerOrigin) {
                                         if (!win.privateWindow)
                                             workspace.visit(address, heading)
-                                        win.saveSession()
+                                        win.scheduleSessionSave()
                                     }
                                 }
                                 onNewTabRequested: function(request) {
@@ -1575,11 +2012,24 @@ ApplicationWindow {
                     }
                 }
 
+                Loader {
+                    id: dashboardLoader
+                    active: win.sessionReady && win.browserVisible && !win.libraryVisible && !win.page && !win.privateWindow
+                    width: win.splitVisible ? Math.floor(parent.width / 2) : parent.width
+                    height: parent.height
+                    sourceComponent: WorkspaceDashboard {
+                        agent: companion
+                        shell: win
+                        recorder: meetings
+                        store: workspace
+                    }
+                }
+
                 ColumnLayout {
                     anchors.verticalCenter: parent.verticalCenter
                     x: (width < parent.width - 44 ? (win.splitVisible ? parent.width / 2 : parent.width) / 2 - width / 2 : 22)
                     width: Math.min((win.splitVisible ? parent.width / 2 : parent.width) - 44, 460)
-                    visible: !win.page && !win.libraryVisible
+                    visible: win.privateWindow && !win.page && !win.libraryVisible
                     spacing: 12
                     Label { text: "Waypoint"; color: theme.accent; font.pixelSize: 43; font.weight: Font.DemiBold }
                     Label {
@@ -1599,7 +2049,7 @@ ApplicationWindow {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 24
+                    anchors.margins: browserColumn.width < 500 ? 10 : 24
                     visible: win.libraryVisible
                     spacing: 8
                     RowLayout {
@@ -1627,7 +2077,7 @@ ApplicationWindow {
                                 { label: qsTr("Chats"), key: "chats" },
                                 { label: qsTr("Site permissions"), key: "permissions" },
                                 { label: qsTr("Memory"), key: "memory" },
-                                { label: qsTr("Codex usage"), key: "usage" }
+                                { label: qsTr("Token usage"), key: "usage" }
                             ])
                             textRole: "label"
                             valueRole: "key"
@@ -1653,6 +2103,7 @@ ApplicationWindow {
                     }
                     RoutinesPane {
                         id: routinesPane
+                        shell: win
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         privateWindow: win.privateWindow
@@ -1680,6 +2131,7 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         visible: !win.privateWindow && win.libraryMode === "memory"
                         scopes: win.knowledgeScopes
+                        shell: win
                     }
                     SkillsPane {
                         id: skillsPane
@@ -1896,6 +2348,7 @@ ApplicationWindow {
                         persistable: !win.privateWindow && win.libraryMode === "reports" && Boolean(win.selectedReport?.date)
                         table: win.selectedReport?.table || null
                         onExportStatus: message => win.browserStatus = message
+                        onOpenUrls: urls => win.browserStatus = win.openComparisonTabs(urls, "").message
                         onTableEdited: updatedTable => {
                             if (!win.selectedReport)
                                 return
@@ -1912,6 +2365,14 @@ ApplicationWindow {
                             text: win.selectedReport?.planId || win.selectedReport?.runKey ? qsTr("Copy plan") : qsTr("Copy report")
                             onClicked: workspace.copy((win.selectedReport.goal ? win.selectedReport.goal + "\n\n" : "")
                                 + win.selectedReport.body + workspace.tableText(win.selectedReport.table || {}))
+                        }
+                        Button {
+                            objectName: "continueReportChat"
+                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId)
+                                && !win.selectedReport?.planId && !win.selectedReport?.runKey
+                            enabled: companion.canSwitchChat
+                            text: qsTr("Continue chat")
+                            onClicked: win.openReportChat()
                         }
                         Button {
                             visible: win.libraryMode === "runs" && !win.selectedReport?.planId && !win.selectedReport?.runKey
@@ -1962,14 +2423,6 @@ ApplicationWindow {
                                 MenuItem { objectName: "exportReportSlides"; text: qsTr("Slides (HTML)"); onTriggered: win.exportSelectedReportHtml(true) }
                             }
                         }
-                        Button {
-                            objectName: "continueReportChat"
-                            visible: !win.privateWindow && Boolean(win.selectedReport?.chatId)
-                                && !win.selectedReport?.planId && !win.selectedReport?.runKey
-                            enabled: companion.canSwitchChat
-                            text: qsTr("Continue chat")
-                            onClicked: win.openReportChat()
-                        }
                         Button { text: qsTr("Back to library"); onClicked: win.selectedReport = null }
                     }
                 }
@@ -2000,7 +2453,8 @@ ApplicationWindow {
             visible: win.companionVisible && (win.chatLayout !== "wide" || win.libraryVisible)
             Layout.fillWidth: !win.browserVisible
             Layout.fillHeight: true
-            Layout.preferredWidth: win.chatLayout === "pages" ? win.width / 2 : Math.min(420, win.width * 0.45)
+            Layout.minimumWidth: win.browserVisible ? 330 : 0
+            Layout.preferredWidth: Math.min(420, (win.width - (win.sidebarDocked ? 226 : 0)) * 0.46)
             onChatIdChanged: {
                 if (win.activeOwner && win.activeOwner !== chatId)
                     win.chatLayout = "full"
@@ -2014,6 +2468,7 @@ ApplicationWindow {
     }
 
     onActiveTabIdChanged: {
+        scheduleSessionSave()
         if (typeof tabLifecycle !== "undefined" && tabLifecycle && activeTabId >= 0)
             tabLifecycle.touchTab(activeTabId)
     }
@@ -2099,10 +2554,30 @@ ApplicationWindow {
         parent: Overlay.overlay
         shell: win
         privateWindow: win.privateWindow
-        onProviderSelected: function(providerId) {
+        onSetupSkipped: {
+            win.companionVisible = false
+            addressField.forceActiveFocus()
+        }
+        onProviderSelected: function(providerId, initialSetup) {
+            if (win.page || win.libraryVisible || companion.chatId || companion.draftText || companion.running)
+                win.companionVisible = true
             const info = typeof agentProviders !== "undefined" && agentProviders
                 ? agentProviders.providerDetails(providerId) : null
             win.browserStatus = qsTr("Active AI provider set to %1.").arg(info?.name || providerId)
+            if (initialSetup && !win.privateWindow && typeof profileOnboarding !== "undefined" && profileOnboarding
+                && !workspace.memory("") && !companion.draftText && !companion.chatId) {
+                win.openProfileOnboarding(true)
+            }
+        }
+    }
+
+    ProfileOnboardingDialog {
+        id: profileOnboardingDialog
+        parent: Overlay.overlay
+        shell: win
+        privateWindow: win.privateWindow
+        onProfileSaved: {
+            win.browserStatus = qsTr("Starter profile saved to Memory.")
         }
     }
 }

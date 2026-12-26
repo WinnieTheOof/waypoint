@@ -1,5 +1,7 @@
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#include <QClipboard>
 #include <QDir>
+#include <QDirIterator>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -10,6 +12,7 @@
 #include <QJSValue>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMetaEnum>
 #include <QMimeData>
 #include <QNetworkCookie>
 #include <QQmlApplicationEngine>
@@ -40,6 +43,8 @@
 #include "libraryprojects.h"
 #include "mcpclient.h"
 #include "meetings.h"
+#include "meetingcalendar.h"
+#include "profileonboarding.h"
 #include "modelprefs.h"
 #include "reportexport.h"
 #include "resulttable.h"
@@ -51,6 +56,7 @@
 #include "theme.h"
 #include "translator.h"
 #include "workspace.h"
+#include "workspacecontext.h"
 
 namespace {
 
@@ -80,8 +86,9 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
 // A hyprctl that answers with response.json beside it and counts its calls.
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
-    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
-                       + "/response.json'\n");
+    // Count a query only after it has captured the response for that invocation.
+    write(command, "#!/bin/bash\nresponse=$(<'" + directory.toUtf8() + "/response.json')\necho >> '"
+                       + directory.toUtf8() + "/calls'\necho \"$response\"\n");
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
 }
@@ -107,7 +114,9 @@ QStringList placeholders(const QString &text) {
 // single quotes count. A text that isn't a literal can't be in a catalog.
 QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
     QMap<QString, bool> found;
-    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+    QDirIterator it(folder, {"*.qml", "*.js", "*.cpp", "*.h", "*.mm"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QFileInfo info = it.nextFileInfo();
         QFile file(info.filePath());
         if (!file.open(QIODevice::ReadOnly))
             continue;
@@ -749,6 +758,7 @@ private slots:
             "import json, sys\n"
             "from pathlib import Path\n"
             "request = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
+            "assert 'PRIVATE_FIXTURE_MARKER' not in json.dumps(request)\n"
             "if request['question'].startswith('Write a concise routine report'):\n"
             "    assert len(request['sources']) == 2\n"
             "    answer = 'Scheduled result'\n"
@@ -763,28 +773,129 @@ private slots:
 
         Workspace workspace(directory.filePath("workspace.ini"));
         const auto schedulePath = directory.filePath("routines.ini");
+        const auto claude = directory.filePath("claude");
+        QVERIFY(write(claude, "#!/bin/sh\nexit 1\n"));
+        QVERIFY(QFile::setPermissions(claude, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        ChatHistory chats(directory.filePath("chats.ini"), true);
+        workspace.saveCompanion("Scout", "Fixture instructions");
+        {
+            RoutineScheduler moved(workspace, schedulePath, true);
+            QVERIFY(moved.add("Move me", "Fixture", QDateTime::currentDateTime().addMSecs(300), 0));
+            const auto row = moved.routines().first().toMap();
+            const auto id = row.value("id").toString();
+            QVERIFY(moved.edit(id, "Moved", "Fixture", row.value("next").toLongLong(),
+                               QDateTime::currentMSecsSinceEpoch() + 60000, 60));
+            QTest::qWait(450);
+            QVERIFY(!moved.running());
+            QCOMPARE(moved.routines().first().toMap().value("state").toString(), QString("ready"));
+            moved.remove(id);
+        }
         QString oneOff;
         {
+            AgentProviderRegistry providers(directory.path(), false);
             RoutineScheduler scheduler(workspace, schedulePath, true);
+            scheduler.setProviderRegistry(&providers);
+            scheduler.setChatHistory(&chats);
             QVERIFY(scheduler.add("Once", "Summarize fixture sources", QDateTime::currentDateTime().addMSecs(250), 0));
             oneOff = scheduler.routines().first().toMap().value("id").toString();
+            workspace.selectCompanion({});
             scheduler.toggle(oneOff);
             QTest::qWait(350);
             QCOMPARE(workspace.reports().size(), 0);
             QVERIFY(scheduler.routines().first().toMap().value("paused").toBool());
+            QVERIFY(providers.deferSetup());
             scheduler.toggle(oneOff);
+            scheduler.runNow(oneOff);
+            QTest::qWait(100);
+            QVERIFY(!scheduler.running());
+            QCOMPARE(workspace.reports().size(), 0);
+            QVERIFY(scheduler.routines().first().toMap().value("next").toLongLong() > 0);
+            QVERIFY(providers.completeOnboarding("codex"));
             QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, 6000);
             QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Scheduled result"));
             QCOMPARE(scheduler.routines().first().toMap().value("next").toLongLong(), 0);
+            const auto journal = workspace.runs().first().toMap();
+            QCOMPARE(journal.value("routineId").toString(), oneOff);
+            QVERIFY(journal.value("scheduled").toBool());
+            QVERIFY(!journal.contains("instructions"));
+            QCOMPARE(journal.value("companion").toString(), QString("Scout"));
+            const auto chat = chats.chat(journal.value("chatId").toString());
+            QCOMPARE(chat.value("companion").toString(), QString("Scout"));
+            QCOMPARE(chat.value("routineId").toString(), oneOff);
         }
         RoutineScheduler reopened(workspace, schedulePath, true);
         QCOMPARE(reopened.routines().first().toMap().value("id").toString(), oneOff);
         QCOMPARE(reopened.routines().first().toMap().value("state").toString(), QString("finished"));
         QVERIFY(reopened.add("Hourly", "Summarize fixture sources", QDateTime::currentDateTime().addSecs(3600), 60));
         const auto recurring = reopened.routines().first().toMap();
-        reopened.runNow(recurring.value("id").toString());
+        AgentProviderRegistry registry(directory.path(), false);
+        ModelPrefs prefs(directory.path(), false);
+        QVERIFY(prefs.saveDefaultsForProvider("codex", {{"model", "fixture-model"}}));
+        reopened.setProviderRegistry(&registry);
+        reopened.setModelPrefs(&prefs);
+        reopened.setChatHistory(&chats);
+        const auto recurringId = recurring.value("id").toString();
+        reopened.runNow(recurringId);
+        QVERIFY(reopened.running());
+        // Switching before either worker finishes must not redirect their sources.
+        QVERIFY(registry.setActiveProvider("claude"));
         QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 2, 6000);
         QCOMPARE(reopened.routines().first().toMap().value("next"), recurring.value("next"));
+        const auto manual = workspace.runs().first().toMap();
+        QCOMPARE(manual.value("routineId").toString(), recurringId);
+        QVERIFY(!manual.value("scheduled").toBool());
+        QCOMPARE(manual.value("provider").toString(), QString("codex"));
+        QCOMPARE(manual.value("model").toString(), QString("fixture-model"));
+        QCOMPARE(chats.chat(manual.value("chatId").toString()).value("provider").toString(), QString("codex"));
+
+        reopened.runNow(recurringId);
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.running(), 5000);
+        const auto failed = workspace.runs().first().toMap();
+        QCOMPARE(failed.value("state").toString(), QString("failed"));
+        QCOMPARE(failed.value("provider").toString(), QString("claude"));
+        QVERIFY(failed.value("runId") != manual.value("runId"));
+        reopened.runNow(recurringId);
+        reopened.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.running(), 5000);
+        QCOMPARE(workspace.runs().size(), 4);
+        QCOMPARE(workspace.runs().first().toMap().value("state").toString(), QString("stopped"));
+        QCOMPARE(workspace.reports().size(), 2);
+
+        Meetings events(workspace, directory.filePath("events"), true);
+        reopened.watchMeetings(events);
+        QVERIFY(registry.setActiveProvider("codex"));
+        workspace.saveCompanion("Private", "PRIVATE_FIXTURE_MARKER");
+        QVERIFY(reopened.saveAgent({}, "Linux", "Check public release notes", "task", "linux", true));
+        const auto agentId = reopened.routines().first().toMap().value("id").toString();
+        QVERIFY(events.addTask("Linux PRIVATE_FIXTURE_MARKER"));
+        QVERIFY(reopened.routines().first().toMap().value("queued").toBool());
+        QCOMPARE(reopened.pendingCount(), 0);
+        // Changing providers before dispatch must drop automatic permission for this occurrence.
+        QVERIFY(registry.setActiveProvider("claude"));
+        QCOMPARE(reopened.pendingCount(), 1);
+        QVERIFY(registry.setActiveProvider("codex"));
+        QCoreApplication::processEvents();
+        QVERIFY(!reopened.running());
+        reopened.dismiss(agentId);
+        QVERIFY(events.addTask("Review LINUX PRIVATE_FIXTURE_MARKER"));
+        QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 3, 7000);
+        const auto automatic = workspace.runs().first().toMap();
+        QCOMPARE(automatic.value("trigger").toString(), QString("task"));
+        QCOMPARE(automatic.value("routineId").toString(), agentId);
+        QVERIFY(automatic.value("scheduled").toBool());
+        QVERIFY(automatic.value("matchedAt").toLongLong() > 0);
+        QVERIFY(!automatic.contains("pendingId"));
+        QVERIFY(!QJsonDocument::fromVariant(automatic).toJson().contains("PRIVATE_FIXTURE_MARKER"));
+        QVERIFY(events.addTask("Linux PRIVATE_FIXTURE_MARKER again"));
+        QCOMPARE(reopened.pendingCount(), 1);
+        QCoreApplication::processEvents();
+        QVERIFY(!reopened.running());
+        reopened.runNow(agentId);
+        QCOMPARE(reopened.pendingCount(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 4, 7000);
+        const auto approved = workspace.runs().first().toMap();
+        QCOMPARE(approved.value("trigger").toString(), QString("task"));
+        QVERIFY(!approved.value("scheduled").toBool());
     }
 
     void recognizesMeetingLinks() {
@@ -797,6 +908,37 @@ private slots:
         QVERIFY(!workspace.isMeetingPage(QUrl("https://meet.google.com/landing")));
     }
 
+#ifdef Q_OS_MACOS
+    void macMeetingRecoveryChecksWaveSamplesWithoutUsingTheMicrophone() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto data = directory.filePath("meetings");
+        QVERIFY(QDir().mkpath(data + "/complete"));
+        QVERIFY(QDir().mkpath(data + "/empty"));
+        // 16 kHz, 16-bit mono PCM. A header alone must not count as a recording.
+        const QByteArray header = QByteArray::fromHex(
+            "524946462401000057415645666d74201000000001000100803e0000007d0000020010006461746100010000");
+        QVERIFY(write(data + "/complete/audio.wav", header + QByteArray(256, char(0))));
+        QVERIFY(write(data + "/empty/audio.wav", header));
+        QSettings settings(data + "/meetings.ini", QSettings::IniFormat);
+        settings.setValue("records", QVariantList{
+            QVariantMap{{"id", "complete"}, {"state", "capturing"}},
+            QVariantMap{{"id", "empty"}, {"state", "capturing"}}
+        });
+        settings.sync();
+        Workspace store(directory.filePath("workspace.ini"));
+        Meetings recorder(store, data, true);
+        QCOMPARE(recorder.entries().size(), 2);
+        QCOMPARE(recorder.entries().at(0).toMap().value("state").toString(), QString("saved"));
+        QCOMPARE(recorder.entries().at(1).toMap().value("state").toString(), QString("interrupted"));
+        recorder.refreshDevices();
+        QCOMPARE(recorder.devices().size(), 1);
+        recorder.start("Unavailable input", "default", "desktop");
+        QVERIFY(!recorder.captureActive());
+        QVERIFY(!recorder.notice().isEmpty());
+        QCOMPARE(recorder.entries().size(), 2);
+    }
+#else
     void meetingCapturePausesResumesAndCombinesAudio() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -880,7 +1022,83 @@ private slots:
         meetings.finishRecording();
         QTRY_COMPARE_WITH_TIMEOUT(dictated.size(), 1, 8500);
         QCOMPARE(dictated.first().first().toString(), QString("A dictated draft."));
+        QVERIFY(meetings.tasks().isEmpty());
+        QVERIFY(!meetings.entries().first().toMap().contains("keyPoints"));
 
+        QVERIFY(write(whisper, "#!/bin/sh\nprintf '%s' 'Good morning. We approved the launch date. "
+                    "Sam will send the slides by Friday. Sam will send the slides by Friday. "
+                    "Do we need to order lunch? We will not book a room.' > draft-transcript.txt\n"));
+        QVERIFY(QFile::setPermissions(whisper, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(meetings.autoTranscribe());
+        meetings.start("Weekly review", "fixture-mic", "");
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        QTest::qWait(400);
+        meetings.finishRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 8500);
+        const auto saved = meetings.entries().first().toMap();
+        QCOMPARE(saved.value("state").toString(), QString("transcribed"));
+        QCOMPARE(saved.value("keyPoints").toStringList().first(), QString("We approved the launch date."));
+        QCOMPARE(meetings.tasks().size(), 1);
+        QCOMPARE(meetings.tasks().first().toMap().value("text").toString(), QString("Sam will send the slides by Friday."));
+        QVERIFY(workspace.reports().isEmpty());
+        QCOMPARE(dictated.size(), 1);
+        meetings.setAutoTranscribe(false);
+        meetings.start("Manual", "fixture-mic", "");
+        QTRY_COMPARE(meetings.state(), QString("recording"));
+        QTest::qWait(400);
+        meetings.finishRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 8500);
+        QCOMPARE(meetings.entries().first().toMap().value("state").toString(), QString("saved"));
+        QVERIFY(!Meetings(workspace, data, true).autoTranscribe());
+
+    }
+
+#endif
+    void localFollowUpsRespectDismissalAndReset() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto data = directory.filePath("meetings");
+        const auto id = QString(32, 'a');
+        const auto folder = data + "/" + id;
+        QVERIFY(QDir().mkpath(folder));
+        const auto header = QByteArray::fromHex(
+            "524946462401000057415645666d74201000000001000100803e0000007d0000020010006461746100010000");
+        QVERIFY(write(folder + "/audio.wav", header + QByteArray(256, char(0))));
+        QSettings seed(data + "/meetings.ini", QSettings::IniFormat);
+        seed.setValue("records", QVariantList{QVariantMap{{"id", id}, {"channels", 2}, {"state", "saved"}}});
+        seed.sync();
+        const auto engine = directory.filePath("whisper-cli");
+        const auto model = directory.filePath("model.bin");
+        QVERIFY(write(model, "fixture model"));
+        QVERIFY(write(engine, "#!/bin/sh\nprintf '%s\\n' '(speaker 0) Päätettiin jatkaa perjantaina.' "
+            "'(speaker 1) Lähetän muistiinpanot huomenna.' 'Jag ska boka lokalen.' > draft-transcript.txt\n"));
+        QVERIFY(QFile::setPermissions(engine, QFile::ReadOwner | QFile::ExeOwner));
+        const auto original = qgetenv("WAYPOINT_WHISPER_CLI");
+        const auto restoreEngine = qScopeGuard([&] {
+            if (original.isNull())
+                qunsetenv("WAYPOINT_WHISPER_CLI");
+            else
+                qputenv("WAYPOINT_WHISPER_CLI", original);
+        });
+        qputenv("WAYPOINT_WHISPER_CLI", engine.toUtf8());
+        Workspace store(directory.filePath("workspace.ini"));
+        Meetings recorder(store, data, true);
+        recorder.setModelPath(model);
+        recorder.transcribe(id, "auto", "");
+        QTRY_COMPARE(recorder.state(), QString("idle"));
+        QCOMPARE(recorder.entries().first().toMap().value("keyPoints").toStringList(),
+                 QStringList{"Päätettiin jatkaa perjantaina."});
+        QCOMPARE(recorder.tasks().size(), 2);
+        QCOMPARE(recorder.tasks().first().toMap().value("text").toString(), QString("Lähetän muistiinpanot huomenna."));
+        recorder.removeTask(recorder.tasks().first().toMap().value("id").toString());
+        recorder.transcribe(id, "auto", "");
+        QTRY_COMPARE(recorder.state(), QString("idle"));
+        QCOMPARE(recorder.tasks().size(), 1);
+        QCOMPARE(recorder.tasks().first().toMap().value("text").toString(), QString("Jag ska boka lokalen."));
+        QVERIFY(store.reports().isEmpty());
+        recorder.reset();
+        QVERIFY(recorder.tasks().isEmpty());
+        QVERIFY(Meetings(store, data, true).tasks().isEmpty());
     }
 
     void meetingsImportTranscribeAndSaveNotes() {
@@ -945,6 +1163,12 @@ private slots:
         QString verifiedNotes;
         {
             Meetings meetings(workspace, data, true);
+            RoutineScheduler agents(workspace, directory.filePath("meeting-agents.ini"), true);
+            agents.watchMeetings(meetings);
+            QVERIFY(agents.saveAgent({}, "Check Juniper", "Look up public news", "meeting", "JUNIPER", false));
+            const auto ruleId = agents.routines().first().toMap().value("id").toString();
+            QVERIFY(agents.saveAgent({}, "Commitments", "Look up public news", "followUp", "review", false));
+            QVERIFY(agents.saveAgent({}, "Task", "Research", "task", "", false));
             meetings.setModelPath(model);
             meetings.importAudio(QUrl::fromLocalFile(realSpeech ? realAudio : audio), "Verification meeting");
             QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
@@ -958,6 +1182,27 @@ private slots:
                 QVERIFY2(words.contains("country", Qt::CaseInsensitive), qPrintable(meetings.notice() + " " + words));
             else
                 QVERIFY2(words.contains("Sam owns"), qPrintable(meetings.notice()));
+            if (!realSpeech) {
+                QCOMPARE(agents.pendingCount(), 2);
+                QCOMPARE(agents.routines().at(1).toMap().value("pendingId"), meetings.tasks().first().toMap().value("id"));
+                QCOMPARE(agents.routines().last().toMap().value("pendingId").toString(), id);
+                agents.dismiss(ruleId);
+                QCOMPARE(meetings.tasks().size(), 1);
+                const auto task = meetings.tasks().first().toMap();
+                QCOMPARE(task.value("meetingId").toString(), id);
+                QCOMPARE(task.value("text").toString(), QString("Sam owns the next review."));
+                meetings.setTaskDone(task.value("id").toString(), true);
+                QCOMPARE(agents.pendingCount(), 0);
+                meetings.transcribe(id, "en", "Project Juniper");
+                QTRY_COMPARE_WITH_TIMEOUT(meetings.state(), QString("idle"), 7000);
+                QCOMPARE(agents.pendingCount(), 0);
+                QCOMPARE(meetings.tasks().size(), 1);
+                QVERIFY(meetings.tasks().first().toMap().value("done").toBool());
+                QVERIFY(!meetings.addTask("   "));
+                QVERIFY(meetings.addTask("Plan next sprint"));
+                QCOMPARE(agents.pendingCount(), 1);
+                QCOMPARE(agents.routines().first().toMap().value("pendingId"), meetings.tasks().first().toMap().value("id"));
+            }
             meetings.summarize(id);
             QTRY_COMPARE_WITH_TIMEOUT(workspace.reports().size(), 1, liveNotes ? 40000 : 7000);
             verifiedNotes = workspace.reports().first().toMap().value("body").toString();
@@ -971,6 +1216,11 @@ private slots:
         QVERIFY(!reopened.transcript(id).isEmpty());
         QCOMPARE(reopened.entries().first().toMap().value("summary").toString(), verifiedNotes);
         if (!realSpeech) {
+            QCOMPARE(reopened.tasks().size(), 2);
+            QVERIFY(reopened.tasks().last().toMap().value("done").toBool());
+            Meetings guest(workspace, data, false);
+            QVERIFY(guest.tasks().isEmpty());
+            QVERIFY(!guest.addTask("private"));
             const auto existing = reopened.transcript(id);
             QVERIFY(write(speech, "#!/usr/bin/env python3\nimport time\ntime.sleep(10)\n"));
             QVERIFY(QFile::setPermissions(speech, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
@@ -983,6 +1233,12 @@ private slots:
         workspace.saveReport("A separate report", "Keep this.");
         reopened.remove(id);
         QVERIFY(reopened.entries().isEmpty());
+        if (!realSpeech) {
+            QCOMPARE(reopened.tasks().size(), 1);
+            QCOMPARE(reopened.tasks().first().toMap().value("text").toString(), QString("Plan next sprint"));
+            reopened.removeTask(reopened.tasks().first().toMap().value("id").toString());
+            QVERIFY(reopened.tasks().isEmpty());
+        }
         QVERIFY(!QFileInfo::exists(QDir(data).filePath(id)));
         QCOMPARE(workspace.reports().size(), 1);
         QCOMPARE(workspace.reports().first().toMap().value("body").toString(), QString("Keep this."));
@@ -1204,6 +1460,8 @@ private slots:
         DocumentAttachments documentAttachments(workspace);
         TestFilePicker filePicker;
         TestFilePicker downloadPicker;
+        TestFilePicker calendarPicker;
+        MeetingCalendar meetingCalendar(dir.filePath("calendar.ini"), true);
         const auto chatsPath = dir.filePath("chats.ini");
         QString savedChat;
         {
@@ -1213,10 +1471,28 @@ private slots:
             QCOMPARE(earlierSession.saveDraft(savedChat, "What did Alpha cost?"), savedChat);
         }
         ChatHistory chatHistory(chatsPath, true);
-        RoutineScheduler routines(workspace, dir.filePath("routines.ini"), false);
+        RoutineScheduler routines(workspace, dir.filePath("routines.ini"), true);
+        routines.setProviderRegistry(&agentProviders);
+        {
+            QSettings seed(dir.filePath("meetings/meetings.ini"), QSettings::IniFormat);
+            seed.setValue("records", QVariantList{QVariantMap{
+                {"id", "sample"}, {"title", "Design review"}, {"state", "transcribed"},
+                {"summary", "Try the new workspace on a smaller display."},
+                {"keyPoints", QStringList{"The team approved the layout."}}
+            }});
+            seed.setValue("tasks", QVariantList{QVariantMap{
+                {"id", "task1"}, {"text", "Alex will test the workspace."}, {"meetingId", "sample"}, {"done", false}
+            }});
+        }
+        QVERIFY(QDir().mkpath(dir.filePath("meetings/sample")));
+        QVERIFY(write(dir.filePath("meetings/sample/transcript.txt"),
+                      "We discussed the cobalt prototype. Alex will test the workspace."));
         Meetings meetings(workspace, dir.filePath("meetings"), true);
+        routines.watchMeetings(meetings);
+        routines.watchCalendar(meetingCalendar);
         meetings.setProviderRegistry(&agentProviders);
         meetings.setModelPrefs(&modelPrefs);
+        WorkspaceContext workspaceContext(dir.path(), false, workspace, meetings, libraryProjects);
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&chatHistory] { chatHistory.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("chats"), [&taskScratchpad] { taskScratchpad.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("meetings"), [&meetings] { meetings.reset(); });
@@ -1262,11 +1538,19 @@ private slots:
             context->setContextProperty("chatHistory", &chats);
             context->setContextProperty("routineScheduler", &routines);
             context->setContextProperty("meetings", &meetings);
+            context->setContextProperty("meetingCalendar", &meetingCalendar);
+            context->setContextProperty("calendarPicker", &calendarPicker);
+            context->setContextProperty("workspaceContext", &workspaceContext);
+            auto *onboarding = new ProfileOnboarding(store, &agentProviders, &modelPrefs, false, &target);
+            context->setContextProperty("profileOnboarding", onboarding);
             context->setContextProperty("privateSession", false);
             context->setContextProperty("profileName", profile);
             context->setContextProperty("profileDirectory", dir.path());
             context->setContextProperty("startupPages", QStringList());
         };
+        // The user can start fresh without ever loading the interrupted page.
+        QVERIFY(!workspace.beginSession());
+        workspace.saveSession({"http://127.0.0.1:1/interrupted"});
         configureWindow(engine, workspace, chatHistory, QDir(dir.path()).dirName());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -1276,8 +1560,526 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
+        {
+            auto *chooser = window->findChild<QObject *>("sessionRecoveryDialog");
+            QVERIFY(chooser);
+            QTRY_VERIFY(chooser->property("opened").toBool());
+            QCOMPARE(window->property("tabCount").toInt(), 0);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QVERIFY(chooser->property("opened").toBool());
+            auto *fresh = item(chooser->property("contentItem").value<QQuickItem *>(), "discardSession");
+            QVERIFY(fresh && QMetaObject::invokeMethod(fresh, "click"));
+            QTRY_VERIFY(!chooser->property("visible").toBool());
+            QCOMPARE(window->property("tabCount").toInt(), 1);
+            QVERIFY(workspace.sessionTabs().isEmpty());
+        }
+        // A clean profile can browse without an installed CLI. Setup must never
+        // submit the draft that prompted it, including after a successful retry.
+        {
+            QTemporaryDir bin;
+            QVERIFY(bin.isValid());
+            const auto priorPath = qgetenv("PATH");
+            const auto restorePath = qScopeGuard([&] { qputenv("PATH", priorPath); });
+            qputenv("PATH", bin.path().toUtf8());
+            auto *picker = window->findChild<QObject *>("providerOnboardingDialog");
+            QVERIFY(picker);
+            QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            auto *content = picker->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            auto *skip = item(content, "browseWithoutAI");
+            auto *confirm = item(content, "confirmProviderOnboarding");
+            auto *refresh = item(content, "refreshProvidersButton");
+            QVERIFY(skip && confirm && refresh);
+            QVERIFY(!confirm->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(skip, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QVERIFY(agentProviders.setupDeferred());
+            QVERIFY(!window->property("companionVisible").toBool());
+            // Browsing examples and editing a draft needs no CLI. Setup must leave it unscheduled.
+            QVERIFY(QMetaObject::invokeMethod(window, "openDashboardLibrary",
+                Q_ARG(QVariant, QVariant("routines")), Q_ARG(QVariant, QVariant())));
+            auto *example = item(window->contentItem(), "browserUpdatesExample");
+            auto *editor = window->findChild<QObject *>("routineEditor");
+            QVERIFY(example && example->isVisible() && editor);
+            QVERIFY(QMetaObject::invokeMethod(example, "click"));
+            QTRY_VERIFY(editor->property("opened").toBool());
+            QVERIFY(!picker->property("visible").toBool());
+            auto *question = item(window->contentItem(), "routineQuestion");
+            auto *schedule = item(window->contentItem(), "saveRoutine");
+            QVERIFY(question && schedule);
+            question->setProperty("text", "My unscheduled question");
+            QVERIFY(QMetaObject::invokeMethod(schedule, "click"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            QVERIFY(QMetaObject::invokeMethod(skip, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QVERIFY(editor->property("opened").toBool());
+            QCOMPARE(question->property("text").toString(), QString("My unscheduled question"));
+            QVERIFY(QMetaObject::invokeMethod(editor, "reject"));
+            QTRY_VERIFY(!editor->property("visible").toBool());
+            QVERIFY(routines.routines().isEmpty());
+            window->setProperty("libraryVisible", false);
+            QVERIFY(QMetaObject::invokeMethod(window, "toggleCompanion"));
+            auto *draft = item(window->contentItem(), "prompt");
+            auto *send = item(window->contentItem(), "sendCompanionMessage");
+            QVERIFY(draft && send);
+            QTRY_COMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+            QVERIFY(QMetaObject::invokeMethod(send, "click"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            const auto fakeTool = bin.filePath("codex");
+            QVERIFY(write(fakeTool, "#!/bin/sh\nexit 1\n"));
+            QVERIFY(QFile::setPermissions(fakeTool, QFile::ReadOwner | QFile::ExeOwner));
+            QVERIFY(QMetaObject::invokeMethod(refresh, "click"));
+            QTRY_VERIFY(confirm->isEnabled());
+            QCOMPARE(picker->property("selectedProvider").toString(), QString("codex"));
+            QVERIFY(QMetaObject::invokeMethod(confirm, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QVERIFY(!agentProviders.setupDeferred());
+            QVERIFY(!window->property("companionRunning").toBool());
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+            // Switch an already configured profile through the visible companion control.
+            const auto otherTool = bin.filePath("claude");
+            QVERIFY(QFile::copy(fakeTool, otherTool));
+            auto *toggle = item(window->contentItem(), "switchProviderButton");
+            QVERIFY(toggle && toggle->isVisible());
+            QVERIFY(toggle->property("text").toString().contains("Codex"));
+            QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            auto *claude = item(content, "selectProvider-claude");
+            QVERIFY(claude && claude->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(claude, "click"));
+            QVERIFY(QMetaObject::invokeMethod(confirm, "click"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QCOMPARE(agentProviders.activeProvider(), QString("claude"));
+            QCOMPARE(AgentProviderRegistry(dir.path(), false).activeProvider(), QString("claude"));
+            QVERIFY(toggle->property("text").toString().contains("Claude"));
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+            QVERIFY(!window->property("companionRunning").toBool());
+        }
+        agentProviders.reset();
+        window->setProperty("browserStatus", QString());
+
+        auto *dashboard = item(window->contentItem(), "workspaceDashboard");
+        QVERIFY(dashboard && dashboard->isVisible());
+        auto *point = item(dashboard, "meetingPoint-0");
+        QVERIFY(point && point->property("text").toString() == "The team approved the layout.");
+        auto *suggestion = item(dashboard, "dashboardTask-0");
+        QVERIFY(suggestion && QMetaObject::invokeMethod(suggestion, "click"));
+        QTRY_VERIFY(meetings.tasks().first().toMap().value("done").toBool());
+        auto *done = item(dashboard, "showCompletedTasks");
+        QVERIFY(done && QMetaObject::invokeMethod(done, "click"));
+        suggestion = item(dashboard, "dashboardTask-0");
+        QVERIFY(suggestion && suggestion->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(suggestion, "click"));
+        QTRY_VERIFY(!meetings.tasks().first().toMap().value("done").toBool());
+        auto *draftTask = item(dashboard, "newDashboardTask");
+        QVERIFY(draftTask);
+        draftTask->setProperty("text", "Send the notes");
+        QVERIFY(QMetaObject::invokeMethod(draftTask, "accepted"));
+        QCOMPARE(meetings.tasks().size(), 2);
+        {
+            auto *review = item(dashboard, "reviewWorkspaceContext");
+            auto *agent = item(window->contentItem(), "companion");
+            QVERIFY(review && agent);
+            QVERIFY(workspace.saveMemory({}, "Omit my profile note"));
+            QVERIFY(QMetaObject::invokeMethod(review, "click"));
+            QTRY_VERIFY(item(window->contentItem(), "attachWorkspaceContext"));
+            auto *preview = item(window->contentItem(), "contextPreview");
+            QVERIFY(preview && preview->property("text").toString().contains("Send the notes"));
+            QVERIFY(preview->property("text").toString().contains("Omit my profile note"));
+            for (const auto &key : {"notes", "meetings", "projects", "tasks"}) {
+                auto *box = item(window->contentItem(), QString("contextInclude-") + key);
+                QVERIFY(box && QMetaObject::invokeMethod(box, "click"));
+            }
+            auto *attach = item(window->contentItem(), "attachWorkspaceContext");
+            QVERIFY(!attach->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "contextInclude-tasks"), "click"));
+            QVERIFY(attach->isEnabled());
+            QVERIFY(agent->property("attachedPages").value<QJSValue>().toVariant().toList().isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "attachWorkspaceContext"), "click"));
+            QTRY_VERIFY(!item(window->contentItem(), "attachWorkspaceContext"));
+            const auto sources = agent->property("attachedPages").value<QJSValue>().toVariant().toList();
+            QCOMPARE(sources.size(), 1);
+            QCOMPARE(sources.first().toMap().value("text").toString(), workspaceContext.preview());
+            QVariant draft;
+            QVERIFY(QMetaObject::invokeMethod(agent, "draftRequest", Q_RETURN_ARG(QVariant, draft),
+                                              Q_ARG(QVariant, QVariant("ask"))));
+            const auto request = draft.canConvert<QJSValue>() ? draft.value<QJSValue>().toVariant().toMap() : draft.toMap();
+            QVERIFY(!request.value("useMemory").toBool());
+            const auto attached = request.value("sources").toList();
+            QCOMPARE(attached.size(), 1);
+            const auto content = attached.first().toMap().value("text").toString();
+            QVERIFY(content.contains("Send the notes"));
+            QVERIFY(!content.contains("Omit my profile note"));
+            QVERIFY(!content.contains("Design review"));
+            QVERIFY(!content.contains("The team approved the layout."));
+            QVERIFY(!window->property("companionRunning").toBool());
+            meetings.setTaskDone("task1", true);
+            QVERIFY(agent->property("attachedPages").value<QJSValue>().toVariant().toList().isEmpty());
+            meetings.setTaskDone("task1", false);
+            QVERIFY(workspace.saveMemory({}, {}));
+        }
+        {
+            const auto pinned = chatHistory.appendExchange({}, "Pinned conversation", "Answer");
+            const auto recent = chatHistory.appendExchange({}, "Another conversation", "Answer");
+            QVERIFY(chatHistory.setPinned(pinned, true));
+            QTRY_VERIFY(item(dashboard, "dashboard-chats-0"));
+            const auto firstChat = [&]() {
+                const auto *row = item(dashboard, "dashboard-chats-0");
+                const auto data = row ? row->property("modelData") : QVariant();
+                const auto entry = data.canConvert<QJSValue>() ? data.value<QJSValue>().toVariant() : data;
+                return entry.toMap().value("id").toString();
+            };
+            QTRY_COMPARE(firstChat(), pinned);
+            QVERIFY(chatHistory.setArchived(pinned, true));
+            QTRY_COMPARE(firstChat(), recent);
+            QVERIFY(chatHistory.remove(pinned));
+            QVERIFY(chatHistory.remove(recent));
+        }
+        auto *taskOptions = item(dashboard, "taskOptions-1");
+        QVERIFY(taskOptions && QMetaObject::invokeMethod(taskOptions, "click"));
+        QTRY_VERIFY(item(window->contentItem(), "skillFromTask-1"));
+        QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "skillFromTask-1"), "click"));
+        auto *skillDraft = window->findChild<QObject *>("skillEditor");
+        QTRY_VERIFY(skillDraft && skillDraft->property("opened").toBool());
+        auto *skillSteps = item(window->contentItem(), "skillInstructions");
+        QVERIFY(skillSteps && skillSteps->property("text").toString() == "Alex will test the workspace.");
+        QVERIFY(workspace.workflows().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(skillDraft, "reject"));
+        QTRY_VERIFY(!skillDraft->property("visible").toBool());
+        window->setProperty("libraryVisible", false);
+        dashboard = item(window->contentItem(), "workspaceDashboard");
+        auto *source = item(dashboard, "taskSource-1");
+        QVERIFY(source && QMetaObject::invokeMethod(source, "click"));
+        QCOMPARE(window->property("libraryMode").toString(), QString("meetings"));
+        window->setProperty("libraryVisible", false);
+        dashboard = item(window->contentItem(), "workspaceDashboard");
+        QVERIFY(dashboard);
+        auto *toggle = item(window->contentItem(), "toggleDashboard");
+        auto *compact = item(window->contentItem(), "compactDashboard");
+        QVERIFY(toggle && compact && !compact->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+        QTRY_VERIFY(compact->isVisible());
+        auto *floatButton = item(window->contentItem(), "compactFloatDashboard");
+        QVERIFY(floatButton && floatButton->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(floatButton, "click"));
+        const auto floating = [&]() {
+            return qobject_cast<QQuickWindow *>(engine.newQObject(window).property("floatingDashboard").toQObject());
+        };
+        QTRY_VERIFY(floating() && floating()->isVisible());
+        {
+            auto *draft = item(floating()->contentItem(), "floatingTaskDraft");
+            QVERIFY(draft);
+            draft->setProperty("text", "Check the popout");
+            QVERIFY(QMetaObject::invokeMethod(draft, "accepted"));
+            QTRY_COMPARE(meetings.tasks().first().toMap().value("text").toString(), QString("Check the popout"));
+            auto *task = item(floating()->contentItem(), "floatingTask-0");
+            QVERIFY(task && QMetaObject::invokeMethod(task, "click"));
+            QTRY_VERIFY(meetings.tasks().first().toMap().value("done").toBool());
+            meetings.removeTask(meetings.tasks().first().toMap().value("id").toString());
+            QVERIFY(floating()->close());
+            QTRY_VERIFY(!floating());
+            QVERIFY(window->isVisible() && compact->isVisible());
+            QCOMPARE(meetings.state(), QString("idle"));
+        }
+        workspace.saveReport("Laptop comparison", "Compare battery life and weight.");
+        QTRY_VERIFY(item(dashboard, "dashboard-meetings-0"));
+        if (const auto path = qEnvironmentVariable("WAYPOINT_DASHBOARD_SCREENSHOT"); !path.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(path));
+        }
+        QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+        QTRY_VERIFY(!compact->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(item(dashboard, "dashboard-meetings-0"), "click"));
+        QCOMPARE(window->property("libraryMode").toString(), QString("meetings"));
+        auto *detailText = item(window->contentItem(), "meetingDetailText");
+        QVERIFY(detailText);
+        QTRY_COMPARE(detailText->property("text").toString(), QString("Try the new workspace on a smaller display."));
+        auto *meetingSearch = item(window->contentItem(), "meetingSearch");
+        auto *meetingList = item(window->contentItem(), "meetingList");
+        QVERIFY(meetingSearch && meetingList);
+        for (const auto &query : {"DESIGN", "smaller", "approved"}) {
+            meetingSearch->setProperty("text", QString::fromLatin1(query));
+            QTRY_COMPARE(meetingList->property("count").toInt(), 1);
+        }
+        meetingSearch->setProperty("text", "COBALT");
+        QTRY_COMPARE(meetingList->property("count").toInt(), 1);
+        QTRY_VERIFY(item(window->contentItem(), "meetingResult-sample"));
+        QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "meetingResult-sample"), "click"));
+        QTRY_COMPARE(detailText->property("selectedText").toString(), QString("cobalt"));
+        QVERIFY(QMetaObject::invokeMethod(window, "openAgentSource", Q_ARG(QVariant, QVariant("sample")),
+                                          Q_ARG(QVariant, QVariant("Alex will test the workspace."))));
+        QTRY_COMPARE(detailText->property("selectedText").toString(), QString("Alex will test the workspace."));
+        meetingSearch->setProperty("text", "unmatched term");
+        QTRY_COMPARE(meetingList->property("count").toInt(), 0);
+        QVERIFY(!detailText->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(window, "openDashboardMeeting", Q_ARG(QVariant, QVariant("sample"))));
+        QTRY_VERIFY(detailText->isVisible() && meetingSearch->property("text").toString().isEmpty());
+        window->setProperty("libraryVisible", false);
+        dashboard = item(window->contentItem(), "workspaceDashboard");
+        QVERIFY(dashboard);
+        QTRY_VERIFY(item(dashboard, "dashboard-reports-0"));
+        QVERIFY(QMetaObject::invokeMethod(item(dashboard, "dashboard-reports-0"), "click"));
+        QCOMPARE(window->property("libraryMode").toString(), QString("reports"));
+        QCOMPARE(engine.newQObject(window).property("selectedReport").property("title").toString(), QString("Laptop comparison"));
+        window->setProperty("libraryVisible", false);
+        window->setProperty("selectedReport", QVariant::fromValue(nullptr));
+        workspace.clearReports();
+        QTRY_VERIFY(item(window->contentItem(), "workspaceDashboard"));
+
         auto *address = item(window->contentItem(), "addressField");
         QVERIFY(address);
+        {
+            const QSize originalSize = window->size();
+            const auto capture = [&](const QString &name, QQuickItem *accentButton = nullptr) {
+                const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR");
+                if (folder.isEmpty())
+                    return;
+                const auto shot = window->grabWindow();
+                QVERIFY(shot.save(QDir(folder).filePath(name + ".png")));
+                if (accentButton) {
+                    // Sample the rendered fill inside the left padding, clear of text and corners.
+                    const auto point = accentButton->mapToScene(QPointF(8, accentButton->height() / 2));
+                    const auto pixel = (point * shot.devicePixelRatio()).toPoint();
+                    QVERIFY(shot.valid(pixel));
+                    QCOMPARE(shot.pixelColor(pixel).rgb(), theme.accent().rgb());
+                }
+            };
+            auto *toggle = item(window->contentItem(), "toggleActivitySidebar");
+            auto *send = item(window->contentItem(), "sendCompanionMessage");
+            auto *providerSwitch = item(window->contentItem(), "switchProviderButton");
+            QVERIFY(toggle && send && providerSwitch);
+            window->resize(720, 780);
+            QTRY_VERIFY(!window->property("sidebarDocked").toBool());
+            QTRY_VERIFY(address->width() >= 94 && send->isVisible()
+                        && send->mapToScene(QPointF(send->width(), 0)).x() <= window->width());
+            QTRY_VERIFY(providerSwitch->isVisible() && providerSwitch->width() > 0
+                        && providerSwitch->mapToScene(QPointF(providerSwitch->width(), 0)).x() <= window->width());
+            QTest::qWait(150);
+            capture("compact");
+            QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+            auto *drawer = window->findChild<QObject *>("activityDrawer");
+            QVERIFY(drawer);
+            QTRY_VERIFY(drawer->property("opened").toBool());
+            auto *side = drawer->property("contentItem").value<QQuickItem *>();
+            QVERIFY(side);
+            auto *routinesButton = item(side, "sideRoutines");
+            QVERIFY(routinesButton && routinesButton->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(routinesButton, "click"));
+            QTRY_VERIFY(!drawer->property("visible").toBool());
+            QCOMPARE(window->property("libraryMode").toString(), QString("routines"));
+            capture("routines");
+            auto *preset = item(window->contentItem(), "meetingAgentExample");
+            QVERIFY(preset && QMetaObject::invokeMethod(preset, "click"));
+            auto *agentEditor = window->findChild<QObject *>("routineEditor");
+            QTRY_VERIFY(agentEditor && agentEditor->property("opened").toBool());
+            auto *trigger = item(window->contentItem(), "agentTrigger");
+            auto *keyword = item(window->contentItem(), "agentKeyword");
+            auto *automatic = item(window->contentItem(), "agentAutomatic");
+            auto *saveAgent = item(window->contentItem(), "saveRoutine");
+            QVERIFY(trigger && keyword && automatic && saveAgent);
+            QCOMPARE(trigger->property("currentIndex").toInt(), 0);
+            QCOMPARE(keyword->property("text").toString(), QString("Linux"));
+            QVERIFY(!automatic->property("checked").toBool());
+            QVERIFY(routines.routines().isEmpty());
+            QVERIFY(agentProviders.setActiveProvider("codex"));
+            QVERIFY(automatic->isEnabled());
+            QTest::qWait(150);
+            capture("agents-editor");
+            QVERIFY(QMetaObject::invokeMethod(automatic, "click"));
+            QVERIFY(automatic->property("checked").toBool());
+            QVERIFY(agentProviders.setActiveProvider("claude"));
+            QVERIFY(!automatic->property("checked").toBool());
+            agentProviders.reset();
+            trigger->setProperty("currentIndex", 1);
+            item(window->contentItem(), "routineName")->setProperty("text", "Linux release check");
+            QVERIFY(QMetaObject::invokeMethod(saveAgent, "click"));
+            QTRY_VERIFY(!agentEditor->property("visible").toBool());
+            QCOMPARE(routines.routines().size(), 1);
+            const auto rule = routines.routines().first().toMap();
+            const auto ruleId = rule.value("id").toString();
+            QCOMPARE(rule.value("trigger").toString(), QString("task"));
+            QVERIFY(rule.value("autoProvider").toString().isEmpty());
+            window->setProperty("libraryVisible", false);
+            QVERIFY(meetings.addTask("Check Linux support before the next release"));
+            QCOMPARE(routines.pendingCount(), 1);
+            auto *reviewAgent = item(window->contentItem(), "reviewAgentMatches");
+            QTRY_VERIFY(reviewAgent && reviewAgent->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(reviewAgent, "click"));
+            QTRY_COMPARE(window->property("libraryMode").toString(), QString("routines"));
+            QTRY_VERIFY(item(window->contentItem(), "dismissMatch-" + ruleId));
+            auto *match = item(window->contentItem(), "agentMatch-" + ruleId);
+            QTRY_VERIFY(match && match->property("text").toString().contains("Check Linux support"));
+            QTest::qWait(150);
+            capture("agents");
+            QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "dismissMatch-" + ruleId), "click"));
+            QCOMPARE(routines.pendingCount(), 0);
+            QVERIFY(!routines.running());
+            routines.remove(ruleId);
+            meetings.removeTask(meetings.tasks().first().toMap().value("id").toString());
+            const auto calendarFile = dir.filePath("planning.ics");
+            const auto starts = QDateTime::currentDateTimeUtc().addSecs(600).toString("yyyyMMdd'T'hhmmss'Z'");
+            QVERIFY(write(calendarFile, "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:sync\nSUMMARY:Weekly design review\n"
+                "DTSTART:" + starts.toUtf8() + "\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\nEND:VCALENDAR\n"));
+            calendarPicker.urls = {QUrl::fromLocalFile(calendarFile).toString()};
+            QVERIFY(QMetaObject::invokeMethod(window, "showCalendar"));
+            auto *chooseCalendar = item(window->contentItem(), "chooseCalendar");
+            QVERIFY(chooseCalendar && QMetaObject::invokeMethod(chooseCalendar, "click"));
+            QTRY_COMPARE(meetingCalendar.events().size(), 3);
+            QVERIFY(!meetingCalendar.connected() && meetingCalendar.reminder().isEmpty());
+            auto *linkCalendar = item(window->contentItem(), "linkCalendar");
+            QVERIFY(linkCalendar && QMetaObject::invokeMethod(linkCalendar, "click"));
+            QTRY_VERIFY(meetingCalendar.connected() && !meetingCalendar.busy());
+            QTest::qWait(150);
+            capture("upcoming");
+            window->setProperty("libraryVisible", false);
+            auto *alert = item(window->contentItem(), "workspaceDashboard");
+            QVERIFY(alert);
+            auto *showReminder = item(alert, "openCalendarReminder");
+            QTRY_VERIFY(showReminder && showReminder->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(showReminder, "click"));
+            QTRY_COMPARE(window->property("libraryMode").toString(), QString("meetings"));
+            auto *disconnect = item(window->contentItem(), "disconnectCalendar");
+            QVERIFY(disconnect && QMetaObject::invokeMethod(disconnect, "click"));
+            QVERIFY(meetingCalendar.events().isEmpty() && !meetingCalendar.connected());
+            QCOMPARE(meetings.state(), QString("idle"));
+            QVERIFY(QMetaObject::invokeMethod(window, "navigate", Q_ARG(QVariant, QVariant("waypoint://agents"))));
+            QTRY_COMPARE(window->property("libraryMode").toString(), QString("routines"));
+            QVERIFY(routines.saveAgent({}, "Briefing watch", "News", "task", "Juniper watch", false));
+            const auto quickSearch = [&](const QString &text) {
+                QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+                QTRY_VERIFY(item(window->contentItem(), "universalSearchInput"));
+                auto *input = item(window->contentItem(), "universalSearchInput");
+                QTRY_VERIFY(input->hasActiveFocus());
+                input->setProperty("text", text);
+                QTest::keyClick(window, Qt::Key_Return);
+                QTRY_VERIFY(!item(window->contentItem(), "universalSearchInput"));
+            };
+            quickSearch("juniper watch");
+            auto *routineSearch = item(window->contentItem(), "routineSearch");
+            QTRY_VERIFY(routineSearch && routineSearch->property("text").toString() == "Briefing watch");
+            routines.remove(routines.routines().first().toMap().value("id").toString());
+            quickSearch("Send the notes");
+            auto *taskDetails = window->findChild<QObject *>("taskDetails");
+            QTRY_VERIFY(taskDetails && taskDetails->property("opened").toBool());
+            auto *taskDetailText = item(window->contentItem(), "taskDetailText");
+            QVERIFY(taskDetailText && taskDetailText->property("text").toString() == "Send the notes");
+            auto *toggleDone = item(window->contentItem(), "toggleTaskDone");
+            QVERIFY(toggleDone && QMetaObject::invokeMethod(toggleDone, "click"));
+            QTRY_VERIFY(!taskDetails->property("visible").toBool());
+            QVERIFY(meetings.tasks().first().toMap().value("done").toBool());
+            meetings.setTaskDone(meetings.tasks().first().toMap().value("id").toString(), false);
+            quickSearch("design review");
+            QTRY_COMPARE(window->property("libraryMode").toString(), QString("meetings"));
+            QVERIFY(QMetaObject::invokeMethod(window, "openSkills", Q_ARG(QVariant, QVariant())));
+            auto *skills = item(window->contentItem(), "skillList");
+            QTRY_VERIFY(skills && skills->isVisible() && skills->property("count").toInt() > 0);
+            QVERIFY(workspace.workflows().isEmpty());
+            window->setProperty("libraryVisible", false);
+            window->resize(1280, 800);
+            QTRY_VERIFY(window->property("sidebarDocked").toBool());
+            QVERIFY(QMetaObject::invokeMethod(window, "toggleCompanion"));
+            QTRY_VERIFY(item(window->contentItem(), "dashboardDraft"));
+            auto *draft = item(window->contentItem(), "dashboardDraft");
+            auto *edit = item(window->contentItem(), "reviewDashboardDraft");
+            QVERIFY(edit);
+            QTRY_VERIFY(draft->isVisible());
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
+            QTest::qWait(180);
+            capture("workspace", edit);
+            workspace.recordRun("Review product brief", "ask", "finished", "Fixture highlights");
+            QTRY_VERIFY(item(window->contentItem(), "dashboard-activity-0"));
+            auto *workspaceFloat = item(window->contentItem(), "workspaceFloatDashboard");
+            QVERIFY(workspaceFloat && workspaceFloat->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(workspaceFloat, "click"));
+            QTRY_VERIFY(floating() && item(floating()->contentItem(), "dashboard-activity-0"));
+            if (const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR"); !folder.isEmpty()) {
+                QTest::qWait(200);
+                QVERIFY(floating()->grabWindow().save(QDir(folder).filePath("floating.png")));
+            }
+            QVERIFY(QMetaObject::invokeMethod(workspaceFloat, "click"));
+            QTRY_VERIFY(!floating());
+            window->requestActivate();
+            auto *historySwitch = item(window->contentItem(), "toggleRecentActivity");
+            QVERIFY(historySwitch && QMetaObject::invokeMethod(historySwitch, "click"));
+            QTRY_VERIFY(!item(window->contentItem(), "dashboard-activity-0"));
+            QVERIFY(QMetaObject::invokeMethod(historySwitch, "click"));
+            QTRY_VERIFY(item(window->contentItem(), "dashboard-activity-0"));
+            draft->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_End);
+            QTest::keyClick(window, Qt::Key_X);
+            QTRY_COMPARE(draft->property("text").toString(), QString("What did Alpha cost?x"));
+            auto *webMode = item(window->contentItem(), "dashboardWebMode");
+            auto *chatMode = item(window->contentItem(), "dashboardChatMode");
+            QVERIFY(webMode && chatMode);
+            QVERIFY(QMetaObject::invokeMethod(webMode, "click"));
+            QTRY_VERIFY(!draft->isVisible());
+            QVERIFY(!edit->isEnabled());
+            auto *search = item(window->contentItem(), "dashboardSearch");
+            QVERIFY(search && search->hasActiveFocus());
+            search->setProperty("text", "sample search");
+            QTRY_VERIFY(edit->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(chatMode, "click"));
+            QTRY_VERIFY(draft->hasActiveFocus());
+            QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?x"));
+            QTest::keyClick(window, Qt::Key_End);
+            QTest::keyClick(window, Qt::Key_Backspace);
+            QVERIFY(QMetaObject::invokeMethod(edit, "click"));
+            auto *prompt = item(window->contentItem(), "prompt");
+            QVERIFY(prompt);
+            QTRY_VERIFY(prompt->hasActiveFocus());
+            QCOMPARE(prompt->property("text").toString(), QString("What did Alpha cost?"));
+            QVERIFY(!window->property("companionRunning").toBool());
+            const auto answer = QString("Opening paragraph.\n\n") + QString("More detail about design. ").repeated(75)
+                + "\nPrivate middle marker\nhttps://example.org/evidence\n"
+                + QString("Other evidence. ").repeated(120) + "\n\nClosing recommendation.";
+            const auto longChat = chatHistory.appendExchange({}, "Review the design", answer);
+            QVERIFY(!longChat.isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(longChat))));
+            auto *expand = item(window->contentItem(), "expandChatReplies");
+            auto *transcript = item(window->contentItem(), "chatTranscript");
+            auto *copy = item(window->contentItem(), "copyChatResult");
+            auto *scroll = item(window->contentItem(), "companionBodyScroll");
+            QVERIFY(expand && transcript && copy && scroll);
+            QTRY_VERIFY(expand->isVisible());
+            const auto compactText = transcript->property("text").toString();
+            QVERIFY(compactText.contains("Opening paragraph.") && compactText.contains("Closing recommendation."));
+            QVERIFY(compactText.contains("https://example.org/evidence"));
+            QVERIFY(!compactText.contains("Private middle marker"));
+            QVERIFY(QMetaObject::invokeMethod(copy, "click"));
+            QCOMPARE(QGuiApplication::clipboard()->text(), answer);
+            expand->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_VERIFY(transcript->property("text").toString().contains(answer));
+            auto *flick = scroll->property("contentItem").value<QQuickItem *>();
+            QVERIFY(flick);
+            QTRY_VERIFY(scroll->property("pendingFraction").toReal() < 0);
+            QTRY_VERIFY(flick->property("contentHeight").toReal() - flick->height() > 350);
+            flick->setProperty("contentY", 310);
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(savedChat))));
+            QVERIFY(chatHistory.chat(longChat).value("expandedReplies").toBool());
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(longChat))));
+            QTRY_VERIFY(scroll->property("pendingFraction").toReal() < 0);
+            QTRY_VERIFY(qAbs(flick->property("contentY").toReal() - 310) < 10);
+            QVERIFY(transcript->property("text").toString().contains(answer));
+            QVERIFY(QMetaObject::invokeMethod(expand, "click"));
+            QCOMPARE(transcript->property("text").toString(), compactText);
+            QVERIFY(QMetaObject::invokeMethod(window, "resumeChat", Q_ARG(QVariant, QVariant(savedChat))));
+            QVERIFY(chatHistory.remove(longChat));
+            QVERIFY(QMetaObject::invokeMethod(window, "toggleFloatingDashboard"));
+            QTRY_VERIFY(floating() && item(floating()->contentItem(), "dashboard-activity-0"));
+            QVERIFY(QMetaObject::invokeMethod(item(floating()->contentItem(), "dashboard-activity-0"), "click"));
+            QTRY_VERIFY(window->property("libraryVisible").toBool());
+            QCOMPARE(window->property("libraryMode").toString(), QString("runs"));
+            QCOMPARE(engine.newQObject(window).property("selectedReport").property("goal").toString(),
+                     QString("Review product brief"));
+            QVERIFY(floating()->isVisible());
+            QVERIFY(floating()->close());
+            QTRY_VERIFY(!floating());
+            window->setProperty("libraryVisible", false);
+            window->requestActivate();
+            window->resize(originalSize);
+        }
         QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
         QTRY_VERIFY(address->hasActiveFocus());
 
@@ -1306,7 +2108,8 @@ private slots:
                                      "<p id='result'>Nothing saved</p></form>")
                         : QByteArray("<title>Start</title><p>Workflow start</p>");
                     if (request.startsWith("GET /catalog "))
-                        body = QByteArray("<title>Catalog</title><main><a href='/alpha'>Alpha item</a>"
+                        body = QByteArray("<title>Catalog</title><main><a href='https://'>Broken listing</a>"
+                               "<a href='/alpha'>Alpha item</a>"
                                "<a href='/beta'>Beta item</a><a href='/logout'>Log out</a>"
                                "<a href='https://invalid.example/'>Outside</a>")
                             + (signedIn ? "Account session</main>" : "Guest session</main>");
@@ -1371,6 +2174,8 @@ private slots:
             "    with (Path(sys.argv[0]).parent / 'fixture-errors').open('a') as errors:\n"
             "        traceback.print_exception(kind, value, trace, file=errors)\n"
             "sys.excepthook = crash\n"
+            "if sys.argv[1:2] == ['app-server']:\n"
+            "    sys.exit(2)  # Legacy CLI fixture only implements exec.\n"
             "input = json.loads(sys.stdin.read().split('\\n', 1)[1])\n"
             "output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
             "schema = json.loads(Path(sys.argv[sys.argv.index('--output-schema') + 1]).read_text())\n"
@@ -1457,6 +2262,15 @@ private slots:
             "        answer = 'Read the mentioned chat.'\n"
             "    output.write_text(json.dumps(dict(answer=answer)))\n"
             "    sys.exit(0)\n"
+            "if question == 'Read only the reviewed tasks':\n"
+            "    assert not input['user_memory']\n"
+            "    assert len(input['sources']) == 1\n"
+            "    source = input['sources'][0]\n"
+            "    assert set(source) == {'name', 'page', 'text'}\n"
+            "    assert 'Pack the prototype' in source['text']\n"
+            "    assert 'Ship to Finland' not in source['text'] and 'Socket AM5' not in source['text']\n"
+            "    output.write_text(json.dumps(dict(answer='Only the reviewed tasks arrived.')))\n"
+            "    sys.exit(0)\n"
             "if question in ('Check scoped memory', 'Run my fit checklist', 'Check disabled memory'):\n"
             "    memory = input['user_memory']\n"
             "    if question == 'Check disabled memory':\n"
@@ -1497,7 +2311,8 @@ private slots:
             "        answer = 'New chat is separate.'\n"
             "    output.write_text(json.dumps(dict(answer=answer)))\n"
             "    sys.exit(0)\n"
-            "if any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv):\n"
+            "live_search = any(arg.startswith('web_search=') and 'live' in arg for arg in sys.argv)\n"
+            "if live_search and 'assignments' not in schema['properties']:\n"
             "    output.write_text(json.dumps(dict(answer='Worker evidence', open_url='')))\n"
             "    sys.exit(0)\n"
             "if question.startswith(('Recover the catalog comparison at ', 'Compare independent fixture at ')):\n"
@@ -1588,6 +2403,7 @@ private slots:
             "    sys.exit(0)\n"
             "if input['question'] in ('Delegate a catalog comparison', 'Compare member prices'):\n"
             "    assert input['question'] != 'Delegate a catalog comparison', 'Auto already provided a plan'\n"
+            "    assert live_search and 'assignments' in schema['properties']\n"
             "    signed_in = input['question'] == 'Compare member prices'\n"
             "    home = input['page_url'].rsplit('/', 1)[0] + ('/member-catalog' if signed_in else '/catalog')\n"
             "    objective = 'Inspect member ' if signed_in else 'Inspect '\n"
@@ -1664,6 +2480,20 @@ private slots:
             "    sys.exit(0)\n"
             "state = input['browser_state']\n"
             "count = len(state['steps'])\n"
+            "if question in ('Check a bare completion', 'Check an empty completion', 'Check a conflicting source'):\n"
+            "    assert state['page'].endswith('/start') and 'Workflow start' in state['text']\n"
+            "    note = {'Check a bare completion': 'Done!', 'Check an empty completion': '',\n"
+            "            'Check a conflicting source': 'The Start page says Workflow start. The claimed date is missing.'}\n"
+            "    output.write_text(json.dumps(dict(answer=note[question], action=dict(kind='done', target=0, value=''))))\n"
+            "    sys.exit(0)\n"
+            "if question == 'Review site scope':\n"
+            "    if not count:\n"
+            "        action = dict(kind='scroll', target=0, value='down')\n"
+            "    else:\n"
+            "        assert state['permissions']['scroll'] == 'allow' and count == 1\n"
+            "        action = dict(kind='navigate', target=0, value='http://127.0.0.1:1/other')\n"
+            "    output.write_text(json.dumps(dict(answer='Checking scope.', action=action)))\n"
+            "    sys.exit(0)\n"
             "if question == 'Check MCP price tool':\n"
             "    fb = state.get('user_feedback') or []\n"
             "    if fb:\n"
@@ -1726,6 +2556,25 @@ private slots:
         QCOMPARE(activePage(), page);
         QTRY_COMPARE(page->property("title").toString(), QString("Start"));
         QTRY_VERIFY(!page->property("loading").toBool());
+        // Wait for the loaded page to reach the compositor before searching its text.
+        QTRY_VERIFY(window->isActive());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTest::qWait(100);
+        auto *find = item(window->contentItem(), "findField");
+        auto *matches = item(window->contentItem(), "findMatchCount");
+        QVERIFY(find && matches);
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(find->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_O); // Two occurrences in "Workflow start".
+        QTRY_COMPARE(matches->property("text").toString(), QString("1 of 2"));
+        QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+        QTRY_COMPARE(matches->property("text").toString(), QString("2 of 2"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(matches->property("text").toString(), QString("1 of 2"));
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_COMPARE(matches->property("text").toString(), QString("No matches"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find->isVisible());
         auto *companion = item(window->contentItem(), "companion");
         auto *prompt = item(window->contentItem(), "prompt");
         auto *includePage = item(window->contentItem(), "includePageContext");
@@ -1839,6 +2688,70 @@ private slots:
             QTRY_VERIFY(!apply->isVisible());
         };
         openBrowserPermissions();
+        setPermission("switch_tab", 2);
+        applyPermissions();
+        const auto defaultsBeforeTask = workspace.browserPermissions();
+        const auto checkTaskPermissions = [&](QQuickWindow *host, QQuickItem *agent, bool privateRun) {
+            auto *draft = item(agent, "prompt");
+            QVERIFY(draft);
+            draft->setProperty("text", "Review site scope");
+            QVERIFY(QMetaObject::invokeMethod(agent, "start", Q_ARG(QVariant, QVariant("operate"))));
+            QTRY_COMPARE_WITH_TIMEOUT(agent->property("phase").toString(), QString("approval"), 12000);
+            auto *allow = item(agent, "allowAutonomousStepButton");
+            auto *bar = item(agent, "operateTaskBar");
+            QVERIFY(allow && allow->isVisible() && bar && bar->isVisible());
+            QVERIFY(!agent->property("automaticSteps").toBool());
+            QVERIFY(QMetaObject::invokeMethod(allow, "click"));
+            auto *sites = item(host->contentItem(), "operatePermissionSites");
+            auto *scope = item(host->contentItem(), "browserPermissionsScope");
+            auto *switchTabs = item(host->contentItem(), "browserPermission-switch_tab");
+            QTRY_VERIFY(sites && sites->isVisible());
+            QVERIFY(sites->property("text").toString().contains(QString("http://127.0.0.1:%1").arg(server.serverPort())));
+            QVERIFY(scope && !scope->isVisible());
+            QVERIFY(switchTabs);
+            QCOMPARE(switchTabs->property("currentValue").toString(), privateRun ? QString("allow") : QString("block"));
+            QCOMPARE(switchTabs->isEnabled(), privateRun);
+            if (const auto folder = qEnvironmentVariable("WAYPOINT_TEST_UI_DIR"); !privateRun && !folder.isEmpty()) {
+                QTest::qWait(320);
+                const auto shot = host->grabWindow();
+                QVERIFY(shot.save(QDir(folder).filePath("safe-steps.png")));
+                const auto margin = sites->mapToScene(QPointF(-8, sites->height() / 2));
+                const auto pixel = (margin * shot.devicePixelRatio()).toPoint();
+                QVERIFY(shot.valid(pixel));
+                QCOMPARE(shot.pixelColor(pixel).rgb(), theme.background().rgb());
+            }
+            auto *dismiss = item(host->contentItem(), "cancelBrowserPermissions");
+            QVERIFY(dismiss && QMetaObject::invokeMethod(dismiss, "click"));
+            QTRY_VERIFY(!sites->isVisible());
+            QVERIFY(!agent->property("automaticSteps").toBool());
+            QCOMPARE(agent->property("phase").toString(), QString("approval"));
+            QVERIFY(QMetaObject::invokeMethod(allow, "click"));
+            auto *apply = item(host->contentItem(), "applyBrowserPermissions");
+            QTRY_VERIFY(apply && apply->isVisible());
+            const auto before = host->property("tabCount");
+            QVERIFY(QMetaObject::invokeMethod(apply, "click"));
+            QTRY_VERIFY(agent->property("automaticSteps").toBool());
+            QTRY_COMPARE_WITH_TIMEOUT(agent->property("phase").toString(), QString("approval"), 12000);
+            QVERIFY(agent->property("nextAction").value<QJSValue>().property("address").toString().endsWith(":1/other"));
+            auto *siteScope = item(agent, "pendingSiteScope");
+            QVERIFY(siteScope && siteScope->isVisible());
+            QVERIFY(siteScope->property("text").toString().contains("http://127.0.0.1:1"));
+            QVERIFY(!allow->isVisible());
+            QCOMPARE(host->property("tabCount"), before);
+            auto *stop = item(agent, privateRun ? "stopOperateTask" : "takeOverTask");
+            QVERIFY(stop && stop->isVisible() && QMetaObject::invokeMethod(stop, "click"));
+            QVERIFY(!agent->property("running").toBool() && !bar->isVisible());
+            QVERIFY(!agent->property("automaticSteps").toBool());
+            QVERIFY(QMetaObject::invokeMethod(agent, "approve"));
+            QCOMPARE(host->property("tabCount"), before);
+        };
+        checkTaskPermissions(window, companion, false);
+        QCOMPARE(workspace.browserPermissions(), defaultsBeforeTask);
+        QVERIFY(workspace.runs().first().toMap().value("body").toString().contains("You took over"));
+        QVERIFY(workspace.runs().first().toMap().value("body").toString().contains("Not run · Open"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+        openBrowserPermissions();
+        setPermission("switch_tab", 0);
         for (const QString &kind : {QString("navigate"), QString("type"), QString("select"), QString("click")})
             setPermission(kind, 1);
         applyPermissions();
@@ -1852,6 +2765,7 @@ private slots:
             return companion->property("nextAction").value<QJSValue>().toVariant().toMap().value("description").toString();
         };
         QCOMPARE(approval(), QString("Click “Save item”"));
+        QVERIFY(!item(companion, "allowAutonomousStepButton")->isVisible());
         QVERIFY(QMetaObject::invokeMethod(companion, "approve"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("approval"), 12000);
         QVERIFY(approval().startsWith("Inspect tab"));
@@ -1860,7 +2774,31 @@ private slots:
         const auto automatedHistory = workspace.runs().first().toMap().value("body").toString();
         QVERIFY(automatedHistory.contains("Automatic · Type “marigold”"));
         QVERIFY(automatedHistory.contains("Automatic · Choose “Yellow”"));
+        QVERIFY(automatedHistory.contains("Approved · Click “Save item”"));
         QVERIFY(!automatedHistory.contains("Automatic · Click “Save item”"));
+        auto *operateTranscript = item(companion, "chatTranscript");
+        QVERIFY(operateTranscript);
+        QTRY_VERIFY(operateTranscript->property("text").toString().endsWith("Companion\nFixture completed"));
+        for (const QString &question : QStringList{"Check a bare completion", "Check an empty completion", "Check a conflicting source"}) {
+            QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
+            prompt->setProperty("text", question);
+            QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("operate"))));
+            QTRY_COMPARE_WITH_TIMEOUT(companion->property("phase").toString(), QString("idle"), 12000);
+            const auto note = companion->property("resultText").toString();
+            if (question == "Check a conflicting source")
+                QCOMPARE(note, QString("The Start page says Workflow start. The claimed date is missing."));
+            else {
+                QVERIFY(note.startsWith("Inspected http://127.0.0.1:"));
+                QVERIFY(note.endsWith("The outcome is unverified."));
+            }
+            const auto latest = workspace.runs().first().toMap();
+            QCOMPARE(latest.value("body").toString(), note);
+            QCOMPARE(latest.value("state").toString(), question == "Check an empty completion" ? QString("blocked") : QString("finished"));
+            QTRY_VERIFY(operateTranscript->property("text").toString().endsWith(note));
+            const auto saved = chatHistory.chat(companion->property("chatId").toString()).value("turns").toList();
+            QVERIFY(!saved.isEmpty());
+            QCOMPARE(saved.last().toMap().value("text").toString(), note);
+        }
         openBrowserPermissions();
         setPermission("navigate", 2);
         applyPermissions();
@@ -1881,6 +2819,12 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
         QTRY_VERIFY(window->property("splitVisible").toBool());
         QVERIFY(includePage->property("checked").toBool());
+        const auto pageTitle = [&](int index) {
+            auto *label = item(companion, QString("contextPageTitle-%1").arg(index));
+            return label && label->isVisible() ? label->property("text").toString() : QString();
+        };
+        QTRY_VERIFY(!pageTitle(0).isEmpty() && !pageTitle(1).isEmpty());
+        QVERIFY(pageTitle(0) != pageTitle(1));
         prompt->setProperty("text", "Compare visible pages");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Read both visible pages."), 12000);
@@ -1896,17 +2840,39 @@ private slots:
                      qPrintable(companion->property("status").toString() + " " + response));
             qputenv("PATH", dir.path().toUtf8() + ":" + savedPath);
         }
-        includePage->setProperty("checked", false);
+        auto *removePages = item(companion, "removeVisiblePages");
+        QVERIFY(removePages && removePages->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(removePages, "click"));
+        QVERIFY(!includePage->property("checked").toBool());
+        QTRY_VERIFY(pageTitle(0).isEmpty() && pageTitle(1).isEmpty());
+        for (const auto &mode : {"auto", "ask", "research", "delegate", "operate"}) {
+            QVariant draft;
+            QVERIFY(QMetaObject::invokeMethod(companion, "draftRequest", Q_RETURN_ARG(QVariant, draft),
+                                              Q_ARG(QVariant, QVariant(QString::fromLatin1(mode)))));
+            const auto context = draft.value<QJSValue>().toVariant().toMap();
+            QVERIFY(context.contains("pageUrl"));
+            QVERIFY(context.value("visiblePages").toList().isEmpty());
+            const bool operates = QString::fromLatin1(mode) == "operate";
+            QCOMPARE(context.value("pageUrl").toString().isEmpty(), !operates);
+            QCOMPARE(context.value("tabId").toInt() >= 0, operates);
+        }
         prompt->setProperty("text", "Answer without visible pages");
         QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(), QString("Visible pages excluded."), 12000);
         includePage->setProperty("checked", true);
-        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
-        QTRY_VERIFY(!window->property("splitVisible").toBool());
+        const auto survivingTab = window->property("splitTabId").toInt();
+        QVERIFY(survivingTab >= 0);
         QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
         QTRY_COMPARE(window->property("tabCount").toInt(), 1);
+        QCOMPARE(window->property("activeTabId").toInt(), survivingTab);
+        QCOMPARE(window->property("splitTabId").toInt(), -1);
+        QTRY_VERIFY(!pageTitle(0).isEmpty() && pageTitle(1).isEmpty());
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(window->property("tabCount").toInt(), 2);
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
+        QTRY_VERIFY(window->property("splitVisible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
+        QTRY_VERIFY(!window->property("splitVisible").toBool());
 
         QTRY_VERIFY(activePage() && !activePage()->property("loading").toBool());
         QVERIFY(QMetaObject::invokeMethod(companion, "attachPage", Q_ARG(QVariant, window->property("activeTabId"))));
@@ -1991,11 +2957,20 @@ private slots:
         QVERIFY(csvText.contains("\"Alpha\",\"79\"") && csvText.contains("\"Beta\",\"99\"")
                 && !csvText.contains("invalid.example"));
         QVERIFY(workspace.setDownloadFolder());
+        // Keep the table as the final reply in the chat restored below. The
+        // independent member-price task ends with a plain-text answer.
+        QVERIFY(QMetaObject::invokeMethod(companion, "startNewChat"));
         prompt->setProperty("text", "Compare member prices");
         modePicker->setProperty("currentIndex", 4);
         QCOMPARE(modePicker->property("currentValue").toString(), QString("delegate"));
         QVERIFY(QMetaObject::invokeMethod(sendMessage, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(teamPhase(), QString("approval"), 12000);
+        // A live-search planning request must yield a plan, not a worker answer (#19).
+        const auto memberPlan = team()->property("assignments").value<QJSValue>().toVariant().toList();
+        QCOMPARE(memberPlan.size(), 2);
+        QCOMPARE(memberPlan.first().toMap().value("objective").toString(), QString("Inspect member Alpha"));
+        QCOMPARE(memberPlan.last().toMap().value("objective").toString(), QString("Inspect member Beta"));
+        QCOMPARE(window->property("tabCount").toInt(), 4);
         auto *siteSignIns = item(companion, "useWorkerSiteSignIns");
         auto *startWorkers = item(companion, "startBrowserWorkers");
         QVERIFY(siteSignIns && startWorkers);
@@ -2003,6 +2978,8 @@ private slots:
         QVERIFY(!siteSignIns->property("checked").toBool());
         QVERIFY(QMetaObject::invokeMethod(siteSignIns, "click"));
         QVERIFY(siteSignIns->property("checked").toBool());
+        QCOMPARE(teamPhase(), QString("approval"));
+        QCOMPARE(window->property("tabCount").toInt(), 4);
         QVERIFY(QMetaObject::invokeMethod(startWorkers, "click"));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
                                   QString("Both member prices verified."), 12000);
@@ -2161,7 +3138,12 @@ private slots:
         QCOMPARE(queueBeforeEdit.size(), 1);
         QVERIFY(queueBeforeEdit.first().toMap().value("reviewPage").toBool());
         auto *editFollowup = item(companion, "editFollowup");
-        QVERIFY(editFollowup && editFollowup->isVisible());
+        auto *queueViewport = item(companion, "companionBodyScroll");
+        QVERIFY(editFollowup && queueViewport);
+        // Wait for the queued scroll after the task status and footer resize.
+        QTRY_VERIFY(editFollowup->isVisible() && editFollowup->isEnabled()
+                    && queueViewport->contains(editFollowup->mapToItem(queueViewport,
+                        QPointF(editFollowup->width() / 2, editFollowup->height() / 2))));
         clickItem(editFollowup);
         QTRY_COMPARE(prompt->property("text").toString(), QString("Check the page I was on"));
         QVERIFY(QMetaObject::invokeMethod(window, "toggleSplit"));
@@ -2210,7 +3192,7 @@ private slots:
         const auto dropPoint = drop->mapToScene(QPointF(drop->width() / 2, drop->height() / 2));
         QMimeData document;
         document.setUrls({QUrl::fromLocalFile(notesFile)});
-        QDragEnterEvent enter(dropPoint, Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
+        QDragEnterEvent enter(dropPoint.toPoint(), Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
         QCoreApplication::sendEvent(window, &enter);
         QVERIFY(enter.isAccepted());
         QDropEvent dropped(dropPoint, Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
@@ -2269,6 +3251,7 @@ private slots:
         QTRY_VERIFY(activePage() && activePage()->property("url").toUrl() == QUrl(pinAddress));
         QCOMPARE(workspace.sessionTabs().first().toMap().value("url").toString(), pinAddress);
         QVERIFY(workspace.sessionTabs().first().toMap().value("pinned").toBool());
+        const auto reopenedPin = window->property("activeTabId");
 
         const auto openGroupPage = [&](const QString &path) {
             const auto count = window->property("tabCount").toInt();
@@ -2454,8 +3437,10 @@ private slots:
                     || !item(chatStrip, QString("tab-%1").arg(secondGroupTab))->isVisible());
         QCOMPARE(pageContextCount(), 0);
 
-        const auto downloadDirectory = dir.filePath("local downloads");
-        const auto alternateDirectory = dir.filePath("save as");
+        // The download store resolves aliases such as macOS /var -> /private/var.
+        const QDir downloadRoot(QDir(dir.path()).canonicalPath());
+        const auto downloadDirectory = downloadRoot.filePath("local downloads");
+        const auto alternateDirectory = downloadRoot.filePath("save as");
         QVERIFY(QDir().mkpath(downloadDirectory));
         QVERIFY(QDir().mkpath(alternateDirectory));
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
@@ -2615,6 +3600,7 @@ private slots:
         QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/catalog");
         enterAddress(QString("http://127.0.0.1:%1/beta").arg(server.serverPort()));
         QTRY_VERIFY(activePage() && activePage()->property("url").toUrl().path() == "/beta"
+                    && activePage()->property("title").toString() == "Beta"
                     && !activePage()->property("loading").toBool());
         selectRun("Compare independent fixture");
         QTRY_VERIFY(taskSend->isVisible() && taskSend->isEnabled());
@@ -2887,6 +3873,15 @@ private slots:
         QCOMPARE(workspace.memory("Build adviser"), QString("Socket AM5."));
         auto *memoryToggle = item(companion, "includeSavedMemory");
         QTRY_VERIFY(memoryToggle && memoryToggle->isVisible() && memoryToggle->property("checked").toBool());
+        QVERIFY(meetings.addTask("Pack the prototype"));
+        QVERIFY(QMetaObject::invokeMethod(companion, "attachWorkspaceContext",
+                                          Q_ARG(QVariant, QVariant(workspaceContext.preview()))));
+        QVERIFY(!memoryToggle->isVisible());
+        prompt->setProperty("text", "Read only the reviewed tasks");
+        QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
+        QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
+                                  QString("Only the reviewed tasks arrived."), 12000);
+        QVERIFY(memoryToggle->isVisible() && memoryToggle->property("checked").toBool());
         prompt->setProperty("text", "Check scoped memory");
         QVERIFY(QMetaObject::invokeMethod(companion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(companion->property("resultText").toString(),
@@ -2916,8 +3911,28 @@ private slots:
                                                   {"text", "Recorded clearance is 42 mm."}}}}
         });
         QCOMPARE(chatHistory.saveQueue(queueChat, restartQueue, {}), queueChat);
+        // Leave an ordinary page selected with the pinned page alongside it.
+        QVERIFY(QMetaObject::invokeMethod(window, "chooseTab", Q_ARG(QVariant, QVariant(outsideId))));
+        QVERIFY(window->setProperty("splitTabId", reopenedPin));
+        QVERIFY(window->property("splitVisible").toBool());
+        QTRY_VERIFY(workspace.sessionTabs().first().toMap().value("split").toBool());
+        // Model a restart without keeping all the old WebEngine renderers alive
+        // alongside their restored copies. Do not trigger another draft save.
+        delete window;
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         ChatHistory restoredChats(chatsPath, true);
         QVERIFY(restoredChats.select(queueChat));
+        // Add a suspect page to the checkpoint to exercise selective recovery.
+        auto interruptedTabs = workspace.sessionTabs();
+        const auto activeRow = std::find_if(interruptedTabs.cbegin(), interruptedTabs.cend(), [](const QVariant &entry) {
+            return entry.toMap().value("active").toBool();
+        });
+        QVERIFY(activeRow != interruptedTabs.cend());
+        const auto primaryIndex = std::distance(interruptedTabs.cbegin(), activeRow);
+        QVERIFY(primaryIndex > 0);
+        const auto suspect = QString("http://127.0.0.1:1/skip-this");
+        interruptedTabs.append(QVariantMap{{"url", suspect}});
+        workspace.saveSessionTabs(interruptedTabs);
         Workspace restoredWorkspace(dir.filePath("workspace.ini"));
         QQmlApplicationEngine restoredEngine;
         configureWindow(restoredEngine, restoredWorkspace, restoredChats, QDir(dir.path()).dirName() + "-restored");
@@ -2925,6 +3940,24 @@ private slots:
         QVERIFY(!restoredEngine.rootObjects().isEmpty());
         auto *restoredWindow = qobject_cast<QQuickWindow *>(restoredEngine.rootObjects().first());
         QVERIFY(restoredWindow);
+        auto *recovery = restoredWindow->findChild<QObject *>("sessionRecoveryDialog");
+        QVERIFY(recovery);
+        QTRY_VERIFY(recovery->property("opened").toBool());
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), 0);
+        auto *recoveryContent = recovery->property("contentItem").value<QQuickItem *>();
+        QVERIFY(recoveryContent);
+        auto *omit = item(recoveryContent, QString("recoverTab-%1").arg(interruptedTabs.size() - 1));
+        QVERIFY(omit && QMetaObject::invokeMethod(omit, "click"));
+        QCOMPARE(recovery->property("selectedCount").toInt(), interruptedTabs.size() - 1);
+        auto *restore = item(recoveryContent, "restoreSession");
+        QVERIFY(restore && QMetaObject::invokeMethod(restore, "click"));
+        QTRY_VERIFY(!recovery->property("visible").toBool());
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), interruptedTabs.size() - 1);
+        QVERIFY(!restoredWorkspace.session().contains(suspect));
+        QCOMPARE(restoredWindow->property("activeIndex").toInt(), primaryIndex);
+        QVERIFY(restoredWindow->property("splitVisible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "toggleSplit"));
+        QTRY_VERIFY(!restoredWorkspace.sessionTabs().first().toMap().value("split").toBool());
         QCOMPARE(restoredWindow->property("tabCount").toInt(), restoredWorkspace.sessionTabs().size());
         const auto groups = restoredWindow->property("tabGroups").value<QJSValue>().toVariant().toList();
         QCOMPARE(groups.size(), 1);
@@ -2939,6 +3972,12 @@ private slots:
         QVERIFY(runPageJob && runPageJob->isVisible());
         QVERIFY(QMetaObject::invokeMethod(runPageJob, "click"));
         QTRY_VERIFY(restoredCompanion->property("status").toString().contains("page in the draft"));
+        QVERIFY(agentProviders.setActiveProvider("claude"));
+        runPageJob = item(restoredCompanion, "runQueuedMessage-0");
+        QVERIFY(runPageJob && QMetaObject::invokeMethod(runPageJob, "click"));
+        QTRY_VERIFY(restoredCompanion->property("status").toString().contains("provider changed"));
+        QVERIFY(!backend.busy());
+        QVERIFY(agentProviders.setActiveProvider("codex"));
         QVERIFY(!backend.busy());
         QCOMPARE(restoredChats.chat(queueChat).value("queue").toList().size(), 2);
         auto *runDocumentJob = item(restoredCompanion, "runQueuedMessage-1");
@@ -3059,6 +4098,16 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(savedTableRow, "click"));
         auto *savedTableCard = item(restoredWindow->contentItem(), "libraryResultTable");
         QTRY_VERIFY(savedTableCard && savedTableCard->isVisible());
+        auto *openReportSources = item(savedTableCard, "openTableTabsButton");
+        QTRY_VERIFY(openReportSources && openReportSources->isVisible());
+        const auto beforeReportSources = restoredWindow->property("tabCount").toInt();
+        const auto previousReportTab = restoredWindow->property("activeTabId");
+        QVERIFY(QMetaObject::invokeMethod(openReportSources, "click"));
+        QCOMPARE(restoredWindow->property("tabCount").toInt(), beforeReportSources + 1);
+        QVERIFY(!restoredWindow->property("libraryVisible").toBool());
+        QVERIFY(restoredWindow->property("activeOwner").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "closeTab", Q_ARG(QVariant, restoredWindow->property("activeIndex"))));
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "chooseTab", Q_ARG(QVariant, previousReportTab)));
 
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, QVariant("waypoint://skills"))));
         auto *restoredSkills = item(restoredWindow->contentItem(), "skillsPane");
@@ -3108,6 +4157,13 @@ private slots:
         QVERIFY(!privateEngine.rootObjects().isEmpty());
         auto *privateWindow = qobject_cast<QQuickWindow *>(privateEngine.rootObjects().first());
         QVERIFY(privateWindow);
+        QVERIFY(!item(privateWindow->contentItem(), "workspaceDashboard"));
+        auto *privateToggle = item(privateWindow->contentItem(), "toggleDashboard");
+        auto *privatePanel = item(privateWindow->contentItem(), "compactDashboard");
+        QVERIFY(privateToggle && !privateToggle->isVisible());
+        QVERIFY(privatePanel && !privatePanel->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(privateWindow, "toggleFloatingDashboard"));
+        QVERIFY(privateEngine.newQObject(privateWindow).property("floatingDashboard").isNull());
         QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, QVariant(attachmentAddress + "private"))));
         QTRY_COMPARE(privatePicker.requested, QString("file"));
         const auto privateFile = alternateDirectory + "/private.txt";
@@ -3132,6 +4188,16 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(privateCompanion, "start", Q_ARG(QVariant, QVariant("ask"))));
         QTRY_COMPARE_WITH_TIMEOUT(privateCompanion->property("resultText").toString(),
                                   QString("Memory was left out."), 12000);
+        const auto privateStart = QString("http://127.0.0.1:%1/start").arg(server.serverPort());
+        QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, QVariant(privateStart))));
+        QTRY_VERIFY(item(privateWindow->contentItem(), "browserPage")
+                    && item(privateWindow->contentItem(), "browserPage")->property("title").toString() == "Start");
+        const auto runsBeforePrivate = restoredWorkspace.runs();
+        const auto profilePermissions = restoredWorkspace.browserPermissions();
+        checkTaskPermissions(privateWindow, privateCompanion, true);
+        QCOMPARE(restoredWorkspace.runs(), runsBeforePrivate);
+        QCOMPARE(restoredWorkspace.browserPermissions(), profilePermissions);
+        QVERIFY(privateEngine.newQObject(privateWindow).property("privateBrowserPermissions").isNull());
 
         const QVariant usageAddress("waypoint://settings/usage");
         QVERIFY(QMetaObject::invokeMethod(privateWindow, "navigate", Q_ARG(QVariant, usageAddress)));
@@ -3159,6 +4225,8 @@ private slots:
         auto *privatePermissions = item(privateWindow->contentItem(), "sitePermissionsList");
         QVERIFY(privatePermissions && !privatePermissions->isVisible());
         QCOMPARE(privatePermissions->property("count").toInt(), 0);
+        delete privateWindow;
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate", Q_ARG(QVariant, permissionsAddress)));
         auto *permissionList = item(restoredWindow->contentItem(), "sitePermissionsList");
         QTRY_VERIFY(permissionList && permissionList->isVisible());
@@ -3234,6 +4302,55 @@ private slots:
             previousBottom = card->y() + card->height();
         }
         QVERIFY(QMetaObject::invokeMethod(providerDialog, "close"));
+        QTRY_VERIFY(!providerDialog->property("visible").toBool());
+        // Verify guided profile onboarding dialog (offer -> skip, Memory "Get to know me",
+        // interview -> provider disclosure -> preview -> confirm save, and cleanup).
+        {
+            const QString memoryBefore = restoredWorkspace.memory();
+            auto *onboardingDialog = restoredWindow->findChild<QObject *>(QStringLiteral("profileOnboardingDialog"));
+            QVERIFY(onboardingDialog);
+            QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openProfileOnboarding",
+                Q_ARG(QVariant, QVariant(true))));
+            QTRY_VERIFY(onboardingDialog->property("visible").toBool());
+            auto *onboardingContent = onboardingDialog->property("contentItem").value<QQuickItem *>();
+            QVERIFY(onboardingContent);
+            auto *skipOffer = item(onboardingContent, "skipProfileOnboarding");
+            QVERIFY(skipOffer && QMetaObject::invokeMethod(skipOffer, "click"));
+            QTRY_VERIFY(!onboardingDialog->property("visible").toBool());
+            QCOMPARE(restoredWorkspace.memory(), memoryBefore);
+
+            // Launch from Memory -> "Get to know me" button.
+            QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openMemory", Q_ARG(QVariant, QVariant(QString()))));
+            auto *memoryButton = item(restoredWindow->contentItem(), "memoryGetToKnowMe");
+            QVERIFY(memoryButton && memoryButton->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(memoryButton, "click"));
+            QTRY_VERIFY(onboardingDialog->property("visible").toBool());
+
+            auto *answerField = item(onboardingContent, "onboardingAnswerField");
+            auto *finishEarly = item(onboardingContent, "onboardingFinishEarlyButton");
+            QVERIFY(answerField && finishEarly);
+            answerField->setProperty("text", QStringLiteral("Rasmus"));
+            QTRY_VERIFY(finishEarly->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(finishEarly, "click"));
+
+            auto *disclosure = item(onboardingContent, "onboardingProviderDisclosure");
+            QVERIFY(disclosure && disclosure->isVisible());
+            QVERIFY(disclosure->property("text").toString().contains(agentProviders.activeProviderName()));
+
+            auto *previewDirect = item(onboardingContent, "onboardingPreviewDirectButton");
+            QVERIFY(previewDirect && QMetaObject::invokeMethod(previewDirect, "click"));
+
+            // Nothing written until Save to Memory is clicked.
+            QCOMPARE(restoredWorkspace.memory(), memoryBefore);
+            auto *saveOnboarding = item(onboardingContent, "onboardingSaveButton");
+            QVERIFY(saveOnboarding && saveOnboarding->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(saveOnboarding, "click"));
+            QTRY_VERIFY(!onboardingDialog->property("visible").toBool());
+            QVERIFY(restoredWorkspace.memory().contains(QStringLiteral("Preferred name: Rasmus")));
+
+            // Restore prior memory state so subsequent checks are unaffected.
+            QVERIFY(restoredWorkspace.saveMemory(QString(), memoryBefore));
+        }
 
         // Verify upgraded page-agent.js handles ARIA checkboxes, number/date/contenteditable inputs,
         // press_key, and same-origin iframes in a live Qt WebEngine page.
@@ -3251,13 +4368,17 @@ private slots:
                         body = "<!doctype html><html><body><p>CS-101 Midterm Exam 2026-05-14 09:00</p>"
                                "<button id='frame-btn' type='button'>View submission</button></body></html>";
                     } else {
-                        body = "<!doctype html><html><body>"
+                        body = "<!doctype html><html><head><title>Rich controls fixture</title></head><body>"
                                "<input id='max-price' type='number' aria-label='Max price'>"
                                "<input id='event-date' type='date' aria-label='Event date'>"
                                "<div id='notes' contenteditable='true' role='textbox' aria-label='Event notes' style='min-height:20px;min-width:80px'></div>"
                                "<div id='ram-filter' role='checkbox' aria-checked='false' tabindex='0' "
                                "onclick=\"this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')\">32GB RAM</div>"
                                "<p id='key-log'></p>"
+                               "<form method='get'><input name='query' aria-label='Search'><button>Go</button></form>"
+                               "<form><input type='password' aria-label='Password'><button type='button'>Continue</button></form>"
+                               "<button type='button'>Buy now</button><button type='button'>Change password</button>"
+                               "<button type='button'>Save changes</button><button type='button'>Pay now</button>"
                                "<script>document.getElementById('max-price').addEventListener('keydown', e => { document.getElementById('key-log').textContent = e.key; });</script>"
                                "<iframe src='/moodle-frame' width='300' height='120'></iframe>"
                                "</body></html>";
@@ -3270,21 +4391,25 @@ private slots:
                 });
             }
         });
-        restoredWindow->setProperty("chatLayout", QStringLiteral("side"));
-        restoredWindow->setProperty("libraryVisible", false);
+        // The restored selection can still belong to a worker or another chat.
+        // Give the controls fixture a regular tab with its own navigation.
         const QUrl richUrl(QStringLiteral("http://127.0.0.1:%1/deals").arg(richSite.serverPort()));
-        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "navigate",
-            Q_ARG(QVariant, QVariant(richUrl.toString()))));
+        QVariant richTab;
+        QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openTab", Q_RETURN_ARG(QVariant, richTab),
+            Q_ARG(QVariant, QVariant(richUrl.toString())), Q_ARG(QVariant, QVariant(true)),
+            Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant("")), Q_ARG(QVariant, QVariant(false)),
+            Q_ARG(QVariant, QVariant(false)), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant(""))));
+        QVERIFY(richTab.toInt() > 0);
+        QCOMPARE(restoredWindow->property("activeTabId").toInt(), richTab.toInt());
         auto getRichPage = [restoredWindow]() -> QObject * {
             const QVariant value = restoredWindow->property("page");
             return value.canConvert<QJSValue>() ? value.value<QJSValue>().toQObject() : value.value<QObject *>();
         };
         QObject *richView = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT(
-            (richView = getRichPage())
-                && richView->property("url").toUrl() == richUrl
-                && !richView->property("loading").toBool(),
-            10000);
+        QTRY_VERIFY_WITH_TIMEOUT((richView = getRichPage()), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(richView->property("url").toUrl(), richUrl, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!richView->property("loading").toBool(), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(richView->property("title").toString(), QString("Rich controls fixture"), 10000);
 
         auto runRichJs = [&](const QString &script, QVariant *resultOut) {
             *resultOut = QVariant();
@@ -3302,11 +4427,11 @@ private slots:
         // Wait briefly for the same-origin iframe to finish loading and appear in pageAgentStep snapshot.
         QVariant snapVar;
         QVariantMap snap;
-        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+        QTRY_VERIFY2_WITH_TIMEOUT(([&]() {
             runRichJs(restoredWorkspace.pageScript(), &snapVar);
             snap = snapVar.toMap();
             return snap.value(QStringLiteral("text")).toString().contains(QStringLiteral("CS-101 Midterm Exam"));
-        })(), 5000);
+        })(), qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(snap).toJson(QJsonDocument::Compact))), 5000);
 
         const QString snapId = snap.value(QStringLiteral("id")).toString();
         const QVariantList richControls = snap.value(QStringLiteral("controls")).toList();
@@ -3333,6 +4458,18 @@ private slots:
 
         // Execute type on number, date, and contenteditable, click on ARIA checkbox, and press_key Enter.
         QVariant stepOut;
+        for (const QString &label : QStringList{"Go", "Continue", "Buy now", "Change password", "Save changes", "Pay now"}) {
+            const int id = findControlId("click", label);
+            QVERIFY2(id > 0, qPrintable(label));
+            const QVariantMap action{{"kind", "click"}, {"target", id}, {"automatic", true}};
+            QCOMPARE(restoredWorkspace.browserActionDecision({{"click", "allow"}}, action, richControls), QString("ask"));
+            runRichJs(restoredWorkspace.pageScript(action, snapId), &stepOut);
+            QVERIFY2(stepOut.toMap().value("reviewRequired").toBool(), qPrintable(label));
+        }
+        QCOMPARE(findControlId("type", "Password"), -1);
+        runRichJs(restoredWorkspace.pageScript({{"kind", "press_key"}, {"target", findControlId("type", "Search")},
+                                               {"value", "Enter"}, {"automatic", true}}, snapId), &stepOut);
+        QVERIFY(stepOut.toMap().value("reviewRequired").toBool());
         runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("type")}, {QStringLiteral("target"), priceId}, {QStringLiteral("value"), QStringLiteral("1400")}}, snapId), &stepOut);
         QVERIFY(stepOut.toMap().value(QStringLiteral("done")).toBool());
         runRichJs(restoredWorkspace.pageScript({{QStringLiteral("kind"), QStringLiteral("type")}, {QStringLiteral("target"), dateId}, {QStringLiteral("value"), QStringLiteral("2026-05-14")}}, snapId), &stepOut);
@@ -3399,6 +4536,13 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(restoredWindow, "resumeChat", Q_ARG(QVariant, QVariant(comparisonChat))));
         auto *companionTable = item(restoredCompanion, "companionResultTable");
         QVERIFY(companionTable);
+        // The two memory requests above have already added non-table replies.
+        // Expand the earlier comparison using the same control as the user.
+        QCOMPARE(restoredCompanion->property("chatId").toString(), comparisonChat);
+        QTRY_VERIFY(!companionTable->isVisible());
+        auto *toggleEarlierTableBtn = item(restoredCompanion, "toggleEarlierTableButton");
+        QTRY_VERIFY(toggleEarlierTableBtn && toggleEarlierTableBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(toggleEarlierTableBtn, "click"));
         QTRY_VERIFY(companionTable->isVisible());
         auto *colHeader = item(companionTable, "resultColumnHeader-1");
         QVERIFY(colHeader);
@@ -3498,19 +4642,15 @@ private slots:
                      .arg(sendBottom.y()).arg(restoredCompanion->height())));
         followupPrompt->setProperty("text", savedDraft);
 
-        // Verify stale comparison table collapses when a subsequent non-table turn arrives, and expands on demand.
-        const QVariantList prevConversation = restoredCompanion->property("conversation").toList();
-        QVariantList extendedConversation = prevConversation;
-        extendedConversation.append(QVariantMap{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("text"), QStringLiteral("Follow-up without table")}});
-        extendedConversation.append(QVariantMap{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("text"), QStringLiteral("Plain answer")}});
-        restoredCompanion->setProperty("conversation", extendedConversation);
+        // A collapsed table can be reopened without losing the saved edit.
+        QVERIFY(QMetaObject::invokeMethod(toggleEarlierTableBtn, "click"));
         QTRY_VERIFY(!companionTable->isVisible());
-        auto *toggleEarlierTableBtn = item(restoredCompanion, "toggleEarlierTableButton");
-        QTRY_VERIFY(toggleEarlierTableBtn && toggleEarlierTableBtn->isVisible());
         QVERIFY(QMetaObject::invokeMethod(toggleEarlierTableBtn, "click"));
         QTRY_VERIFY(companionTable->isVisible());
-        restoredCompanion->setProperty("earlierTableExpanded", false);
-        restoredCompanion->setProperty("conversation", prevConversation);
+        const auto reopenedTable = restoredEngine.newQObject(companionTable).property("table").toVariant().toMap();
+        const auto reopenedRows = reopenedTable.value("rows").toList();
+        QCOMPARE(reopenedRows.size(), 2);
+        QCOMPARE(reopenedRows.at(1).toMap().value("cells").toStringList(), (QStringList{"Beta", "105"}));
 
         // Verify live media capture indicator + one-click Stop button, tab mute toggle, and tab hover preview metadata.
         const int activeRichTabId = restoredWindow->property("activeTabId").toInt();
@@ -3532,7 +4672,22 @@ private slots:
         QCOMPARE(richView->property("muted").toBool(), false);
 
         // Verify BrowserTab renderer crash recovery overlay appears and resets cleanly on Reload tab.
-        richView->setProperty("crashed", true);
+        QTRY_VERIFY(!richView->property("loading").toBool());
+        const auto *meta = richView->metaObject();
+        const auto exits = meta->enumerator(meta->indexOfEnumerator("RenderProcessTerminationStatus"));
+        QVERIFY(exits.isValid());
+        const auto rendererExit = [&](const char *name) {
+            const int code = exits.keyToValue(name);
+            return code >= 0 && QMetaObject::invokeMethod(richView, "handleRendererExit", Q_ARG(QVariant, QVariant(code)));
+        };
+        QVERIFY(rendererExit("NormalTerminationStatus"));
+        QVERIFY(!richView->property("crashed").toBool());
+        richView->setProperty("capturingMic", true);
+        richView->setProperty("capturingCamera", true);
+        richView->setProperty("capturingScreen", true);
+        QVERIFY(rendererExit("CrashedTerminationStatus"));
+        QVERIFY(!richView->property("capturingMedia").toBool());
+        QVERIFY(richView->property("crashStatus").toString().contains("crashed"));
         auto *crashOverlay = item(qobject_cast<QQuickItem *>(richView), "tabCrashOverlay");
         QTRY_VERIFY(crashOverlay && crashOverlay->isVisible());
         auto *reloadCrashed = item(crashOverlay, "reloadCrashedTab");

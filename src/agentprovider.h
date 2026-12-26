@@ -36,6 +36,7 @@ public:
     static QStringList providerIds();
     static QString displayName(const QString &providerId);
     static QString shortName(const QString &providerId);
+    static QString resolveExecutable(const QString &command);
     static QString binaryName(const QString &providerId);
     static QString loginHint(const QString &providerId);
     static bool supportsLiveWebSearch(const QString &providerId);
@@ -50,6 +51,8 @@ public:
     static QVariantList supportedEffortsForProvider(const QString &providerId);
 
     static QProcessEnvironment sanitizedEnvironment();
+    static QStringList codexServerArguments();
+    static bool codexConfigPresent();
     static Invocation prepareInvocation(const QString &providerId, const QString &prompt,
                                         const QByteArray &schemaBytes, const QString &schemaFilePath,
                                         const QString &replyFilePath, bool research,
@@ -67,6 +70,9 @@ class AgentProviderRegistry : public QObject {
     Q_PROPERTY(QString activeProvider READ activeProvider WRITE setActiveProvider NOTIFY changed)
     Q_PROPERTY(QString activeProviderName READ activeProviderName NOTIFY changed)
     Q_PROPERTY(bool configured READ configured NOTIFY changed)
+    Q_PROPERTY(bool codexConfigPresent READ codexConfigPresent NOTIFY changed)
+    Q_PROPERTY(bool allowCodexSessionConfig READ allowCodexSessionConfig WRITE setAllowCodexSessionConfig NOTIFY changed)
+    Q_PROPERTY(bool setupDeferred READ setupDeferred NOTIFY changed)
     Q_PROPERTY(bool needsOnboarding READ needsOnboarding NOTIFY changed)
     Q_PROPERTY(bool shouldAutoPromptOnboarding READ shouldAutoPromptOnboarding NOTIFY changed)
     Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
@@ -79,12 +85,17 @@ public:
     QString activeProvider() const;
     QString activeProviderName() const;
     bool configured() const;
+    bool codexConfigPresent() const { return !m_privateMode && AgentProvider::codexConfigPresent(); }
+    bool allowCodexSessionConfig() const { return m_allowCodexSessionConfig; }
+    void setAllowCodexSessionConfig(bool allowed);
+    bool setupDeferred() const { return m_setupDeferred; }
     bool needsOnboarding() const;
     bool shouldAutoPromptOnboarding() const;
     bool privateMode() const;
 
     Q_INVOKABLE void refreshAvailability();
     Q_INVOKABLE bool setActiveProvider(const QString &providerId);
+    Q_INVOKABLE bool deferSetup();
     Q_INVOKABLE bool completeOnboarding(const QString &providerId);
     Q_INVOKABLE QVariantMap providerDetails(const QString &providerId) const;
     Q_INVOKABLE QVariantList modelsForProvider(const QString &providerId) const;
@@ -102,5 +113,7 @@ private:
     bool m_privateMode = false;
     QString m_activeProvider;
     bool m_configured = false;
+    bool m_setupDeferred = false;
+    bool m_allowCodexSessionConfig = false;
     QVariantList m_cachedProviders;
 };

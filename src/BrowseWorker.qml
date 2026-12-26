@@ -113,7 +113,7 @@ Item {
             return
         const request = interaction
         interaction = null
-        const blocked = workspace.browserActionDecision(browserPermissions, request.action, snapshot.controls) === "block"
+        const blocked = workspace.browserActionDecision(browserPermissions, request.action, snapshot?.controls || []) === "block"
         if (!approved || blocked) {
             const outcome = blocked ? qsTr("Blocked by browser permissions") : qsTr("Declined")
             if (request.link) {
@@ -129,7 +129,8 @@ Item {
     }
 
     function applyControl(request, automatic) {
-        if ((page.loading && Number(page.loadProgress || 0) < 80)
+        if (!snapshot
+                || (page.loading && Number(page.loadProgress || 0) < 80)
                 || page.revision !== snapshotRevision
                 || !workspace.sameOrigin(assignment.url, page.url)) {
             if (request.link) {
@@ -234,9 +235,9 @@ Item {
         generation++
         deadline.stop()
         navigationSettle.stop()
-        model.stop()
         status = message
         phase = "failed"
+        model.stop()
     }
 
     function stop() {
@@ -336,6 +337,7 @@ Item {
             model.askWithContext({
                 question: assignment.objective,
                 browser_role: "worker",
+                operate_session: worker.shell.privateWindow ? "" : "worker",
                 usage_chat: chatId,
                 provider: modelOptions?.provider || "",
                 model: modelOptions?.model || "",
@@ -361,6 +363,7 @@ Item {
     }
 
     function complete(restored = false) {
+        model.endOperateSession()
         report = observations.map(item => item.page + "\n" + item.findings).join("\n\n")
         status = qsTr("Finished · %n page(s)", "", observations.length)
         if (!restored)
@@ -370,6 +373,8 @@ Item {
 
     CodexBackend {
         id: model
+        allowCodexSessionConfig: !worker.shell.privateWindow && typeof agentProviders !== "undefined"
+            && Boolean(agentProviders?.allowCodexSessionConfig)
         onTokenUsage: (category, ownerId, usage) => {
             if (!worker.shell.privateWindow)
                 workspace.recordTokenUsage(category, ownerId, usage)

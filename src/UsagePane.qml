@@ -82,7 +82,7 @@ ScrollView {
             Layout.fillWidth: true
             visible: !pane.hasCalls
             wrapMode: Text.Wrap
-            text: qsTr("No Codex token usage recorded for this period.")
+            text: qsTr("No token usage recorded for this period.")
         }
 
         GridLayout {
