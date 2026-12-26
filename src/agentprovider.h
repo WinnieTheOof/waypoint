@@ -36,6 +36,7 @@ public:
     static QStringList providerIds();
     static QString displayName(const QString &providerId);
     static QString shortName(const QString &providerId);
+    static QString resolveExecutable(const QString &command);
     static QString binaryName(const QString &providerId);
     static QString loginHint(const QString &providerId);
     static bool supportsLiveWebSearch(const QString &providerId);

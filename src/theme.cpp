@@ -2,6 +2,8 @@
 #include "theme.h"
 
 #include <QDir>
+#include <QGuiApplication>
+#include <QStyleHints>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -46,6 +48,30 @@ double luminance(const QColor &c) {
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+#ifdef Q_OS_MACOS
+    if (directory.isEmpty() && hyprctl.isEmpty() && hyprlandEvents.isEmpty()) {
+        auto applyScheme = [this](Qt::ColorScheme scheme) {
+            const bool light = scheme == Qt::ColorScheme::Light;
+            if (m_light == light)
+                return;
+            m_light = light;
+            m_colors.clear();
+            if (light) {
+                m_colors = {{"background", QColor("#f5f5f7")}, {"foreground", QColor("#1d1d1f")},
+                            {"accent", QColor("#0066cc")}, {"selection", QColor("#cce4ff")},
+                            {"muted", QColor("#66666b")}, {"red", QColor("#bd2424")},
+                            {"green", QColor("#237540")}, {"yellow", QColor("#866500")},
+                            {"orange", QColor("#a94b00")}, {"blue", QColor("#005dbb")},
+                            {"magenta", QColor("#8531a8")}, {"cyan", QColor("#006c80")}};
+            }
+            emit changed();
+        };
+        auto *hints = QGuiApplication::styleHints();
+        connect(hints, &QStyleHints::colorSchemeChanged, this, applyScheme);
+        applyScheme(hints->colorScheme());
+        return;
+    }
+#endif
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });

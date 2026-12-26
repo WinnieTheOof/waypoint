@@ -547,19 +547,23 @@ ScrollView {
                         Label {
                             objectName: "defaultBrowserStatusLabel"
                             Layout.fillWidth: true
-                            text: pane.defaultBrowserState.isDefault
-                                ? qsTr("Waypoint is your default web browser.")
-                                : pane.defaultBrowserState.supported
-                                    ? (pane.defaultBrowserState.current
-                                        ? qsTr("Current default: %1").arg(pane.defaultBrowserState.current)
-                                        : qsTr("Waypoint is not currently set as the default browser."))
-                                    : (pane.defaultBrowserState.error || qsTr("Default browser registration is unavailable on this desktop."))
+                            text: Qt.platform.os === "osx"
+                                ? (pane.defaultBrowserState.error
+                                    || qsTr("To set Waypoint as your default browser on macOS, open System Settings → Desktop & Dock → Default web browser."))
+                                : pane.defaultBrowserState.isDefault
+                                    ? qsTr("Waypoint is your default web browser.")
+                                    : pane.defaultBrowserState.supported
+                                        ? (pane.defaultBrowserState.current
+                                            ? qsTr("Current default: %1").arg(pane.defaultBrowserState.current)
+                                            : qsTr("Waypoint is not currently set as the default browser."))
+                                        : (pane.defaultBrowserState.error || qsTr("Default browser registration is unavailable on this desktop."))
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             opacity: 0.82
                         }
                         Button {
                             objectName: "setDefaultBrowserButton"
+                            visible: Qt.platform.os !== "osx"
                             text: pane.defaultBrowserState.isDefault ? qsTr("Default") : qsTr("Set as default")
                             enabled: pane.defaultBrowserState.supported && !pane.defaultBrowserState.isDefault
                             onClicked: {

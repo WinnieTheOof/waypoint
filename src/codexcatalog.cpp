@@ -70,7 +70,8 @@ void CodexCatalog::refresh() {
     process.setWorkingDirectory(directory.path());
     process.setStandardErrorFile(QProcess::nullDevice());
     timeout.start(timeoutMs);
-    process.start("codex", AgentProvider::codexServerArguments());
+    const auto executable = AgentProvider::resolveExecutable("codex");
+    process.start(executable.isEmpty() ? QStringLiteral("codex") : executable, AgentProvider::codexServerArguments());
 }
 
 QString CodexCatalog::defaultModelId() const {

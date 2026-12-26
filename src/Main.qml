@@ -31,6 +31,12 @@ ApplicationWindow {
             requestActivate()
     }
 
+    function openExternalLink(address) {
+        if (privateWindow || profileName !== "default")
+            return
+        if (openTab(address, true, null) >= 0)
+            activateBrowser()
+    }
     function toggleFloatingDashboard() {
         if (privateWindow)
             return
@@ -115,6 +121,14 @@ ApplicationWindow {
         skillsPane.reset()
         if (draft)
             skillsPane.edit(draft)
+    }
+
+    function openProfileOnboarding(offerFirst = false) {
+        if (privateWindow || typeof profileOnboarding === "undefined" || !profileOnboarding)
+            return false
+        if (!offerFirst && !requireProvider())
+            return false
+        return offerFirst ? profileOnboardingDialog.openOffer() : profileOnboardingDialog.openInterview()
     }
 
     function openUsage(chatId = "") {
@@ -1284,6 +1298,10 @@ ApplicationWindow {
             providerOnboardingDialog.open()
             return
         }
+        if (address === "waypoint://onboarding") {
+            openProfileOnboarding(false)
+            return
+        }
         if (address === "waypoint://chats") {
             openChats()
             return
@@ -2113,6 +2131,7 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         visible: !win.privateWindow && win.libraryMode === "memory"
                         scopes: win.knowledgeScopes
+                        shell: win
                     }
                     SkillsPane {
                         id: skillsPane
@@ -2539,12 +2558,26 @@ ApplicationWindow {
             win.companionVisible = false
             addressField.forceActiveFocus()
         }
-        onProviderSelected: function(providerId) {
+        onProviderSelected: function(providerId, initialSetup) {
             if (win.page || win.libraryVisible || companion.chatId || companion.draftText || companion.running)
                 win.companionVisible = true
             const info = typeof agentProviders !== "undefined" && agentProviders
                 ? agentProviders.providerDetails(providerId) : null
             win.browserStatus = qsTr("Active AI provider set to %1.").arg(info?.name || providerId)
+            if (initialSetup && !win.privateWindow && typeof profileOnboarding !== "undefined" && profileOnboarding
+                && !workspace.memory("") && !companion.draftText && !companion.chatId) {
+                win.openProfileOnboarding(true)
+            }
+        }
+    }
+
+    ProfileOnboardingDialog {
+        id: profileOnboardingDialog
+        parent: Overlay.overlay
+        shell: win
+        privateWindow: win.privateWindow
+        onProfileSaved: {
+            win.browserStatus = qsTr("Starter profile saved to Memory.")
         }
     }
 }

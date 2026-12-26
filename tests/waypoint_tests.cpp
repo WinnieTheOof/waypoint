@@ -1,6 +1,7 @@
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <QClipboard>
 #include <QDir>
+#include <QDirIterator>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -43,6 +44,7 @@
 #include "mcpclient.h"
 #include "meetings.h"
 #include "meetingcalendar.h"
+#include "profileonboarding.h"
 #include "modelprefs.h"
 #include "reportexport.h"
 #include "resulttable.h"
@@ -112,7 +114,9 @@ QStringList placeholders(const QString &text) {
 // single quotes count. A text that isn't a literal can't be in a catalog.
 QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
     QMap<QString, bool> found;
-    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+    QDirIterator it(folder, {"*.qml", "*.js", "*.cpp", "*.h", "*.mm"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QFileInfo info = it.nextFileInfo();
         QFile file(info.filePath());
         if (!file.open(QIODevice::ReadOnly))
             continue;
@@ -904,6 +908,37 @@ private slots:
         QVERIFY(!workspace.isMeetingPage(QUrl("https://meet.google.com/landing")));
     }
 
+#ifdef Q_OS_MACOS
+    void macMeetingRecoveryChecksWaveSamplesWithoutUsingTheMicrophone() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto data = directory.filePath("meetings");
+        QVERIFY(QDir().mkpath(data + "/complete"));
+        QVERIFY(QDir().mkpath(data + "/empty"));
+        // 16 kHz, 16-bit mono PCM. A header alone must not count as a recording.
+        const QByteArray header = QByteArray::fromHex(
+            "524946462401000057415645666d74201000000001000100803e0000007d0000020010006461746100010000");
+        QVERIFY(write(data + "/complete/audio.wav", header + QByteArray(256, char(0))));
+        QVERIFY(write(data + "/empty/audio.wav", header));
+        QSettings settings(data + "/meetings.ini", QSettings::IniFormat);
+        settings.setValue("records", QVariantList{
+            QVariantMap{{"id", "complete"}, {"state", "capturing"}},
+            QVariantMap{{"id", "empty"}, {"state", "capturing"}}
+        });
+        settings.sync();
+        Workspace store(directory.filePath("workspace.ini"));
+        Meetings recorder(store, data, true);
+        QCOMPARE(recorder.entries().size(), 2);
+        QCOMPARE(recorder.entries().at(0).toMap().value("state").toString(), QString("saved"));
+        QCOMPARE(recorder.entries().at(1).toMap().value("state").toString(), QString("interrupted"));
+        recorder.refreshDevices();
+        QCOMPARE(recorder.devices().size(), 1);
+        recorder.start("Unavailable input", "default", "desktop");
+        QVERIFY(!recorder.captureActive());
+        QVERIFY(!recorder.notice().isEmpty());
+        QCOMPARE(recorder.entries().size(), 2);
+    }
+#else
     void meetingCapturePausesResumesAndCombinesAudio() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -1018,6 +1053,7 @@ private slots:
 
     }
 
+#endif
     void localFollowUpsRespectDismissalAndReset() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -1505,6 +1541,8 @@ private slots:
             context->setContextProperty("meetingCalendar", &meetingCalendar);
             context->setContextProperty("calendarPicker", &calendarPicker);
             context->setContextProperty("workspaceContext", &workspaceContext);
+            auto *onboarding = new ProfileOnboarding(store, &agentProviders, &modelPrefs, false, &target);
+            context->setContextProperty("profileOnboarding", onboarding);
             context->setContextProperty("privateSession", false);
             context->setContextProperty("profileName", profile);
             context->setContextProperty("profileDirectory", dir.path());
@@ -1535,7 +1573,6 @@ private slots:
             QCOMPARE(window->property("tabCount").toInt(), 1);
             QVERIFY(workspace.sessionTabs().isEmpty());
         }
-
         // A clean profile can browse without an installed CLI. Setup must never
         // submit the draft that prompted it, including after a successful retry.
         {
@@ -1600,7 +1637,6 @@ private slots:
             QVERIFY(!agentProviders.setupDeferred());
             QVERIFY(!window->property("companionRunning").toBool());
             QCOMPARE(draft->property("text").toString(), QString("What did Alpha cost?"));
-
             // Switch an already configured profile through the visible companion control.
             const auto otherTool = bin.filePath("claude");
             QVERIFY(QFile::copy(fakeTool, otherTool));
@@ -3156,7 +3192,7 @@ private slots:
         const auto dropPoint = drop->mapToScene(QPointF(drop->width() / 2, drop->height() / 2));
         QMimeData document;
         document.setUrls({QUrl::fromLocalFile(notesFile)});
-        QDragEnterEvent enter(dropPoint, Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
+        QDragEnterEvent enter(dropPoint.toPoint(), Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
         QCoreApplication::sendEvent(window, &enter);
         QVERIFY(enter.isAccepted());
         QDropEvent dropped(dropPoint, Qt::MoveAction | Qt::CopyAction, &document, Qt::LeftButton, Qt::ShiftModifier);
@@ -4267,6 +4303,54 @@ private slots:
         }
         QVERIFY(QMetaObject::invokeMethod(providerDialog, "close"));
         QTRY_VERIFY(!providerDialog->property("visible").toBool());
+        // Verify guided profile onboarding dialog (offer -> skip, Memory "Get to know me",
+        // interview -> provider disclosure -> preview -> confirm save, and cleanup).
+        {
+            const QString memoryBefore = restoredWorkspace.memory();
+            auto *onboardingDialog = restoredWindow->findChild<QObject *>(QStringLiteral("profileOnboardingDialog"));
+            QVERIFY(onboardingDialog);
+            QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openProfileOnboarding",
+                Q_ARG(QVariant, QVariant(true))));
+            QTRY_VERIFY(onboardingDialog->property("visible").toBool());
+            auto *onboardingContent = onboardingDialog->property("contentItem").value<QQuickItem *>();
+            QVERIFY(onboardingContent);
+            auto *skipOffer = item(onboardingContent, "skipProfileOnboarding");
+            QVERIFY(skipOffer && QMetaObject::invokeMethod(skipOffer, "click"));
+            QTRY_VERIFY(!onboardingDialog->property("visible").toBool());
+            QCOMPARE(restoredWorkspace.memory(), memoryBefore);
+
+            // Launch from Memory -> "Get to know me" button.
+            QVERIFY(QMetaObject::invokeMethod(restoredWindow, "openMemory", Q_ARG(QVariant, QVariant(QString()))));
+            auto *memoryButton = item(restoredWindow->contentItem(), "memoryGetToKnowMe");
+            QVERIFY(memoryButton && memoryButton->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(memoryButton, "click"));
+            QTRY_VERIFY(onboardingDialog->property("visible").toBool());
+
+            auto *answerField = item(onboardingContent, "onboardingAnswerField");
+            auto *finishEarly = item(onboardingContent, "onboardingFinishEarlyButton");
+            QVERIFY(answerField && finishEarly);
+            answerField->setProperty("text", QStringLiteral("Rasmus"));
+            QTRY_VERIFY(finishEarly->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(finishEarly, "click"));
+
+            auto *disclosure = item(onboardingContent, "onboardingProviderDisclosure");
+            QVERIFY(disclosure && disclosure->isVisible());
+            QVERIFY(disclosure->property("text").toString().contains(agentProviders.activeProviderName()));
+
+            auto *previewDirect = item(onboardingContent, "onboardingPreviewDirectButton");
+            QVERIFY(previewDirect && QMetaObject::invokeMethod(previewDirect, "click"));
+
+            // Nothing written until Save to Memory is clicked.
+            QCOMPARE(restoredWorkspace.memory(), memoryBefore);
+            auto *saveOnboarding = item(onboardingContent, "onboardingSaveButton");
+            QVERIFY(saveOnboarding && saveOnboarding->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(saveOnboarding, "click"));
+            QTRY_VERIFY(!onboardingDialog->property("visible").toBool());
+            QVERIFY(restoredWorkspace.memory().contains(QStringLiteral("Preferred name: Rasmus")));
+
+            // Restore prior memory state so subsequent checks are unaffected.
+            QVERIFY(restoredWorkspace.saveMemory(QString(), memoryBefore));
+        }
 
         // Verify upgraded page-agent.js handles ARIA checkboxes, number/date/contenteditable inputs,
         // press_key, and same-origin iframes in a live Qt WebEngine page.

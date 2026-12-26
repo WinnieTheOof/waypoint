@@ -268,11 +268,33 @@ bool AgentProvider::supportsJsonSchema(const QString &providerId) {
         || id == QLatin1String(kAntigravityId);
 }
 
+static QStringList providerPaths() {
+    auto paths = qEnvironmentVariable("PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts);
+#ifdef Q_OS_MACOS
+    // Respect intentionally isolated paths that omit the system tools.
+    if (!paths.isEmpty() && !paths.contains("/usr/bin") && !paths.contains("/bin"))
+        return paths;
+    const auto home = qEnvironmentVariable("HOME", QDir::homePath());
+    paths << "/opt/homebrew/bin" << "/usr/local/bin"
+          << home + "/.local/bin" << home + "/.npm-global/bin" << home + "/.cargo/bin";
+    paths.removeDuplicates();
+#endif
+    return paths;
+}
+
+QString AgentProvider::resolveExecutable(const QString &command) {
+    if (command.contains('/')) {
+        const QFileInfo file(command);
+        return file.isFile() && file.isExecutable() ? file.absoluteFilePath() : QString();
+    }
+    return QStandardPaths::findExecutable(command, providerPaths());
+}
+
 bool AgentProvider::isInstalled(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
     if (id.isEmpty())
         return false;
-    return !QStandardPaths::findExecutable(binaryName(id)).isEmpty();
+    return !resolveExecutable(binaryName(id)).isEmpty();
 }
 
 QVariantList AgentProvider::curatedModelsForProvider(const QString &providerId) {
@@ -435,6 +457,10 @@ QProcessEnvironment AgentProvider::sanitizedEnvironment() {
         if (allowed)
             clean.insert(key, ambient.value(key));
     }
+#ifdef Q_OS_MACOS
+    // Script launchers also need to find their interpreter via /usr/bin/env.
+    clean.insert("PATH", providerPaths().join(QDir::listSeparator()));
+#endif
     return clean;
 }
 

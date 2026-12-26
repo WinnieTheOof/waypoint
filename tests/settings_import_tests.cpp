@@ -344,6 +344,21 @@ private slots:
         QVERIFY(settings.searchSettings(QStringLiteral("zzzz-no-match-999")).isEmpty());
     }
 
+#ifdef Q_OS_MACOS
+    void macPreviewDoesNotOfferDefaultBrowserRegistration() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        BrowserSettings settings(directory.path(), false);
+        const auto status = settings.defaultBrowserStatus();
+        QVERIFY(!status.value("supported").toBool());
+        const QString guidance = status.value("error").toString();
+        QVERIFY(!guidance.isEmpty());
+        QVERIFY(guidance.contains(QStringLiteral("System Settings")));
+        QVERIFY(guidance.contains(QStringLiteral("Desktop & Dock")));
+        QVERIFY(guidance.contains(QStringLiteral("Default web browser")));
+        QVERIFY(!settings.setAsDefaultBrowser().value("ok").toBool());
+    }
+#else
     void defaultBrowserRegistrationUsesXdgSettingsAndDesktopEntryHandlesHttp() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -411,6 +426,8 @@ private slots:
         QVERIFY(desktopText.contains(QStringLiteral("x-scheme-handler/http")));
         QVERIFY(desktopText.contains(QStringLiteral("x-scheme-handler/https")));
     }
+
+#endif
 
     void importChromiumBookmarksJson() {
         QTemporaryDir dir;
@@ -669,6 +686,90 @@ private slots:
         const QVariantMap badJson = importer.parseImport(badJsonPath);
         QVERIFY(!badJson.value(QStringLiteral("ok")).toBool());
         QVERIFY(!badJson.value(QStringLiteral("error")).toString().isEmpty());
+    }
+
+    void detectMacOsSourcesAndImportSafariHtml() {
+        QTemporaryDir fakeHome;
+        QVERIFY(fakeHome.isValid());
+
+        QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral("Library/Application Support/Google/Chrome/Default/Bookmarks")), "{}"));
+        QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral("Library/Application Support/Google/Chrome/Default/Preferences")),
+            "{\"profile\":{\"name\":\"Work\"}}"));
+        QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral("Library/Application Support/Chromium/Profile 2/History")), "stub"));
+        QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral("Library/Application Support/BraveSoftware/Brave-Browser/Default/Bookmarks")), "{}"));
+        QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral("Library/Application Support/Vivaldi/Default/Bookmarks")), "{}"));
+        QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral("Library/Application Support/Microsoft Edge/Default/History")), "stub"));
+        QVERIFY(writeBytes(fakeHome.filePath(QStringLiteral("Library/Application Support/Firefox/Profiles/abc123.default-release/places.sqlite")), "stub"));
+
+        BrowserImport importer;
+        const QVariantList sources = importer.detectSources(fakeHome.path());
+        QCOMPARE(sources.size(), 6);
+
+        QSet<QString> browsers;
+        bool sawChromeWork = false;
+        bool sawFirefoxRelease = false;
+        for (const QVariant &entry : sources) {
+            const QVariantMap map = entry.toMap();
+            browsers.insert(map.value(QStringLiteral("browser")).toString());
+            if (map.value(QStringLiteral("browser")).toString() == QStringLiteral("Google Chrome")
+                && map.value(QStringLiteral("profile")).toString() == QStringLiteral("Work")) {
+                sawChromeWork = true;
+            }
+            if (map.value(QStringLiteral("browser")).toString() == QStringLiteral("Firefox")
+                && map.value(QStringLiteral("profile")).toString() == QStringLiteral("default-release")
+                && map.value(QStringLiteral("sourceType")).toString() == QStringLiteral("firefox-profile")) {
+                sawFirefoxRelease = true;
+            }
+        }
+        QVERIFY(browsers.contains(QStringLiteral("Google Chrome")));
+        QVERIFY(browsers.contains(QStringLiteral("Chromium")));
+        QVERIFY(browsers.contains(QStringLiteral("Brave")));
+        QVERIFY(browsers.contains(QStringLiteral("Vivaldi")));
+        QVERIFY(browsers.contains(QStringLiteral("Microsoft Edge")));
+        QVERIFY(browsers.contains(QStringLiteral("Firefox")));
+        QVERIFY(sawChromeWork);
+        QVERIFY(sawFirefoxRelease);
+
+        // Safari exported bookmarks HTML (includes <HTML> header and <DT><H3 FOLDED> folders).
+        const QByteArray safariHtml =
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n"
+            "<HTML>\n"
+            "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n"
+            "<Title>Bookmarks</Title>\n"
+            "<H1>Bookmarks</H1>\n"
+            "<DT><H3 FOLDED>BookmarksBar</H3>\n"
+            "<DL><p>\n"
+            "    <DT><A HREF=\"https://www.apple.com/\">Apple</A>\n"
+            "    <DT><H3 FOLDED>Reading</H3>\n"
+            "    <DL><p>\n"
+            "        <DT><A HREF=\"https://webkit.org/blog/\">WebKit &amp; Safari</A>\n"
+            "    </DL><p>\n"
+            "</DL><p>\n"
+            "<DT><H3 FOLDED>BookmarksMenu</H3>\n"
+            "<DL><p>\n"
+            "    <DT><A HREF=\"https://developer.apple.com/\">Apple Developer</A>\n"
+            "    <DT><A HREF=\"javascript:alert(1)\">Unsafe</A>\n"
+            "</DL><p>\n"
+            "</HTML>\n";
+
+        const QString safariPath = fakeHome.filePath(QStringLiteral("Safari Bookmarks.html"));
+        QVERIFY(writeBytes(safariPath, safariHtml));
+
+        const QVariantMap parsed = importer.parseImport(safariPath);
+        QVERIFY(parsed.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(parsed.value(QStringLiteral("sourceType")).toString(), QStringLiteral("netscape-html"));
+
+        const QVariantList bookmarks = parsed.value(QStringLiteral("bookmarks")).toList();
+        QCOMPARE(bookmarks.size(), 3);
+        QCOMPARE(bookmarks.at(0).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://www.apple.com/"));
+        QCOMPARE(bookmarks.at(0).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Apple"));
+        QCOMPARE(bookmarks.at(0).toMap().value(QStringLiteral("folder")).toString(), QStringLiteral("BookmarksBar"));
+        QCOMPARE(bookmarks.at(1).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://webkit.org/blog/"));
+        QCOMPARE(bookmarks.at(1).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("WebKit & Safari"));
+        QCOMPARE(bookmarks.at(1).toMap().value(QStringLiteral("folder")).toString(), QStringLiteral("BookmarksBar / Reading"));
+        QCOMPARE(bookmarks.at(2).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://developer.apple.com/"));
+        QCOMPARE(bookmarks.at(2).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Apple Developer"));
+        QCOMPARE(bookmarks.at(2).toMap().value(QStringLiteral("folder")).toString(), QStringLiteral("BookmarksMenu"));
     }
 
     void importLiveWalSnapshotAndFailOnUnreadableSidecar() {

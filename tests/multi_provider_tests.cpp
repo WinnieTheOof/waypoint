@@ -260,6 +260,34 @@ class MultiProviderTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void resolvesProviderExecutables() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto home = dir.filePath("Test Home");
+        const auto bin = home + "/.local/bin";
+        QVERIFY(QDir().mkpath(bin));
+        const QString name = "waypoint-test-cli";
+        const auto tool = bin + "/" + name;
+        QVERIFY(writeExecutable(tool, "#!/bin/sh\nexit 0\n"));
+        QCOMPARE(AgentProvider::resolveExecutable(tool), tool);
+        QVERIFY(AgentProvider::resolveExecutable(bin).isEmpty());
+#ifdef Q_OS_MACOS
+        const auto oldPath = qgetenv("PATH"), oldHome = qgetenv("HOME");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", oldPath);
+            qputenv("HOME", oldHome);
+        });
+        qputenv("HOME", home.toUtf8());
+        qputenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        QCOMPARE(AgentProvider::resolveExecutable(name), tool);
+        QVERIFY(AgentProvider::sanitizedEnvironment().value("PATH").split(':').contains(bin));
+        QVERIFY(writeExecutable(dir.filePath(name), "#!/bin/sh\nexit 0\n"));
+        qputenv("PATH", dir.path().toUtf8() + ":" + qgetenv("PATH"));
+        QCOMPARE(AgentProvider::resolveExecutable(name), dir.filePath(name));
+#endif
+        QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner));
+        QVERIFY(AgentProvider::resolveExecutable(tool).isEmpty());
+    }
     void persistentOperate_data() {
         QTest::addColumn<QString>("provider");
         for (const auto &id : AgentProvider::providerIds())
@@ -1295,6 +1323,55 @@ private slots:
         QCOMPARE(usageSpy.size(), 1);
         QCOMPARE(usageSpy.first().at(2).toMap().value(QStringLiteral("input_tokens")).toLongLong(), 88);
         QCOMPARE(usageSpy.first().at(2).toMap().value(QStringLiteral("cached_input_tokens")).toLongLong(), 12);
+    }
+
+    void antigravityRetainsTerminalResultAfterVerboseStepUpdates() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.filePath(QStringLiteral("bin"));
+        QVERIFY(QDir().mkpath(binDir));
+
+        const QByteArray verboseAgy = QByteArrayLiteral(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "_ = sys.stdin.read()\n"
+            "sys.stdout.write(json.dumps({'event': 'init', 'conversation_id': 'c-verbose', 'init': {}}) + '\\n')\n"
+            "padding = 'x' * 1024\n"
+            "for idx in range(600):\n"
+            "    sys.stdout.write(json.dumps({\n"
+            "        'event': 'step_update',\n"
+            "        'step_update': {'step_index': idx, 'state': 'RUNNING', 'step_type': 'thinking', 'detail': padding}\n"
+            "    }) + '\\n')\n"
+            "payload = {'answer': 'Verbose terminal reply', 'open_url': '', 'find_text': '', 'action': {'kind': 'done', 'target': 0, 'value': ''}}\n"
+            "sys.stdout.write(json.dumps({\n"
+            "    'event': 'result',\n"
+            "    'result': {\n"
+            "        'conversation_id': 'c-verbose',\n"
+            "        'status': 'SUCCESS',\n"
+            "        'structured_output': payload,\n"
+            "        'response': json.dumps(payload),\n"
+            "        'usage': {'input_tokens': 120, 'output_tokens': 30}\n"
+            "    }\n"
+            "}) + '\\n')\n"
+            "sys.stdout.flush()\n");
+        QVERIFY(writeExecutable(binDir + QStringLiteral("/agy"), verboseAgy));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", binDir.toUtf8() + ":" + oldPath);
+        const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+
+        Backend backend;
+        QSignalSpy done(&backend, &Backend::completed);
+        QSignalSpy usageSpy(&backend, &Backend::tokenUsage);
+        backend.askWithContext({
+            {"question", "Test verbose stream-json"},
+            {"provider", "antigravity"}
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+        QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+        QCOMPARE(backend.answer(), QStringLiteral("Verbose terminal reply"));
+        QCOMPARE(usageSpy.size(), 1);
+        QCOMPARE(usageSpy.first().at(2).toMap().value(QStringLiteral("input_tokens")).toLongLong(), 120);
     }
 
     void delegatedPlanPromptGuardsAgainst404UrlsAndSupportsResearch() {

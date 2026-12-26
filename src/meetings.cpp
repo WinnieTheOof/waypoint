@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QPromise>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -30,8 +31,12 @@ QString privateSpeechPath(const QString &name) {
 }
 
 bool hasAudio(const QString &path) {
+#ifdef Q_OS_MACOS
+    return QFileInfo::exists(path) && MacMicrophone::hasSamples(path);
+#else
     // All Waypoint recordings are PCM wave files. A header alone is not a recording.
     return QFileInfo(path).size() > 128;
+#endif
 }
 
 QString readTranscript(const QString &path) {
@@ -59,6 +64,12 @@ Meetings::Meetings(Workspace &store, const QString &directory, bool active, QObj
     stopTimeout.setSingleShot(true);
     stopTimeout.setInterval(4500);
     connect(&clock, &QTimer::timeout, this, &Meetings::elapsedChanged);
+#ifdef Q_OS_MACOS
+    connect(&clock, &QTimer::timeout, this, [this] {
+        if (phase == "recording" && microphoneRecorder && !MacMicrophone::isRecording(*microphoneRecorder))
+            finishRecording();
+    });
+#endif
     connect(&stopTimeout, &QTimer::timeout, &process, &QProcess::terminate);
     connect(&process, &QProcess::finished, this, &Meetings::mediaFinished);
     connect(&process, &QProcess::started, this, [this] {
@@ -340,12 +351,43 @@ void Meetings::saveRecords() {
 void Meetings::refreshDevices() {
     if (!enabled || enumerate.state() != QProcess::NotRunning)
         return;
+#ifdef Q_OS_MACOS
+    audioDevices = {QVariantMap{{"name", "default"}, {"description", tr("Default microphone")}, {"monitor", false}}};
+    emit changed();
+#else
     enumerate.start("pactl", {"-f", "json", "list", "sources"});
+#endif
 }
 
 void Meetings::start(const QString &title, const QString &microphone, const QString &monitor) {
     if (!enabled || phase != "idle")
         return;
+#ifdef Q_OS_MACOS
+    if (microphone != "default" || !monitor.isEmpty()) {
+        setPhase("idle", tr("Choose the default microphone. System audio capture is unavailable on macOS."));
+        return;
+    }
+    if (!createRecord(title))
+        return;
+    updateRecord("channels", 1);
+    setPhase("starting", tr("Waiting for microphone access…"));
+    MacMicrophone::requestPermission([guard = QPointer<Meetings>(this), id = selected](bool granted) {
+        if (!guard || guard->phase != "starting" || guard->selected != id)
+            return;
+        auto &meeting = *guard;
+        if (granted)
+            meeting.microphoneRecorder = MacMicrophone::open(QDir(meeting.directoryFor(id)).filePath("audio.wav"));
+        if (!meeting.microphoneRecorder) {
+            meeting.discardRecording();
+            meeting.setPhase("idle", granted ? tr("Could not start the default microphone.")
+                : tr("Microphone access is blocked. Allow Waypoint in System Settings → Privacy & Security → Microphone."));
+            return;
+        }
+        meeting.segmentClock.start();
+        meeting.clock.start();
+        meeting.setPhase("recording", tr("Recording the microphone locally."));
+    });
+#else
     QStringList sources;
     for (const auto &choice : {microphone, monitor}) {
         if (choice.isEmpty() || sources.contains(choice))
@@ -368,6 +410,7 @@ void Meetings::start(const QString &title, const QString &microphone, const QStr
         updateRecord("channels", captureSources.size());
         startPart();
     }
+#endif
 }
 
 void Meetings::startDictation(const QString &microphone) {
@@ -401,16 +444,62 @@ void Meetings::startPart() {
 }
 
 void Meetings::pause() {
-    if (phase == "recording")
-        stopPart("pause");
+    if (phase != "recording")
+        return;
+#ifdef Q_OS_MACOS
+    MacMicrophone::pause(*microphoneRecorder);
+    clock.stop();
+    elapsedSeconds += int(segmentClock.elapsed() / 1000);
+    segmentClock.invalidate();
+    setPhase("paused", tr("Recording paused."));
+#else
+    stopPart("pause");
+#endif
 }
 
 void Meetings::resume() {
-    if (phase == "paused")
-        startPart();
+    if (phase != "paused")
+        return;
+#ifdef Q_OS_MACOS
+    if (microphoneRecorder) {
+        if (MacMicrophone::resume(*microphoneRecorder)) {
+            segmentClock.start();
+            clock.start();
+            setPhase("recording", tr("Recording the microphone locally."));
+        } else {
+            setPhase("paused", tr("Could not resume the microphone. Save the captured audio or try again."));
+        }
+        return;
+    }
+    combineParts();
+#else
+    startPart();
+#endif
 }
 
 void Meetings::finishRecording() {
+#ifdef Q_OS_MACOS
+    if (phase == "starting") {
+        discardRecording();
+        return;
+    }
+    if (microphoneRecorder) {
+        microphoneRecorder.reset();
+        clock.stop();
+        if (segmentClock.isValid())
+            elapsedSeconds += int(segmentClock.elapsed() / 1000);
+        segmentClock.invalidate();
+        if (hasAudio(QDir(directoryFor(selected)).filePath("audio.wav"))) {
+            updateRecord("state", "saved");
+            finishSavedAudio();
+        } else {
+            dictationId.clear();
+            updateRecord("state", "interrupted");
+            setPhase("idle", tr("No audio was captured."));
+        }
+        return;
+    }
+#endif
     if (phase == "recording" || phase == "starting")
         stopPart("finish");
     else if (phase == "paused")
@@ -418,6 +507,17 @@ void Meetings::finishRecording() {
 }
 
 void Meetings::discardRecording() {
+#ifdef Q_OS_MACOS
+    if (phase == "starting" || microphoneRecorder) {
+        microphoneRecorder.reset();
+        clock.stop();
+        segmentClock.invalidate();
+        const auto id = selected;
+        setPhase("idle", "");
+        remove(id);
+        return;
+    }
+#endif
     if (phase == "recording" || phase == "starting") {
         stopPart("discard");
     } else if (phase == "paused") {
@@ -782,6 +882,10 @@ void Meetings::remove(const QString &id) {
 }
 
 void Meetings::reset() {
+#ifdef Q_OS_MACOS
+    microphoneRecorder.reset();
+    segmentClock.invalidate();
+#endif
     cancelWork();
     stopTimeout.stop();
     clock.stop();

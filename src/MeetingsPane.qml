@@ -19,6 +19,7 @@ ColumnLayout {
                 String(value || "").toLowerCase().includes(query))) : source
     }
     readonly property var record: listedMeetings.find(entry => entry.id === selectedId)
+    readonly property bool macOS: Qt.platform.os === "osx"
     readonly property bool idle: meetings.state === "idle"
     readonly property string transcriptText: record?.state === "transcribed" ? meetings.transcript(record.id) : ""
 
@@ -366,24 +367,33 @@ ColumnLayout {
                     placeholderText: qsTr("Meeting title")
                     maximumLength: 160
                 }
-                Label { text: qsTr("Microphone") }
+                Label { visible: !pane.macOS; text: qsTr("Microphone") }
                 ComboBox {
                     id: mic
+                    visible: !pane.macOS
                     Layout.fillWidth: true
                     model: [{ name: "", description: qsTr("No microphone") }].concat(meetings.devices.filter(device => !device.monitor))
                     textRole: "description"
                     valueRole: "name"
                 }
-                Label { visible: !pane.dictation; text: qsTr("Desktop audio output") }
+                Label { visible: !pane.dictation && !pane.macOS; text: qsTr("Desktop audio output") }
                 ComboBox {
                     id: monitor
-                    visible: !pane.dictation
+                    visible: !pane.dictation && !pane.macOS
                     Layout.fillWidth: true
                     model: [{ name: "", description: qsTr("No desktop audio") }].concat(meetings.devices.filter(device => device.monitor))
                     textRole: "description"
                     valueRole: "name"
                 }
                 Label {
+                    visible: pane.macOS
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: pane.dictation ? qsTr("Uses the default microphone in macOS Sound settings.")
+                        : qsTr("Uses the default microphone in macOS Sound settings. System audio capture is unavailable.")
+                }
+                Label {
+                    visible: !pane.macOS || pane.dictation
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     text: pane.dictation ? qsTr("After you stop, the local transcript goes into the companion draft.")
@@ -397,12 +407,13 @@ ColumnLayout {
                 }
                 Button {
                     text: qsTr("Start recording")
-                    enabled: Boolean(mic.currentValue || (!pane.dictation && monitor.currentValue)) && pane.idle
+                    enabled: (pane.macOS || Boolean(mic.currentValue || (!pane.dictation && monitor.currentValue))) && pane.idle
                     onClicked: {
                         if (pane.dictation)
-                            meetings.startDictation(mic.currentValue)
+                            meetings.startDictation(pane.macOS ? "default" : mic.currentValue)
                         else
-                            meetings.start(titleField.text, mic.currentValue, monitor.currentValue)
+                            meetings.start(titleField.text, pane.macOS ? "default" : mic.currentValue,
+                                           pane.macOS ? "" : monitor.currentValue)
                         recordDialog.close()
                     }
                 }

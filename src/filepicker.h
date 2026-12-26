@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <QObject>
 #include <QStringList>
 #include <QUrl>
@@ -19,3 +20,5 @@ signals:
     void selectionCancelled();
     void failed(const QString &message);
 };
+
+std::unique_ptr<FilePicker> makeFilePicker();

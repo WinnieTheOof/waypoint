@@ -46,6 +46,14 @@ constexpr ChromiumFamily kChromiumFamilies[] = {
     {"microsoft-edge", "edge", "Microsoft Edge"},
 };
 
+constexpr ChromiumFamily kMacChromiumFamilies[] = {
+    {"Google/Chrome", "chrome", "Google Chrome"},
+    {"Chromium", "chromium", "Chromium"},
+    {"BraveSoftware/Brave-Browser", "brave", "Brave"},
+    {"Vivaldi", "vivaldi", "Vivaldi"},
+    {"Microsoft Edge", "edge", "Microsoft Edge"},
+};
+
 QString resolveLocalPath(const QString &input) {
     const QString trimmed = input.trimmed();
     if (trimmed.isEmpty())
@@ -740,32 +748,13 @@ QString readChromiumProfileDisplayName(const QString &profileDir, const QString 
     return name.isEmpty() ? fallback : name.left(80);
 }
 
-QVariantMap makeErrorResult(const QString &error, const QString &sourceType = {}) {
-    return QVariantMap{
-        {QStringLiteral("ok"), false},
-        {QStringLiteral("sourceType"), sourceType},
-        {QStringLiteral("bookmarks"), QVariantList{}},
-        {QStringLiteral("history"), QVariantList{}},
-        {QStringLiteral("warnings"), QStringList{}},
-        {QStringLiteral("error"), error},
-    };
-}
-} // namespace
+void scanChromiumRoots(const QDir &configDir, const ChromiumFamily *families, qsizetype familyCount,
+                       QSet<QString> &seenPaths, QVariantList &sources) {
+    if (!configDir.exists())
+        return;
 
-BrowserImport::BrowserImport(QObject *parent) : QObject(parent) {}
-
-QVariantList BrowserImport::detectSources(const QString &homeOverride) const {
-    const QString home = homeOverride.trimmed().isEmpty()
-        ? QDir::homePath()
-        : QDir::cleanPath(homeOverride.trimmed());
-    if (home.isEmpty())
-        return {};
-
-    QVariantList sources;
-    QSet<QString> seenPaths;
-    const QDir configDir(QDir(home).filePath(QStringLiteral(".config")));
-
-    for (const auto &family : kChromiumFamilies) {
+    for (qsizetype i = 0; i < familyCount; ++i) {
+        const auto &family = families[i];
         const QDir browserRoot(configDir.filePath(QString::fromLatin1(family.relativeConfigPath)));
         if (!browserRoot.exists())
             continue;
@@ -797,31 +786,68 @@ QVariantList BrowserImport::detectSources(const QString &homeOverride) const {
             });
         }
     }
+}
 
-    const QDir firefoxRoot(QDir(home).filePath(QStringLiteral(".mozilla/firefox")));
-    if (firefoxRoot.exists()) {
-        const QStringList subdirs = firefoxRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-        for (const QString &subdir : subdirs) {
-            const QString profilePath = QFileInfo(firefoxRoot.filePath(subdir)).absoluteFilePath();
-            if (seenPaths.contains(profilePath))
-                continue;
-            if (!QFileInfo(QDir(profilePath).filePath(QStringLiteral("places.sqlite"))).isFile())
-                continue;
-            seenPaths.insert(profilePath);
-            const qsizetype dot = subdir.indexOf(QLatin1Char('.'));
-            const QString profileName = (dot >= 0 && dot + 1 < subdir.size()) ? subdir.mid(dot + 1) : subdir;
-            sources.append(QVariantMap{
-                {QStringLiteral("id"), QStringLiteral("firefox:") + subdir},
-                {QStringLiteral("browser"), QStringLiteral("Firefox")},
-                {QStringLiteral("profile"), profileName},
-                {QStringLiteral("label"), QStringLiteral("Firefox (") + profileName + QLatin1Char(')')},
-                {QStringLiteral("sourceType"), QStringLiteral("firefox-profile")},
-                {QStringLiteral("path"), profilePath},
-                {QStringLiteral("hasBookmarks"), true},
-                {QStringLiteral("hasHistory"), true},
-            });
-        }
+void scanFirefoxRoot(const QDir &firefoxRoot, QSet<QString> &seenPaths, QVariantList &sources) {
+    if (!firefoxRoot.exists())
+        return;
+
+    const QStringList subdirs = firefoxRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &subdir : subdirs) {
+        const QString profilePath = QFileInfo(firefoxRoot.filePath(subdir)).absoluteFilePath();
+        if (seenPaths.contains(profilePath))
+            continue;
+        if (!QFileInfo(QDir(profilePath).filePath(QStringLiteral("places.sqlite"))).isFile())
+            continue;
+        seenPaths.insert(profilePath);
+        const qsizetype dot = subdir.indexOf(QLatin1Char('.'));
+        const QString profileName = (dot >= 0 && dot + 1 < subdir.size()) ? subdir.mid(dot + 1) : subdir;
+        sources.append(QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("firefox:") + subdir},
+            {QStringLiteral("browser"), QStringLiteral("Firefox")},
+            {QStringLiteral("profile"), profileName},
+            {QStringLiteral("label"), QStringLiteral("Firefox (") + profileName + QLatin1Char(')')},
+            {QStringLiteral("sourceType"), QStringLiteral("firefox-profile")},
+            {QStringLiteral("path"), profilePath},
+            {QStringLiteral("hasBookmarks"), true},
+            {QStringLiteral("hasHistory"), true},
+        });
     }
+}
+
+QVariantMap makeErrorResult(const QString &error, const QString &sourceType = {}) {
+    return QVariantMap{
+        {QStringLiteral("ok"), false},
+        {QStringLiteral("sourceType"), sourceType},
+        {QStringLiteral("bookmarks"), QVariantList{}},
+        {QStringLiteral("history"), QVariantList{}},
+        {QStringLiteral("warnings"), QStringList{}},
+        {QStringLiteral("error"), error},
+    };
+}
+} // namespace
+
+BrowserImport::BrowserImport(QObject *parent) : QObject(parent) {}
+
+QVariantList BrowserImport::detectSources(const QString &homeOverride) const {
+    const QString home = homeOverride.trimmed().isEmpty()
+        ? QDir::homePath()
+        : QDir::cleanPath(homeOverride.trimmed());
+    if (home.isEmpty())
+        return {};
+
+    QVariantList sources;
+    QSet<QString> seenPaths;
+    const QDir homeDir(home);
+
+    scanChromiumRoots(QDir(homeDir.filePath(QStringLiteral(".config"))),
+                      kChromiumFamilies, std::size(kChromiumFamilies), seenPaths, sources);
+    scanChromiumRoots(QDir(homeDir.filePath(QStringLiteral("Library/Application Support"))),
+                      kMacChromiumFamilies, std::size(kMacChromiumFamilies), seenPaths, sources);
+
+    scanFirefoxRoot(QDir(homeDir.filePath(QStringLiteral(".mozilla/firefox"))), seenPaths, sources);
+    scanFirefoxRoot(QDir(homeDir.filePath(QStringLiteral("Library/Application Support/Firefox/Profiles"))),
+                    seenPaths, sources);
 
     return sources;
 }

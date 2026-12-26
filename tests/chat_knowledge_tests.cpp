@@ -1,11 +1,20 @@
+#include "agentprovider.h"
+#include "backend.h"
 #include "chathistory.h"
 #include "companionextras.h"
 #include "documentattachments.h"
+#include "modelprefs.h"
+#include "profileonboarding.h"
 #include "workspace.h"
 
 #include <QDir>
 #include <QFile>
+#include <QFileDevice>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -419,6 +428,308 @@ private slots:
         QVERIFY(afterPrivate.profile(QStringLiteral("PrivateBot")).value(QStringLiteral("badge")).toString().isEmpty());
         QVERIFY(afterPrivate.profile(QStringLiteral("PrivateBot")).value(QStringLiteral("files")).toList().isEmpty());
         QCOMPARE(afterPrivate.profile(QStringLiteral("Research")).value(QStringLiteral("files")).toList().size(), 9);
+    }
+
+    void profileOnboardingFlowPrivacyRerunAndIsolation() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QTemporaryDir otherProfileDir;
+        QVERIFY(otherProfileDir.isValid());
+        QTemporaryDir binDir;
+        QVERIFY(binDir.isValid());
+
+        const QString logPath = dir.filePath(QStringLiteral("provider_log.jsonl"));
+        const auto writeExec = [](const QString &path, const QByteArray &script) {
+            if (!writeBytes(path, script))
+                return false;
+            return QFile::setPermissions(path,
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                | QFileDevice::ReadOther | QFileDevice::ExeOther);
+        };
+        const auto jsonQuote = [](const QString &value) {
+            const QByteArray compact = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
+            return QString::fromUtf8(compact.mid(1, compact.size() - 2));
+        };
+
+        // Synthetic Codex and Claude scripts that log stdin prompts and return structured onboarding drafts.
+        const QByteArray fakeCodex = (QStringLiteral(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
+            "prompt = sys.stdin.read()\n"
+            "argv = sys.argv[1:]\n"
+            "out_file = argv[argv.index('--output-last-message') + 1]\n"
+            "with open(LOG_PATH, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps({'bin': 'codex', 'prompt': prompt}) + '\\n')\n"
+            "reply = {\n"
+            "    'answer': 'Drafted your starter profile from your answers.',\n"
+            "    'facts': [\n"
+            "        {'label': 'Preferred name', 'value': 'Alex'},\n"
+            "        {'label': 'Current focus', 'value': 'Rust systems programming'},\n"
+            "        {'label': 'Answer style', 'value': 'Brief bullets with source links'}\n"
+            "    ],\n"
+            "    'suggestions': [\n"
+            "        {'label': 'Code examples', 'value': 'Prefer concise runnable snippets'}\n"
+            "    ]\n"
+            "}\n"
+            "with open(out_file, 'w', encoding='utf-8') as f:\n"
+            "    json.dump(reply, f)\n"
+            "print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 50, 'cached_input_tokens': 0, 'output_tokens': 25}}))\n")).toUtf8();
+
+        const QByteArray fakeClaude = (QStringLiteral(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "LOG_PATH = ") + jsonQuote(logPath) + QStringLiteral("\n"
+            "prompt = sys.stdin.read()\n"
+            "with open(LOG_PATH, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps({'bin': 'claude', 'prompt': prompt}) + '\\n')\n"
+            "payload = {\n"
+            "    'answer': 'Updated starter profile from Claude.',\n"
+            "    'facts': [\n"
+            "        {'label': 'Preferred name', 'value': 'Alex M.'},\n"
+            "        {'label': 'Ask before acting', 'value': 'Always ask before submitting forms'}\n"
+            "    ],\n"
+            "    'suggestions': [\n"
+            "        {'label': 'Verification', 'value': 'Summarize changes before acting'}\n"
+            "    ]\n"
+            "}\n"
+            "print(json.dumps({'type': 'result', 'is_error': False, 'structured_output': payload, "
+            "'usage': {'input_tokens': 45, 'cache_read_input_tokens': 0, 'output_tokens': 20}}))\n")).toUtf8();
+
+        QVERIFY(writeExec(binDir.filePath(QStringLiteral("codex")), fakeCodex));
+        QVERIFY(writeExec(binDir.filePath(QStringLiteral("claude")), fakeClaude));
+
+        const QByteArray originalPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([&] { qputenv("PATH", originalPath); });
+        qputenv("PATH", binDir.path().toUtf8() + ":" + originalPath);
+
+        const QString workspacePath = dir.filePath(QStringLiteral("workspace.ini"));
+        const QString otherWorkspacePath = otherProfileDir.filePath(QStringLiteral("workspace.ini"));
+        Workspace workspace(workspacePath);
+        Workspace otherWorkspace(otherWorkspacePath);
+        // Seed browsing history and bookmarks to verify they NEVER leak into onboarding prompts.
+        workspace.visit(QUrl(QStringLiteral("https://secret-history.example/private-doc")), QStringLiteral("Secret History Page"));
+        workspace.toggleBookmark(QUrl(QStringLiteral("https://secret-bookmark.example/internal")), QStringLiteral("Secret Bookmark"));
+        const QVariantMap initialPermissions = workspace.browserPermissions();
+
+        AgentProviderRegistry providers(dir.path(), false);
+        QVERIFY(providers.setActiveProvider(QStringLiteral("codex")));
+        ModelPrefs modelPrefs(dir.path(), false);
+
+        // 1. Skip, cancel, and interrupted setup leave memory unchanged.
+        {
+            ProfileOnboarding onboarding(workspace, &providers, &modelPrefs, false);
+            QVERIFY(onboarding.available());
+            QCOMPARE(onboarding.activeProviderName(), QStringLiteral("OpenAI Codex"));
+            QVERIFY(onboarding.beginOffer());
+            QCOMPARE(onboarding.phase(), QStringLiteral("offer"));
+            onboarding.cancel();
+            QCOMPARE(onboarding.phase(), QStringLiteral("idle"));
+            QVERIFY(workspace.memory().isEmpty());
+
+            // Skip all questions -> closes cleanly without writing memory.
+            QVERIFY(onboarding.beginInterview());
+            for (int i = 0; i < onboarding.questions().size(); ++i)
+                onboarding.skipCurrentStep();
+            QCOMPARE(onboarding.phase(), QStringLiteral("idle"));
+            QVERIFY(workspace.memory().isEmpty());
+
+            // Interrupted setup: answer some questions and destroy without confirming.
+            QVERIFY(onboarding.beginInterview());
+            onboarding.setAnswer(QStringLiteral("name"), QStringLiteral("Interrupted User"));
+            onboarding.finishEarly();
+            QCOMPARE(onboarding.phase(), QStringLiteral("disclosure"));
+        }
+        QVERIFY(workspace.memory().isEmpty());
+
+        // 2. Full onboarding with synthetic Codex provider, strict privacy check, edit/remove, confirm & restart.
+        {
+            ProfileOnboarding onboarding(workspace, &providers, &modelPrefs, false);
+            QVERIFY(onboarding.beginInterview());
+            QVERIFY(!onboarding.isRerun());
+            onboarding.setAnswer(QStringLiteral("name"), QStringLiteral("Alex"));
+            onboarding.nextStep();
+            onboarding.setAnswer(QStringLiteral("focus"), QStringLiteral("Rust systems programming"));
+            onboarding.nextStep();
+            onboarding.setAnswer(QStringLiteral("style"), QStringLiteral("Brief bullets with source links"));
+            onboarding.finishEarly();
+            QCOMPARE(onboarding.phase(), QStringLiteral("disclosure"));
+            QCOMPARE(onboarding.activeProviderName(), QStringLiteral("OpenAI Codex"));
+            QVERIFY(workspace.memory().isEmpty());
+
+            QVERIFY(onboarding.requestDraft());
+            QCOMPARE(onboarding.phase(), QStringLiteral("drafting"));
+            QTRY_COMPARE(onboarding.phase(), QStringLiteral("preview"));
+
+            // Nothing written to memory before confirmation.
+            QVERIFY(workspace.memory().isEmpty());
+
+            // Verify user facts and AI suggestions are distinguished.
+            const QVariantList items = onboarding.draftItems();
+            QCOMPARE(items.size(), 4);
+            int userCount = 0;
+            int suggestionCount = 0;
+            QString suggestionId;
+            QString focusId;
+            for (const QVariant &entry : items) {
+                const QVariantMap item = entry.toMap();
+                if (item.value(QStringLiteral("source")).toString() == QStringLiteral("user")) {
+                    ++userCount;
+                    if (item.value(QStringLiteral("label")).toString() == QStringLiteral("Current focus"))
+                        focusId = item.value(QStringLiteral("id")).toString();
+                } else if (item.value(QStringLiteral("source")).toString() == QStringLiteral("suggestion")) {
+                    ++suggestionCount;
+                    suggestionId = item.value(QStringLiteral("id")).toString();
+                }
+            }
+            QCOMPARE(userCount, 3);
+            QCOMPARE(suggestionCount, 1);
+            QVERIFY(!suggestionId.isEmpty() && !focusId.isEmpty());
+
+            // Edit a fact and remove the AI suggestion before confirming.
+            onboarding.updateItemValue(focusId, QStringLiteral("Rust systems & browser tooling"));
+            onboarding.removeItem(suggestionId);
+            QVERIFY(workspace.memory().isEmpty());
+
+            QVERIFY(onboarding.confirmSave());
+            QCOMPARE(onboarding.phase(), QStringLiteral("idle"));
+        }
+
+        // Verify saved profile memory, persistence across restart, next-chat memoryContext, and safety invariants.
+        const QString savedAfterFirstRun = workspace.memory();
+        QVERIFY(savedAfterFirstRun.contains(QStringLiteral("Starter profile")));
+        QVERIFY(savedAfterFirstRun.contains(QStringLiteral("Preferred name: Alex")));
+        QVERIFY(savedAfterFirstRun.contains(QStringLiteral("Current focus: Rust systems & browser tooling")));
+        QVERIFY(!savedAfterFirstRun.contains(QStringLiteral("concise runnable snippets")));
+        QCOMPARE(workspace.browserPermissions(), initialPermissions);
+        QVERIFY(workspace.workflows().isEmpty());
+        QVERIFY(workspace.runs().isEmpty());
+        QVERIFY(otherWorkspace.memory().isEmpty());
+
+        {
+            Workspace restarted(workspacePath);
+            QCOMPARE(restarted.memory(), savedAfterFirstRun);
+            QVERIFY(restarted.memoryContext(QString()).contains(QStringLiteral("Rust systems & browser tooling")));
+        }
+
+        // Verify the synthetic Codex request excluded page contents, browsing history, and unrelated conversations.
+        {
+            QFile logFile(logPath);
+            QVERIFY(logFile.open(QIODevice::ReadOnly));
+            const QByteArray logBytes = logFile.readAll();
+            QVERIFY(logBytes.contains("Rust systems programming"));
+            QVERIFY(!logBytes.contains("secret-history.example"));
+            QVERIFY(!logBytes.contains("Secret History Page"));
+            QVERIFY(!logBytes.contains("secret-bookmark.example"));
+            QVERIFY(!logBytes.contains("page_text"));
+            QVERIFY(!logBytes.contains("previous_turns"));
+        }
+
+        // Verify Backend::askWithContext in onboarding mode strips any injected page/history/conversation fields.
+        {
+            Backend directBackend;
+            QSignalSpy completedSpy(&directBackend, &Backend::completed);
+            directBackend.askWithContext(QJsonObject{
+                {QStringLiteral("question"), QStringLiteral("Draft starter profile")},
+                {QStringLiteral("browser_role"), QStringLiteral("onboarding")},
+                {QStringLiteral("provider"), QStringLiteral("codex")},
+                {QStringLiteral("page"), QStringLiteral("https://leaked-page.example/secret")},
+                {QStringLiteral("content"), QStringLiteral("LEAKED_PAGE_BODY")},
+                {QStringLiteral("previous_turns"), QStringLiteral("LEAKED_UNRELATED_CHAT")},
+                {QStringLiteral("sources"), QStringLiteral("LEAKED_SOURCE")},
+                {QStringLiteral("onboarding_answers"), QJsonArray{
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("name")},
+                                {QStringLiteral("label"), QStringLiteral("Preferred name")},
+                                {QStringLiteral("answer"), QStringLiteral("Alex")}}
+                }}
+            });
+            QTRY_COMPARE(completedSpy.size(), 1);
+            QVERIFY(directBackend.succeeded());
+            QFile logFile(logPath);
+            QVERIFY(logFile.open(QIODevice::ReadOnly));
+            const QByteArray logBytes = logFile.readAll();
+            QVERIFY(!logBytes.contains("leaked-page.example"));
+            QVERIFY(!logBytes.contains("LEAKED_PAGE_BODY"));
+            QVERIFY(!logBytes.contains("LEAKED_UNRELATED_CHAT"));
+            QVERIFY(!logBytes.contains("LEAKED_SOURCE"));
+        }
+
+        // 3. Rerun with existing unrelated notes + provider switch (Claude): preserves unrelated entries,
+        // including user-authored bullets immediately following the managed starter profile block.
+        const QString withUnrelatedNotes = QStringLiteral("Always use metric units.\n\n")
+            + workspace.memory()
+            + QStringLiteral("\n- Keep manual bullet right after starter profile\n\nKeep commit messages concise.");
+        QVERIFY(workspace.saveMemory(QString(), withUnrelatedNotes));
+        QVERIFY(providers.setActiveProvider(QStringLiteral("claude")));
+
+        {
+            ProfileOnboarding rerun(workspace, &providers, &modelPrefs, false);
+            QVERIFY(rerun.beginInterview());
+            QVERIFY(rerun.isRerun());
+            QCOMPARE(rerun.activeProviderName(), QStringLiteral("Claude Code"));
+            QVERIFY(rerun.preservedExistingNotes().contains(QStringLiteral("Always use metric units.")));
+            QVERIFY(rerun.preservedExistingNotes().contains(QStringLiteral("- Keep manual bullet right after starter profile")));
+            QVERIFY(rerun.preservedExistingNotes().contains(QStringLiteral("Keep commit messages concise.")));
+            QVERIFY(rerun.previousStarterProfile().contains(QStringLiteral("Rust systems & browser tooling")));
+
+            rerun.setAnswer(QStringLiteral("name"), QStringLiteral("Alex M."));
+            rerun.setAnswer(QStringLiteral("boundaries"), QStringLiteral("Always ask before submitting forms"));
+            rerun.finishEarly();
+            QVERIFY(rerun.requestDraft());
+            QTRY_COMPARE(rerun.phase(), QStringLiteral("preview"));
+            QCOMPARE(rerun.draftedWithProvider(), QStringLiteral("Claude Code"));
+
+            // Existing notes are still unchanged until confirmSave.
+            QCOMPARE(workspace.memory(), withUnrelatedNotes);
+            QVERIFY(rerun.confirmSave());
+        }
+
+        const QString afterRerun = workspace.memory();
+        QVERIFY(afterRerun.contains(QStringLiteral("Always use metric units.")));
+        QVERIFY(afterRerun.contains(QStringLiteral("- Keep manual bullet right after starter profile")));
+        QVERIFY(afterRerun.contains(QStringLiteral("Keep commit messages concise.")));
+        QVERIFY(afterRerun.contains(QStringLiteral("Preferred name: Alex M.")));
+        QVERIFY(afterRerun.contains(QStringLiteral("Ask before acting: Always ask before submitting forms")));
+        QVERIFY(!afterRerun.contains(QStringLiteral("Rust systems & browser tooling")));
+
+        // Verify a manually authored "Starter profile" section without our end marker is never overwritten,
+        // and that saving fails cleanly (without truncating/dropping the starter profile) near the 4000-char cap.
+        {
+            const QString manualSection = QStringLiteral("Starter profile\n- Manually authored note");
+            const auto manualParts = ProfileOnboarding::splitExistingNotes(manualSection);
+            QCOMPARE(manualParts.first, manualSection);
+            QVERIFY(manualParts.second.isEmpty());
+
+            const QString nearLimit(3995, QLatin1Char('x'));
+            QVERIFY(workspace.saveMemory(QString(), nearLimit));
+            ProfileOnboarding overflow(workspace, &providers, &modelPrefs, false);
+            QVERIFY(overflow.beginInterview());
+            overflow.setAnswer(QStringLiteral("name"), QStringLiteral("Alex"));
+            overflow.finishEarly();
+            overflow.buildLocalPreview();
+            QVERIFY(!overflow.confirmSave());
+            QVERIFY(!overflow.errorMessage().isEmpty());
+            QCOMPARE(workspace.memory(), nearLimit);
+        }
+
+        // User can edit or delete the saved profile in Memory afterward.
+        QVERIFY(workspace.saveMemory(QString(), QStringLiteral("Always use metric units.")));
+        QCOMPARE(workspace.memory(), QStringLiteral("Always use metric units."));
+
+        // 4. Private window isolation: onboarding is disabled and never reads or writes profile memory.
+        {
+            ProfileOnboarding privateOnboarding(workspace, &providers, &modelPrefs, true);
+            QVERIFY(!privateOnboarding.available());
+            QVERIFY(privateOnboarding.privateMode());
+            QVERIFY(!privateOnboarding.beginOffer());
+            QVERIFY(!privateOnboarding.beginInterview());
+            privateOnboarding.setAnswer(QStringLiteral("name"), QStringLiteral("Private User"));
+            QVERIFY(!privateOnboarding.hasAnyAnswer());
+            QVERIFY(!privateOnboarding.requestDraft());
+            QVERIFY(!privateOnboarding.confirmSave());
+            QCOMPARE(workspace.memory(), QStringLiteral("Always use metric units."));
+        }
     }
 };
 

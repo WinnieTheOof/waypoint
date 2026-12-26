@@ -37,3 +37,13 @@ WAYPOINT_LIVE_FORM=codex WAYPOINT_SESSION_TIMING=1 build/multi_provider_tests li
 ```
 
 To test several providers, list their IDs separated by commas in `WAYPOINT_LIVE_FORM` and omit the row suffix. Each step reports elapsed milliseconds and cached input tokens when available.
+
+### Apple silicon on 21 December 2026
+
+| CLI | First step | Second | Done | Observation |
+| --- | ---: | ---: | ---: | --- |
+| Codex 0.179.0 | 6.42 s | 6.68 s | 6.11 s | One-shot fallback with the default local configuration policy. Zero cached input reported. |
+| Antigravity 1.5.32 | 11.96 s | 6.61 s | 5.86 s | Reused the process. Reported 0, 10,443 and 17,064 cached input tokens. |
+| Claude Code 2.1.63 | 119.88 s | — | — | Timed out. With reuse disabled it also timed out in 119.53 s. The CLI reported a signed-in account. |
+
+One run per configuration cannot establish a typical speedup. Gemini was omitted. The interactive approval, cancellation and private-window checks remain open.

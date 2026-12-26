@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: pane
     required property var scopes
+    property var shell: null
     property string suggestedText: ""
     property string notice: ""
     spacing: 8
@@ -20,6 +21,14 @@ ColumnLayout {
         const saved = workspace.memory(scope.currentValue || "")
         editor.text = [saved, suggestedText].filter(Boolean).join("\n\n").slice(0, 4000)
         notice = ""
+    }
+
+    Connections {
+        target: workspace
+        function onMemoryChanged() {
+            if (pane.visible && !pane.suggestedText)
+                pane.loadScope()
+        }
     }
 
     ComboBox {
@@ -67,6 +76,12 @@ ColumnLayout {
                     pane.notice = qsTr("Could not save memory.")
                 }
             }
+        }
+        Button {
+            objectName: "memoryGetToKnowMe"
+            visible: Boolean(pane.shell && !pane.shell.privateWindow)
+            text: qsTr("Get to know me")
+            onClicked: pane.shell.openProfileOnboarding(false)
         }
         Label {
             Layout.fillWidth: true

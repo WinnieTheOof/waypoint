@@ -13,7 +13,7 @@ Dialog {
     readonly property bool canDefer: Boolean(registry && registry.needsOnboarding && !privateWindow)
     readonly property bool selectedInstalled: Boolean(registry && registry.providers.some(
         entry => entry.id === selectedProvider && entry.installed))
-    signal providerSelected(string providerId)
+    signal providerSelected(string providerId, bool initialSetup)
     signal setupSkipped()
 
     anchors.centerIn: parent
@@ -204,10 +204,11 @@ Dialog {
                 highlighted: true
                 enabled: dialog.selectedInstalled
                 onClicked: {
+                    const wasConfigured = Boolean(dialog.registry && dialog.registry.configured)
                     if (dialog.registry && dialog.registry.completeOnboarding(dialog.selectedProvider)) {
                         if (dialog.selectedProvider === "codex" && !dialog.privateWindow)
                             dialog.registry.allowCodexSessionConfig = codexConfig.checked
-                        dialog.providerSelected(dialog.selectedProvider)
+                        dialog.providerSelected(dialog.selectedProvider, !wasConfigured)
                         dialog.close()
                     } else {
                         dialog.refresh(dialog.selectedProvider)

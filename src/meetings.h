@@ -8,6 +8,10 @@
 #include <QTimer>
 #include <QUrl>
 
+#ifdef Q_OS_MACOS
+#include "mac/microphone.h"
+#endif
+
 class AgentProviderRegistry;
 class ModelPrefs;
 class Workspace;
@@ -77,6 +81,9 @@ signals:
     void taskAdded(const QString &id, const QString &text);
 
 private:
+#ifdef Q_OS_MACOS
+    MacMicrophone::RecorderPtr microphoneRecorder;
+#endif
     Workspace &workspace;
     AgentProviderRegistry *m_providers = nullptr;
     ModelPrefs *m_modelPrefs = nullptr;

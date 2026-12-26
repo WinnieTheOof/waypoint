@@ -23,6 +23,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString route READ route NOTIFY changed)
     Q_PROPERTY(QJsonObject action READ action NOTIFY changed)
     Q_PROPERTY(QVariantMap resultTable READ resultTable NOTIFY changed)
+    Q_PROPERTY(QVariantMap onboardingDraft READ onboardingDraft NOTIFY changed)
     Q_PROPERTY(bool succeeded READ succeeded NOTIFY changed)
     Q_PROPERTY(QString provider READ provider NOTIFY changed)
     Q_PROPERTY(QString activity READ activity NOTIFY changed)
@@ -36,6 +37,7 @@ public:
     QString route() const { return responseRoute; }
     QJsonObject action() const { return pageAction; }
     QVariantMap resultTable() const { return tableData; }
+    QVariantMap onboardingDraft() const { return onboardingData; }
     bool succeeded() const { return validReply; }
     QString answer() const { return response; }
     QUrl proposal() const { return nextPage; }
@@ -78,7 +80,9 @@ private:
     QJsonArray browserAssignments;
     QString responseRoute;
     QVariantMap tableData;
+    QVariantMap onboardingData;
     QSet<QString> tableSourceUrls;
+    bool onboardingMode = false;
     bool expectsTable = false;
     bool restrictTableSources = false;
     bool validReply = false;
@@ -91,6 +95,7 @@ private:
     QString replyFilePath;
     QByteArray stdoutBuffer;
     bool stdoutTruncated = false;
+    QByteArray antigravityResultLine;
     QByteArray eventLine;
     QJsonObject reportedUsage;
     bool discardEventLine = false;

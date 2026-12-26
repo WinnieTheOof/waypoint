@@ -1,10 +1,14 @@
 #include "agentprovider.h"
+#include "backend.h"
 #include "browsersettings.h"
 #include "chathistory.h"
 #include "reportexport.h"
 #include "resulttable.h"
 #include "tablifecycle.h"
 #include "theme.h"
+#include "externallinks.h"
+#include "translator.h"
+#include <QStyleHints>
 #include "workspace.h"
 #include "workspacecontext.h"
 #include "libraryprojects.h"
@@ -81,6 +85,75 @@ private slots:
         normal.finishSession();
     }
 
+    void externalLinksWaitForRestore() {
+        QObject target;
+        ExternalLinks links;
+        target.installEventFilter(&links);
+        QSignalSpy opened(&links, &ExternalLinks::openRequested);
+        auto send = [&](const QString &address) {
+            QFileOpenEvent event{QUrl(address)};
+            QCoreApplication::sendEvent(&target, &event);
+        };
+        send("file:///tmp/test");
+        send("javascript:alert(1)");
+        send("https:///missing-host");
+        send("http://one.test/");
+        send("https://two.test/");
+        QVERIFY(opened.isEmpty());
+        links.setReady();
+        links.setReady();
+        QCOMPARE(opened.size(), 2);
+        QCOMPARE(opened.at(0).first().toUrl(), QUrl("http://one.test/"));
+        QCOMPARE(opened.at(1).first().toUrl(), QUrl("https://two.test/"));
+        send("ftp://ignored.test/");
+        send("https://three.test/");
+        QCOMPARE(opened.size(), 3);
+        QCOMPARE(opened.last().first().toUrl(), QUrl("https://three.test/"));
+    }
+
+#ifdef Q_OS_MACOS
+    void macLinksForwardToRegularProfile() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("links.sock");
+        ExternalLinks regular, other;
+        QVERIFY(regular.listen(path));
+        other.forwardTo(path);
+        QSignalSpy opened(&regular, &ExternalLinks::openRequested);
+        other.setReady();
+        const QUrl url("https://example.test/a%20b?q=a%26b#section");
+        other.enqueue(url);
+        QCoreApplication::processEvents();
+        QVERIFY(opened.isEmpty());
+        regular.setReady();
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toUrl(), url);
+    }
+
+    void macAppearanceAndLocale() {
+        Theme theme;
+        auto *hints = QGuiApplication::styleHints();
+        QCOMPARE(theme.light(), hints->colorScheme() == Qt::ColorScheme::Light);
+        QSignalSpy changes(&theme, &Theme::changed);
+        for (auto scheme : {Qt::ColorScheme::Light, Qt::ColorScheme::Dark}) {
+            QVERIFY(QMetaObject::invokeMethod(hints, "colorSchemeChanged", Q_ARG(Qt::ColorScheme, scheme)));
+            QCOMPARE(theme.light(), scheme == Qt::ColorScheme::Light);
+            QCOMPARE(theme.background().lightness() > theme.foreground().lightness(), theme.light());
+        }
+        QVERIFY(!changes.isEmpty());
+        QTemporaryDir catalogs;
+        QVERIFY(catalogs.isValid());
+        const QLocale previous;
+        const auto direction = QGuiApplication::layoutDirection();
+        const auto restore = qScopeGuard([&] {
+            QLocale::setDefault(previous);
+            QGuiApplication::setLayoutDirection(direction);
+        });
+        Translator translator({}, catalogs.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QCOMPARE(QLocale(), QLocale::system());
+    }
+#endif
     void workspaceContextTracksOnlyProfileData() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -1194,6 +1267,144 @@ private slots:
                  (QStringList{QStringLiteral("Alpha"), QStringLiteral("75")}));
         QCOMPARE(reportRows.at(1).toMap().value(QStringLiteral("cells")).toStringList(),
                  (QStringList{QStringLiteral("Beta"), QStringLiteral("99")}));
+    }
+
+    void restoredBrowseWorkerControlHandlesAbsentSnapshot() {
+        qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath("workspace.ini"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("workspace", &store);
+
+        QQmlComponent shellFixture(&engine);
+        shellFixture.setData(QByteArrayLiteral(
+            "import QtQuick\n"
+            "QtObject {\n"
+            "    id: parentShell\n"
+            "    property bool privateWindow: false\n"
+            "    property int jsCalls: 0\n"
+            "    property int pageRevision: 0\n"
+            "    property QtObject stubPage: QtObject {\n"
+            "        property url url: \"https://example.org/item\"\n"
+            "        property bool loading: false\n"
+            "        property int loadProgress: 100\n"
+            "        property int revision: parentShell.pageRevision\n"
+            "        property string failure: \"\"\n"
+            "        signal visited()\n"
+            "        function runJavaScript(script, world, cb) { parentShell.jsCalls++ }\n"
+            "        function stop() {}\n"
+            "        function goBack() {}\n"
+            "    }\n"
+            "    function openTab(url, active, opener, origin, useSignIns) {\n"
+            "        stubPage.url = url\n"
+            "        return 1\n"
+            "    }\n"
+            "    function tabPage(id) { return id === 1 ? stubPage : null }\n"
+            "}\n"), QUrl());
+        QVERIFY2(shellFixture.isReady(), qPrintable(shellFixture.errorString()));
+
+        QQmlComponent workerComponent(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/BrowseWorker.qml")));
+        QVERIFY2(workerComponent.isReady(), qPrintable(workerComponent.errorString()));
+
+        const QVariantMap assignment{
+            {"name", "Shop"}, {"objective", "Check price"}, {"url", "https://example.org/item"}
+        };
+        const QVariantMap controlCheckpoint{
+            {"nextPage", "https://example.org/item"},
+            {"interaction", QVariantMap{
+                {"kind", "control"},
+                {"label", "Click Buy"},
+                {"message", "Click Buy"},
+                {"page", "https://example.org/item"},
+                {"action", QVariantMap{{"kind", "click"}, {"target", 1}}}
+            }}
+        };
+
+        // 1. Declining a restored control interaction must not fail on absent snapshot.
+        {
+            QScopedPointer<QObject> shell(shellFixture.create());
+            QVERIFY(shell);
+            QScopedPointer<QObject> worker(workerComponent.createWithInitialProperties({
+                {"shell", QVariant::fromValue(shell.data())},
+                {"chatId", "chat-1"},
+                {"browserPermissions", store.defaultBrowserPermissions()},
+                {"assignment", assignment}
+            }));
+            QVERIFY2(worker, qPrintable(workerComponent.errorString()));
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "start",
+                Q_ARG(QVariant, false), Q_ARG(QVariant, controlCheckpoint)));
+            QCOMPARE(worker->property("phase").toString(), QStringLiteral("waiting"));
+            QVERIFY(worker->property("snapshot").isNull());
+
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "respondToControl", Q_ARG(QVariant, false)));
+            QCOMPARE(worker->property("phase").toString(), QStringLiteral("loading"));
+            const auto steps = worker->property("controlSteps").toStringList();
+            QCOMPARE(steps.size(), 1);
+            QVERIFY2(steps.first().contains(QStringLiteral("Declined")), qPrintable(steps.first()));
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "stop"));
+        }
+
+        // 2. Approving a restored control interaction must not dereference an absent snapshot even if revision matches -1.
+        {
+            QScopedPointer<QObject> shell(shellFixture.create());
+            QVERIFY(shell);
+            shell->setProperty("pageRevision", -1);
+            QScopedPointer<QObject> worker(workerComponent.createWithInitialProperties({
+                {"shell", QVariant::fromValue(shell.data())},
+                {"chatId", "chat-1"},
+                {"browserPermissions", store.defaultBrowserPermissions()},
+                {"assignment", assignment}
+            }));
+            QVERIFY2(worker, qPrintable(workerComponent.errorString()));
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "start",
+                Q_ARG(QVariant, false), Q_ARG(QVariant, controlCheckpoint)));
+            QCOMPARE(worker->property("phase").toString(), QStringLiteral("waiting"));
+
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "respondToControl", Q_ARG(QVariant, true)));
+            QCOMPARE(shell->property("jsCalls").toInt(), 0);
+            QCOMPARE(worker->property("phase").toString(), QStringLiteral("loading"));
+            const auto steps = worker->property("controlSteps").toStringList();
+            QCOMPARE(steps.size(), 1);
+            QVERIFY2(steps.first().contains(QStringLiteral("The page changed before the action")), qPrintable(steps.first()));
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "stop"));
+        }
+
+        // 3. Blocked worker_link permission is still enforced when restored without a snapshot.
+        {
+            QScopedPointer<QObject> shell(shellFixture.create());
+            QVERIFY(shell);
+            QVariantMap blockedPerms = store.defaultBrowserPermissions();
+            blockedPerms["worker_link"] = "block";
+            const QVariantMap linkCheckpoint{
+                {"nextPage", "https://example.org/item"},
+                {"interaction", QVariantMap{
+                    {"kind", "control"},
+                    {"label", "Follow Details"},
+                    {"message", "Follow Details"},
+                    {"page", "https://example.org/item"},
+                    {"action", QVariantMap{{"kind", "worker_link"}}},
+                    {"link", QVariantMap{{"label", "Details"}, {"url", "https://example.org/details"}, {"citation", "https://example.org/details"}}},
+                    {"observation", QVariantMap{{"page", "https://example.org/item"}, {"findings", "Price 99 EUR"}}}
+                }}
+            };
+            QScopedPointer<QObject> worker(workerComponent.createWithInitialProperties({
+                {"shell", QVariant::fromValue(shell.data())},
+                {"chatId", "chat-1"},
+                {"browserPermissions", blockedPerms},
+                {"assignment", assignment}
+            }));
+            QVERIFY2(worker, qPrintable(workerComponent.errorString()));
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "start",
+                Q_ARG(QVariant, false), Q_ARG(QVariant, linkCheckpoint)));
+            QCOMPARE(worker->property("phase").toString(), QStringLiteral("waiting"));
+
+            QVERIFY(QMetaObject::invokeMethod(worker.data(), "respondToControl", Q_ARG(QVariant, true)));
+            QCOMPARE(worker->property("phase").toString(), QStringLiteral("done"));
+            const auto steps = worker->property("controlSteps").toStringList();
+            QCOMPARE(steps.size(), 1);
+            QVERIFY2(steps.first().contains(QStringLiteral("Blocked by browser permissions")), qPrintable(steps.first()));
+        }
     }
 };
 

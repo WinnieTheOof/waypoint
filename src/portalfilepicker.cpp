@@ -138,3 +138,7 @@ void PortalFilePicker::clearPending() {
         pendingPath.clear();
     }
 }
+
+std::unique_ptr<FilePicker> makeFilePicker() {
+    return std::make_unique<PortalFilePicker>();
+}

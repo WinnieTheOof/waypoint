@@ -1,13 +1,14 @@
 # Waypoint — agent instructions
 
 ## Objective
-Develop Waypoint, a standalone Linux browser, toward Strawberry feature parity. Use `README.md`, `docs/setup.md` and `docs/feature-matrix.md` as the starting point. Verify the current code and existing task lists before assuming a feature is missing or finished. Preserve existing functionality and the project's architecture (C++17, Qt 6.9+, Qt Quick and Qt WebEngine unless the current repository specifies otherwise).
+Develop Waypoint, a cross-platform browser (with Linux as the primary shipping target and an Apple silicon macOS preview on the single unified codebase, `main` once consolidated), toward Strawberry feature parity. Use `README.md`, `docs/setup.md` and `docs/feature-matrix.md` as the starting point. Verify the current code and existing task lists before assuming a feature is missing or finished. Preserve existing functionality and the project's architecture (C++17, Qt 6.9+, Qt Quick and Qt WebEngine unless the current repository specifies otherwise).
 
 ## Development environment
+- Linux and macOS now live on the single unified codebase (`main` once consolidated).
 - The always-on development host is an ARM64 Mac using Colima, Docker and Rex. Codex and Antigravity run on macOS, not inside the build container.
 - The Linux target is x86-64. The existing Docker container is `waypoint-build`, created from `waypoint-builder` (Arch Linux, amd64).
 - The host repository is mounted at `/src` read-only. Edit source files on the host. The incremental build directory is `/home/builder/build` inside the container.
-- On the Mac, use the commands below for Linux verification. Do not install Linux build dependencies on macOS, attempt a native macOS build as a substitute, or recreate the working container without a concrete reason and approval.
+- On the Mac, use the Docker commands below for Linux verification. Do not install Linux build dependencies on macOS, attempt a native macOS build as a substitute for Linux verification, or recreate the working container without a concrete reason and approval.
 - On a native Linux machine, use the project's documented native build instructions instead. In hosted CI, follow the existing workflow.
 
 ## Build and test
@@ -20,6 +21,14 @@ docker exec waypoint-build ctest --test-dir /home/builder/build --output-on-fail
 ```
 
 If the container is stopped, check `colima status` and `docker ps -a`; start the existing container with `docker start waypoint-build` if appropriate. If the optional `justfile` is installed, `just verify` runs all three commands. Do not run overlapping builds or tests in the shared build directory. Reuse incremental build outputs. Group closely related changes before building, while verifying each completed task before marking it done.
+
+For native Apple silicon macOS verification on the unified codebase, configure and test against the local arm64 Qt 6.11.3 kit (`<repo>/build/mac-tools/6.11.3/macos`, or build the `.app` bundle with `bin/mac-preview`):
+
+```sh
+cmake -S <repo> -B <repo>/build/macos -G Ninja -DCMAKE_PREFIX_PATH=<repo>/build/mac-tools/6.11.3/macos
+cmake --build <repo>/build/macos --parallel 4
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material ctest --test-dir <repo>/build/macos --output-on-failure -E '^waypoint_portal_test$'
+```
 
 Fix failures rather than hiding them. Distinguish application failures from emulation, graphics, sandbox, or environment issues. Do not silently disable tests or weaken security to make checks pass. Use existing GitHub Actions for native Linux verification, batching pushes to avoid unnecessary runner usage. Graphical behavior, desktop integration and hardware acceleration still require manual testing on the ThinkPad. Never claim these tests were performed if they were not.
 

@@ -1,0 +1,39 @@
+#!/bin/bash
+# Build an ad-hoc signed, local development preview. No publishing or notarization.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+kit="${QT_ROOT:-$root/build/mac-tools/6.11.3/macos}"
+if [[ "$(uname -s)" != Darwin || ! -x "$kit/bin/macdeployqt" ]]; then
+    echo "Run on macOS and set QT_ROOT to a macOS Qt kit with WebEngine." >&2
+    exit 1
+fi
+cmake -S . -B build/macos -DCMAKE_PREFIX_PATH="$kit" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/macos --parallel "${JOBS:-4}" --target waypoint
+# Always stage a fresh copy. Deploying in the CMake tree breaks subsequent builds.
+stage="$(mktemp -d "$root/build/preview.XXXXXXXX")"
+app="$stage/Waypoint.app"
+# macdeployqt uses the build RPATH to find the kit, then rewrites it.
+ditto build/macos/Waypoint.app "$app"
+plugins="$app/Contents/PlugIns"
+for plugin in platforms/libqcocoa imageformats/libqjpeg imageformats/libqgif imageformats/libqico \
+              imageformats/libqsvg iconengines/libqsvgicon sqldrivers/libqsqlite tls/libqsecuretransportbackend; do
+    mkdir -p "$plugins/${plugin%/*}"
+    cp "$kit/plugins/$plugin.dylib" "$plugins/$plugin.dylib"
+done
+"$kit/bin/macdeployqt" "$app" -qmldir="$root/src" -no-plugins -no-strip -no-codesign \
+    -executable="$plugins/imageformats/libqsvg.dylib"
+test -x "$app/Contents/Frameworks/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess"
+test -f "$app/Contents/PlugIns/sqldrivers/libqsqlite.dylib"
+test -f "$app/Contents/Resources/qml/QtWebEngine/qmldir"
+# Sign inside out after the final deployment edits.
+frameworks="$app/Contents/Frameworks"
+helper="$frameworks/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app"
+codesign --force --sign - --entitlements "$helper/Contents/Resources/QtWebEngineProcess.entitlements" "$helper"
+find "$plugins" -name '*.dylib' -type f -exec codesign --force --sign - {} +
+for framework in "$frameworks"/*.framework; do
+    codesign --force --sign - "$framework"
+done
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+echo "Local preview at $app"

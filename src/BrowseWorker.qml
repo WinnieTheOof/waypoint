@@ -113,7 +113,7 @@ Item {
             return
         const request = interaction
         interaction = null
-        const blocked = workspace.browserActionDecision(browserPermissions, request.action, snapshot.controls) === "block"
+        const blocked = workspace.browserActionDecision(browserPermissions, request.action, snapshot?.controls || []) === "block"
         if (!approved || blocked) {
             const outcome = blocked ? qsTr("Blocked by browser permissions") : qsTr("Declined")
             if (request.link) {
@@ -129,7 +129,8 @@ Item {
     }
 
     function applyControl(request, automatic) {
-        if ((page.loading && Number(page.loadProgress || 0) < 80)
+        if (!snapshot
+                || (page.loading && Number(page.loadProgress || 0) < 80)
                 || page.revision !== snapshotRevision
                 || !workspace.sameOrigin(assignment.url, page.url)) {
             if (request.link) {
