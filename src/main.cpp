@@ -4,6 +4,7 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QLockFile>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QIcon>
@@ -43,6 +44,50 @@
 #include "translator.h"
 #include "workspace.h"
 #include "workspacecontext.h"
+#ifdef Q_OS_MACOS
+#include "mac/menubar.h"
+#endif
+
+namespace {
+class WindowLauncher : public QObject {
+    Q_OBJECT
+
+public:
+    explicit WindowLauncher(QObject *parent = nullptr) : QObject(parent) {}
+
+    Q_INVOKABLE bool openWindow(const QString &address, bool privateWindow) {
+        const QUrl url(address.trimmed());
+        if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))
+            || url.host().isEmpty()) {
+            return false;
+        }
+        QStringList args;
+        if (privateWindow)
+            args << QStringLiteral("--private");
+        args << url.toString(QUrl::FullyEncoded);
+        emit windowLaunchRequested(args);
+        if (m_dryRun)
+            return true;
+        return QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+    }
+
+    Q_INVOKABLE bool openPrivateWindow() {
+        const QStringList args{QStringLiteral("--private")};
+        emit windowLaunchRequested(args);
+        if (m_dryRun)
+            return true;
+        return QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+    }
+
+    void setDryRun(bool dryRun) { m_dryRun = dryRun; }
+
+signals:
+    void windowLaunchRequested(const QStringList &arguments);
+
+private:
+    bool m_dryRun = false;
+};
+}
 
 int main(int argc, char *argv[]) {
     QtWebEngineQuick::initialize();
@@ -152,6 +197,7 @@ int main(int argc, char *argv[]) {
     routines.watchCalendar(meetingCalendar);
     WorkspaceContext workspaceContext(profileDirectory, privateWindow, workspace, meetings, libraryProjects);
     ProfileOnboarding profileOnboarding(workspace, &agentProviders, &modelPrefs, privateWindow);
+    WindowLauncher windowLauncher;
     if (!privateWindow)
         QObject::connect(&profileOnboarding, &ProfileOnboarding::tokenUsage, &workspace, &Workspace::recordTokenUsage);
     if (!privateWindow) {
@@ -202,6 +248,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("calendarPicker", calendarPicker.get());
     engine.rootContext()->setContextProperty("workspaceContext", &workspaceContext);
     engine.rootContext()->setContextProperty("profileOnboarding", &profileOnboarding);
+    engine.rootContext()->setContextProperty("windowLauncher", &windowLauncher);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
     engine.rootContext()->setContextProperty("profileName", profileName);
     engine.rootContext()->setContextProperty("profileDirectory", privateWindow ? QString() : profileDirectory);
@@ -212,8 +259,17 @@ int main(int argc, char *argv[]) {
 
 #ifdef Q_OS_MACOS
     // Local QML loading returns after Component.onCompleted restores the tabs.
+    auto *root = engine.rootObjects().constFirst();
+    MacMenuBar menuBar;
+    menuBar.install();
+    QObject::connect(&menuBar, &MacMenuBar::actionTriggered, root, [root, &windowLauncher](const QString &actionId) {
+        if (actionId == QLatin1String("newPrivateWindow")) {
+            windowLauncher.openPrivateWindow();
+            return;
+        }
+        QMetaObject::invokeMethod(root, "handleMenuAction", Q_ARG(QVariant, actionId));
+    });
     if (defaultWindow) {
-        auto *root = engine.rootObjects().constFirst();
         QObject::connect(&links, &ExternalLinks::openRequested, root, [root](const QUrl &url) {
             QMetaObject::invokeMethod(root, "openExternalLink", Q_ARG(QVariant, url.toString(QUrl::FullyEncoded)));
         });
@@ -252,3 +308,5 @@ int main(int argc, char *argv[]) {
 
     return app.exec();
 }
+
+#include "main.moc"

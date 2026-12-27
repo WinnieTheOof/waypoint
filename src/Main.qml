@@ -865,6 +865,155 @@ ApplicationWindow {
         }
     }
 
+    function canSplitTab(id) {
+        const index = tabIndex(id)
+        if (index < 0 || id === activeTabId || tabs.count < 2)
+            return false
+        const row = tabs.get(index)
+        return Boolean(row) && row.ownerChat === activeOwner
+    }
+
+    function splitWithTab(id) {
+        if (!canSplitTab(id))
+            return false
+        const index = tabIndex(id)
+        const row = tabs.get(index)
+        const group = tabGroup(row.groupId)
+        if (group?.collapsed)
+            updateTabGroup(group.id, { collapsed: false })
+        splitTabId = id
+        libraryVisible = false
+        saveSession()
+        return true
+    }
+
+    function tabWebUrl(id) {
+        const index = tabIndex(id)
+        if (index < 0)
+            return ""
+        const row = tabs.get(index)
+        if (!row || row.workerOrigin)
+            return ""
+        const view = viewAt(index)
+        const raw = view && workspace.isWebUrl(view.url) ? String(view.url) : String(row.initialUrl || "")
+        return workspace.isWebUrl(raw) ? raw : ""
+    }
+
+    function canMoveTabToNewWindow(id) {
+        return Boolean(tabWebUrl(id))
+    }
+
+    function moveTabToNewWindow(id) {
+        const index = tabIndex(id)
+        if (index < 0)
+            return false
+        const url = tabWebUrl(id)
+        if (!url)
+            return false
+        if (typeof windowLauncher === "undefined" || !windowLauncher)
+            return false
+        if (!windowLauncher.openWindow(url, win.privateWindow)) {
+            browserStatus = qsTr("Could not open a new window.")
+            return false
+        }
+        closeTab(index)
+        return true
+    }
+
+    function handleMenuAction(actionId) {
+        switch (String(actionId || "")) {
+        case "settings":
+            openSettings("")
+            return true
+        case "help":
+            openHelp()
+            return true
+        case "newTab":
+            openTab("", true, null)
+            return true
+        case "newPrivateWindow":
+            return typeof windowLauncher !== "undefined" && Boolean(windowLauncher)
+                && windowLauncher.openPrivateWindow()
+        case "reopenClosedTab":
+            if (win.closedTabs.length > 0) {
+                const tab = win.closedTabs[win.closedTabs.length - 1]
+                const owner = tab.ownerChat === companion.chatId ? tab.ownerChat : ""
+                if (win.openTab(tab.url, true, null, "", false, tab.pinned, tab.group, owner) >= 0) {
+                    win.closedTabs = win.closedTabs.slice(0, -1)
+                    win.saveSession()
+                    return true
+                }
+            }
+            return false
+        case "closeTab":
+            if (win.libraryVisible)
+                win.libraryVisible = false
+            else if (win.browserVisible)
+                win.closeTab(win.activeIndex)
+            else
+                win.toggleChatWorkspace()
+            return true
+        case "find":
+            if (win.page !== null) {
+                findBar.open()
+                return true
+            }
+            return false
+        case "focusAddressBar":
+            if (!win.browserVisible)
+                win.showRegularTab()
+            addressField.forceActiveFocus()
+            addressField.selectAll()
+            return true
+        case "reload":
+            if (win.page !== null) {
+                win.page.reload()
+                return true
+            }
+            return false
+        case "toggleSplit":
+            if (win.browserVisible && tabs.count > 1) {
+                win.toggleSplit()
+                return true
+            }
+            return false
+        case "toggleCompanion":
+            win.toggleCompanion()
+            return true
+        case "toggleSidebar":
+            if (!win.privateWindow) {
+                if (win.canDockSidebar)
+                    win.showSidebar = !win.showSidebar
+                else if (sideDrawer.opened)
+                    sideDrawer.close()
+                else
+                    sideDrawer.open()
+                return true
+            }
+            return false
+        case "floatingDashboard":
+            win.toggleFloatingDashboard()
+            return true
+        case "back":
+            if (win.page?.canGoBack) {
+                win.page.goBack()
+                return true
+            }
+            return false
+        case "forward":
+            if (win.page?.canGoForward) {
+                win.page.goForward()
+                return true
+            }
+            return false
+        case "universalSearch":
+            win.openWorkspaceSearch()
+            return true
+        default:
+            return false
+        }
+    }
+
     function selectIndex(index) {
         const row = tabs.get(index)
         if (!row)
@@ -1628,6 +1777,25 @@ ApplicationWindow {
             }
         }
         MenuItem {
+            objectName: "splitTabMenuAction"
+            text: win.splitVisible && win.splitTabId === tabOptionsMenu.targetTab
+                ? qsTr("Close split view") : qsTr("Open in split view")
+            enabled: (win.splitVisible && win.splitTabId === tabOptionsMenu.targetTab)
+                || win.canSplitTab(tabOptionsMenu.targetTab)
+            onTriggered: {
+                if (win.splitVisible && win.splitTabId === tabOptionsMenu.targetTab)
+                    win.splitTabId = -1
+                else
+                    win.splitWithTab(tabOptionsMenu.targetTab)
+            }
+        }
+        MenuItem {
+            objectName: "moveTabToNewWindowAction"
+            text: qsTr("Move tab to new window")
+            enabled: win.canMoveTabToNewWindow(tabOptionsMenu.targetTab)
+            onTriggered: win.moveTabToNewWindow(tabOptionsMenu.targetTab)
+        }
+        MenuItem {
             text: qsTr("Close tab")
             enabled: tabOptionsMenu.targetIndex >= 0
             onTriggered: win.closeTab(tabOptionsMenu.targetIndex)
@@ -1710,6 +1878,7 @@ ApplicationWindow {
                     shell: win
                     model: tabs
                     transferTarget: chatTabsStrip
+                    splitTarget: splitButton
                 }
                 ToolButton {
                     id: tabOptions
@@ -1720,9 +1889,11 @@ ApplicationWindow {
                     onClicked: win.openTabOptions(win.activeTabId, tabOptions)
                 }
                 ToolButton {
+                    id: splitButton
+                    objectName: "splitButton"
                     text: qsTr("Split")
                     enabled: win.browserVisible && tabs.count > 1
-                    highlighted: win.splitVisible
+                    highlighted: win.splitVisible || Boolean(regularTabsStrip.dropTarget?.split)
                     onClicked: win.toggleSplit()
                 }
                 ToolButton {
