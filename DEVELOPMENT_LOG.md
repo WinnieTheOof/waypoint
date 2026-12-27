@@ -12,6 +12,13 @@ This log tracks recent handoffs, verification results, open PR state, and the ne
 
 ## Handoff Entries
 
+### 2026-12-27 · Antigravity + Codex · Wave 2 features & privacy hardening (`feat/wave2-integration`)
+
+- **Direct HTTP API providers (`src/agentprovider.{h,cpp}`, `src/backend.{h,cpp}`, `src/ProviderOnboardingDialog.qml`, `tests/multi_provider_tests.cpp`):** Added opt-in OpenAI-compatible (including local loopback Ollama/LM Studio without requiring an API key), Anthropic Messages, and Gemini REST (`x-goog-api-key` header only) adapters with owner-only `0600` secret storage (`provider-secrets.ini`), private-mode memory-only isolation, cancellation, 512 KiB response cap, error key redaction, and loopback mock HTTP server tests.
+- **Confirmed stdio MCP, WebEngine site storage clearing & remote filter subscriptions (`src/mcpclient.{h,cpp}`, `src/McpSettingsPane.qml`, `src/sitedatamanager.{h,cpp}`, `src/contentblocker.{h,cpp}`, `src/PrivacyPane.qml`, `tests/mcp_projects_tests.cpp`, `tests/privacy_blocker_tests.cpp`):** Added opt-in local command (stdio) JSON-RPC 2.0 MCP sessions with explicit command confirmation and sanitized env, `siteStorage` (`Local Storage`, `IndexedDB`, `Service Worker`, `Session Storage`) size accounting and selective clearing, and manual HTTPS/loopback EasyList subscriptions with a 4 MiB cap and redirect rejection.
+- **UI polish, private-window Library isolation & sidebar customization (`src/Main.qml`, `src/workspace.cpp`, `src/browsersettings.{h,cpp}`, `src/ActivitySidebar.qml`, `tests/browser_polish_tests.cpp`):** Fixed Material address-bar floating-placeholder overlap and unfocused URL scroll position, isolated private `Workspace` getters/writes from regular-profile `workspace.ini`, added per-profile sidebar item hide/show toggles, and added offline `waypoint://help`.
+- **Verification:** Linux Docker (`waypoint-build`) passed **13/13** CTest suites (167.41 s) + `just test-bridge`. Native Apple silicon macOS (Qt 6.11.3) passed **11/11** non-window CTest suites (70.70 s) + **33/33** `waypoint_tests` (1 Poppler skip). Visual narrow-window check confirmed clean address-bar rendering.
+
 ### 2026-12-27 · Antigravity + Codex · Unified Linux & macOS consolidation
 
 - Unified Linux (`dev/browser-usability-fixes`), macOS (`dev/macos-preview`), guided starter-profile onboarding (#20), and Phase 1 of permissioned team memory (#17: backend-neutral contract, reference server, ACL suite, and Qt client harness with live publication off) into a single cross-platform codebase, alongside Mac browser import roots, Safari HTML import, macOS System Settings guidance, HTTP/HTTPS `QFileOpenEvent` link routing, system appearance/locale integration, and shared Finder-safe CLI discovery.
