@@ -5,7 +5,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -17,6 +19,108 @@ class McpProjectsTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void stdioPermissionsPersistenceAndIsolation() {
+        QTemporaryDir dir;
+        const QString python = QStandardPaths::findExecutable("python3");
+        QVERIFY(!python.isEmpty());
+        const auto old = qgetenv("WAYPOINT_TEST_SECRET");
+        const auto restore = qScopeGuard([old] {
+            if (old.isNull()) qunsetenv("WAYPOINT_TEST_SECRET");
+            else qputenv("WAYPOINT_TEST_SECRET", old);
+        });
+        qputenv("WAYPOINT_TEST_SECRET", "hidden");
+        const QStringList args{"-u", "-c", R"PY(
+import sys,os,json
+stage = 0
+for line in sys.stdin:
+    r = json.loads(line)
+    assert r['jsonrpc'] == '2.0'
+    m = r['method']
+    if stage == 0:
+        assert m == 'initialize'
+        stage = 1
+        result = {}
+    elif stage == 1:
+        assert m == 'notifications/initialized' and 'id' not in r
+        stage = 2
+        continue
+    elif m == 'tools/list':
+        result = {'tools':[{'name':'echo'}]}
+    else:
+        assert m == 'tools/call' and r['params']['name']=='echo'
+        assert 'WAYPOINT_TEST_SECRET' not in os.environ
+        result = {'content':[{'text':os.environ['EXPLICIT']+sys.argv[1]}]}
+    print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}))
+)PY", " $HOME; x"};
+        McpClient client(dir.path());
+        QVERIFY(!client.addLocalServer("test", python, args, {}).value("ok").toBool());
+        QVERIFY(!client.addLocalServer("test", " ", {}, {}, true).value("ok").toBool());
+        const auto id = client.addLocalServer("test", python, args, {{"EXPLICIT","yes"}}, true).value("id").toString();
+        QVERIFY(!id.isEmpty());
+        QSignalSpy discovery(&client, &McpClient::discoveryFinished);
+        client.discoverTools(id);
+        QTRY_COMPARE(discovery.size(), 1);
+        QVERIFY(discovery.first()[1].toBool());
+        QCOMPARE(client.allTools().size(), 1);
+        QSignalSpy calls(&client, &McpClient::toolCallFinished);
+        client.callTool(id, "echo");
+        QVERIFY(!calls.takeFirst()[2].toBool());
+        client.callTool(id, "echo", {}, true);
+        QTRY_COMPARE(calls.size(), 1);
+        QCOMPARE(calls.takeFirst()[3].toString(), "yes $HOME; x");
+        QVERIFY(client.setToolPermission(id, "echo", "block"));
+        client.callTool(id, "echo", {}, true);
+        QVERIFY(!calls.takeFirst()[2].toBool());
+        QVERIFY(client.setToolPermission(id, "echo", "allow"));
+        McpClient reload(dir.path());
+        QCOMPARE(reload.servers().first().toMap().value("transport").toString(), "stdio");
+        QSignalSpy again(&reload, &McpClient::toolCallFinished);
+        reload.callTool(id, "echo");
+        QTRY_COMPARE(again.size(), 1);
+        QCOMPARE(again.first()[3].toString(), "yes $HOME; x");
+        McpClient priv(dir.path(), true);
+        QVERIFY(priv.servers().isEmpty());
+        QVERIFY(!priv.addLocalServer("test", python, args, {}, true).value("ok").toBool());
+        QVERIFY(reload.setServerEnabled(id, false));
+        reload.callTool(id, "echo");
+        QVERIFY(!again.last()[2].toBool());
+        QVERIFY(reload.removeServer(id));
+    }
+
+    void stdioFailuresAndRecovery() {
+        QTemporaryDir dir;
+        McpClient client(dir.path());
+        QSignalSpy discovery(&client, &McpClient::discoveryFinished);
+        const auto missing = client.addLocalServer("bad", "/missing/no-such-command", {}, {}, true);
+        client.discoverTools(missing.value("id").toString());
+        QTRY_COMPARE(discovery.size(), 1);
+        QVERIFY(!discovery.takeFirst()[1].toBool());
+        const QString python = QStandardPaths::findExecutable("python3");
+        const QStringList args{"-u", "-c", R"PY(
+import sys,json,time,pathlib
+p = pathlib.Path(sys.argv[1])
+n = int(p.read_text()) if p.exists() else 0
+p.write_text(str(n+1))
+if n == 0: sys.exit(1)
+if n == 1: print('x'*300000, file=sys.stderr)
+if n == 2: print('x'*300000)
+if n == 3: time.sleep(30)
+for line in sys.stdin:
+    r = json.loads(line)
+    if 'id' in r: print(json.dumps(dict(jsonrpc='2.0',id=r['id'],result={'tools':[]})))
+)PY", dir.filePath("attempt")};
+        auto id = client.addLocalServer("retry", python, args, {}, true).value("id").toString();
+        for (int i = 0; i < 5; ++i) {
+            client.discoverTools(id);
+            QTRY_COMPARE_WITH_TIMEOUT(discovery.size(), 1, 20000);
+            const auto response = discovery.takeFirst();
+            QCOMPARE(response[1].toBool(), i == 4);
+            if (i == 3)
+                QVERIFY(response[2].toString().contains("timed out"));
+            QVERIFY(!client.busy());
+        }
+    }
+
     void mcpEndpointValidationDiscoveryPermissionsToolCallPersistenceAndReset() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

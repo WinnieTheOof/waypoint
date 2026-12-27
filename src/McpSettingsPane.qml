@@ -13,6 +13,7 @@ ScrollView {
     readonly property color edgeColor: shell?.edge ?? "#444444"
     readonly property var serverList: typeof mcpClient !== "undefined" && mcpClient ? mcpClient.servers : []
 
+    enabled: !privateWindow
     contentWidth: availableWidth
     clip: true
 
@@ -40,7 +41,7 @@ ScrollView {
 
         Label {
             Layout.fillWidth: true
-            text: qsTr("Connect opt-in remote HTTP MCP servers (https:// or localhost). Every tool defaults to Ask before running.")
+            text: qsTr("Every MCP tool defaults to Ask before running.")
             wrapMode: Text.Wrap
             opacity: 0.85
         }
@@ -58,8 +59,14 @@ ScrollView {
                 spacing: 8
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Add remote MCP server")
+                    text: qsTr("Add MCP server")
                     font.weight: Font.DemiBold
+                }
+                ComboBox {
+                    id: transport
+                    readonly property bool local: currentIndex === 1
+                    model: [qsTr("Remote HTTP"), qsTr("Local command (stdio)")]
+                    onActivated: confirmed.checked = false
                 }
                 TextField {
                     id: serverNameField
@@ -68,12 +75,48 @@ ScrollView {
                     placeholderText: qsTr("Server name (for example, Docs MCP)")
                 }
                 TextField {
+                    id: executable
+                    visible: transport.local
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Executable name or absolute path")
+                    onTextChanged: confirmed.checked = false
+                }
+                TextArea {
+                    id: args
+                    visible: transport.local
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("One argument per line, without shell quoting")
+                    readonly property var values: text.length ? text.split("\n") : []
+                    onTextChanged: confirmed.checked = false
+                }
+                TextField {
+                    id: environmentField
+                    visible: transport.local
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Optional environment as JSON (stored in plain text)")
+                    onTextChanged: confirmed.checked = false
+                }
+                Label {
+                    visible: transport.local
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    text: JSON.stringify([executable.text].concat(args.values))
+                }
+                CheckBox {
+                    id: confirmed
+                    visible: transport.local
+                    text: qsTr("I trust this command to run with my user permissions.")
+                }
+                TextField {
                     id: serverUrlField
+                    visible: !transport.local
                     objectName: "mcpServerUrlField"
                     Layout.fillWidth: true
                     placeholderText: "https://mcp.example.com/rpc"
                 }
                 RowLayout {
+                    visible: !transport.local
                     Layout.fillWidth: true
                     TextField {
                         id: authHeaderField
@@ -93,14 +136,33 @@ ScrollView {
                     Layout.fillWidth: true
                     Button {
                         objectName: "addMcpServerButton"
+                        enabled: !transport.local || confirmed.checked
                         text: qsTr("Add server")
                         highlighted: true
                         onClicked: {
                             if (typeof mcpClient === "undefined" || !mcpClient)
                                 return
-                            const res = mcpClient.addServer(serverNameField.text, serverUrlField.text,
+                            let env = {}
+                            if (transport.local && environmentField.text.trim()) {
+                                try {
+                                    env = JSON.parse(environmentField.text)
+                                    if (!env || typeof env !== "object" || Array.isArray(env)
+                                            || Object.values(env).some(value => typeof value !== "string"))
+                                        throw new Error()
+                                } catch (e) {
+                                    pane.notice = qsTr("Enter a JSON object with string values.")
+                                    return
+                                }
+                            }
+                            const res = transport.local
+                                ? mcpClient.addLocalServer(serverNameField.text, executable.text, args.values, env, confirmed.checked)
+                                : mcpClient.addServer(serverNameField.text, serverUrlField.text,
                                 authHeaderField.text, authTokenField.text)
                             if (res.ok) {
+                                executable.clear()
+                                args.clear()
+                                environmentField.clear()
+                                confirmed.checked = false
                                 serverNameField.clear()
                                 serverUrlField.clear()
                                 authTokenField.clear()
@@ -207,9 +269,9 @@ ScrollView {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: (modelData.endpoint || "") + (modelData.status ? " · " + modelData.status : "")
+                        text: (modelData.transport === "stdio" ? JSON.stringify([modelData.command].concat(Array.from(modelData.arguments))) : modelData.endpoint || "") + (modelData.status ? " · " + modelData.status : "")
                         textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                        wrapMode: Text.WrapAnywhere
                         opacity: 0.75
                         font.pixelSize: 12
                     }

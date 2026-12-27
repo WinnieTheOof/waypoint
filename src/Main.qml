@@ -1335,6 +1335,8 @@ ApplicationWindow {
     }
     Component.onCompleted: {
         regularProfile = regularProfilePrototype.instance()
+        if (!win.privateWindow && typeof siteDataManager !== "undefined" && siteDataManager)
+            siteDataManager.attachProfile(regularProfile)
         if (regularProfile)
             regularProfile.objectName = "regularProfile"
         workerProfile = workerProfilePrototype.instance()

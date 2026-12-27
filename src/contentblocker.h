@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QAtomicInt>
+#include <QNetworkAccessManager>
+#include <memory>
 #include <QList>
 #include <QPointer>
 #include <QReadWriteLock>
@@ -47,6 +49,9 @@ public:
     Q_INVOKABLE bool setFilterListEnabled(const QString &id, bool enabled);
     Q_INVOKABLE bool addCustomRule(const QString &rule);
     Q_INVOKABLE bool removeCustomRule(const QString &rule);
+    Q_INVOKABLE bool addSubscription(const QString &name, const QString &url);
+    Q_INVOKABLE bool refreshSubscription(const QString &id);
+    static bool validSubscriptionUrl(const QString &url);
     Q_INVOKABLE bool importFilterList(const QString &name, const QString &text);
     Q_INVOKABLE bool removeFilterList(const QString &id);
     Q_INVOKABLE void resetBlockedCount();
@@ -59,7 +64,12 @@ signals:
     void statsChanged();
 
 private:
+    struct CompiledRules;
     struct FilterListEntry {
+        QString url;
+        QString lastError;
+        bool updating = false;
+        std::shared_ptr<CompiledRules> cached;
         QString id;
         QString name;
         bool enabled = true;
@@ -96,6 +106,8 @@ private:
         QList<CosmeticRule> cosmeticExceptionRules;
     };
 
+    void finishSubscription(const QString &id, const QString &error, const FilterListEntry &result);
+    QNetworkAccessManager m_network;
     void loadSettings();
     void saveSettings() const;
     void rebuildRulesLocked();

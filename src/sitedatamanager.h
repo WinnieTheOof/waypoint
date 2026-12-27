@@ -19,6 +19,7 @@ public:
     QString profileDirectory() const { return m_profileDirectory; }
     bool privateMode() const { return m_privateMode; }
 
+    Q_INVOKABLE void attachProfile(QObject *profile);
     Q_INVOKABLE QVariantMap storageSummary(const QString &profileDir = {}) const;
     Q_INVOKABLE bool clearWebEngineData(QObject *profileObj, bool httpCache, bool cookies, bool visitedLinks);
     Q_INVOKABLE QVariantMap resetLocalProfileData(const QString &profileDir, const QVariantMap &scopes);
@@ -45,6 +46,8 @@ private:
     static QVariant sanitizeVariant(const QVariant &value);
     static void writeSanitizedMarkdown(QString *out, const QVariantMap &map, int indent);
 
+    QString storageRoot(const QString &target) const;
+    QString m_storagePath;
     QString m_profileDirectory;
     bool m_privateMode = false;
     QHash<QString, QList<std::function<void()>>> m_resetHandlers;
