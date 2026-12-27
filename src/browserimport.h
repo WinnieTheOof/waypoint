@@ -14,4 +14,6 @@ public:
     Q_INVOKABLE QVariantList detectSources(const QString &homeOverride = {}) const;
     Q_INVOKABLE QVariantMap previewImport(const QString &sourcePath) const;
     Q_INVOKABLE QVariantMap parseImport(const QString &sourcePath) const;
+    Q_INVOKABLE QVariantMap previewTabList(const QString &filePath) const;
+    Q_INVOKABLE QVariantMap importTabList(const QString &filePath) const;
 };

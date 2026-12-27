@@ -8,6 +8,7 @@ ListView {
     property bool chatRow: false
     property string ownerChat: ""
     property Item transferTarget: null
+    property Item splitTarget: null
     orientation: ListView.Horizontal
     clip: true
     currentIndex: shell.activeOwner === ownerChat && (!chatRow || ownerChat) ? shell.activeIndex : -1
@@ -22,6 +23,12 @@ ListView {
     function updateDrag(point) {
         const hit = mapFromItem(null, point.x, point.y)
         if (!contains(hit)) {
+            const splitHit = splitTarget?.visible
+                && splitTarget.contains(splitTarget.mapFromItem(null, point.x, point.y))
+            if (splitHit && !chatRow && shell.canSplitTab(draggingTab)) {
+                dropTarget = { split: true }
+                return
+            }
             const target = transferTarget
             const crossesRows = target?.visible && target.contains(target.mapFromItem(null, point.x, point.y))
             dropTarget = crossesRows && !shell.companionRunning && (chatRow || shell.canMoveToChat(draggingTab))
@@ -30,14 +37,22 @@ ListView {
         }
         const location = contentItem.mapFromItem(null, point.x, point.y)
         const row = itemAt(location.x, location.y)
-        dropTarget = row ? row.destinationAt(point) : null
+        if (row) {
+            dropTarget = row.destinationAt(point)
+        } else {
+            const nearSplitEdge = LayoutMirroring.enabled ? hit.x <= 48 : hit.x >= width - 48
+            dropTarget = nearSplitEdge && !chatRow && shell.canSplitTab(draggingTab)
+                ? { split: true } : null
+        }
     }
 
     function finishDrag() {
         const target = dropTarget
         const tab = draggingTab
         cancelDrag()
-        if (target?.transfer) {
+        if (target?.split) {
+            shell.splitWithTab(tab)
+        } else if (target?.transfer) {
             if (chatRow)
                 shell.returnToTabs(tab)
             else
@@ -51,6 +66,27 @@ ListView {
     function cancelDrag() {
         draggingTab = -1
         dropTarget = null
+    }
+
+    Rectangle {
+        id: splitDropIndicator
+        objectName: "splitDropIndicator"
+        visible: !strip.chatRow && strip.draggingTab >= 0 && strip.shell.canSplitTab(strip.draggingTab)
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        width: strip.dropTarget?.split ? 40 : 28
+        height: 32
+        radius: theme.radius
+        color: strip.dropTarget?.split ? Qt.alpha(theme.accent, 0.28) : Qt.alpha(theme.accent, 0.12)
+        border.color: strip.dropTarget?.split ? theme.accent : Qt.alpha(theme.accent, 0.45)
+        border.width: strip.dropTarget?.split ? 2 : 1
+        z: 5
+        Label {
+            anchors.centerIn: parent
+            text: "◫"
+            color: theme.accent
+            font.pixelSize: 13
+        }
     }
 
     delegate: Item {

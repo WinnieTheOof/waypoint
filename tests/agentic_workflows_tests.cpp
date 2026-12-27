@@ -9,6 +9,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -42,7 +45,10 @@ QByteArray fakeOperateCodexScript() {
         "out_file = argv[argv.index('--output-last-message') + 1]\n"
         "if 'STEP_DONE' in prompt:\n"
         "    assert 'concise completion note' in prompt and 'discrepancies' in prompt\n"
-        "if 'STEP_MANUAL' in prompt:\n"
+        "if 'STEP_BATCH' in prompt:\n"
+        "    actions = [dict(kind=k, target=i+1, value='abc') for i,k in enumerate(['type','click','type','type'])]\n"
+        "    reply = dict(answer='Fill form', action=actions[0], next_actions=actions[1:])\n"
+        "elif 'STEP_MANUAL' in prompt:\n"
         "    reply = {'answer': 'Please sign in to Lenovo Education Store, then click Continue.', 'open_url': '', 'find_text': '', 'action': {'kind': 'manual_step', 'target': 0, 'value': ''}, 'result_table': None}\n"
         "elif 'STEP_SAVE_ITEM' in prompt:\n"
         "    payload = json.dumps({'title': 'ThinkPad X1 Carbon', 'category': 'deal', 'url': 'https://lenovo.example/x1', 'fields': {'price': '1299 EUR', 'ram': '32GB'}})\n"
@@ -240,6 +246,68 @@ private slots:
         QVERIFY(ws.browserOrigin(QUrl("file:///tmp/fixture")).isEmpty());
     }
 
+    void workerBatch() {
+        QTemporaryDir dir;
+        QVERIFY(writeExecutable(dir.filePath("codex"), fakeOperateCodexScript()));
+        const auto oldPath = qgetenv("PATH");
+        qputenv("PATH", dir.path().toUtf8() + ":" + oldPath);
+        const auto restore = qScopeGuard([&] { qputenv("PATH", oldPath); });
+        qmlRegisterType<Backend>("Waypoint.Native", 1, 0, "CodexBackend");
+        Workspace workspace(dir.filePath("workspace.ini"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("workspace", &workspace);
+        QQmlComponent shell(&engine);
+        shell.setData(R"(
+            import QtQuick
+            QtObject {
+                property bool privateWindow: true
+                property int revision: 1
+                property int calls: 0
+                property bool loading: false
+                property string failure: ''
+                property string url: 'https://example.test/'
+                property string scenario: ''
+                signal visited()
+                function tabPage(id) { return this }
+                function runJavaScript(script, world, callback) {
+                    calls++
+                    if (scenario === 'navigation') revision++
+                    callback(scenario === 'live' && calls === 2 ? {reviewRequired:true} : {done:true})
+                }
+            })", QUrl());
+        QQmlComponent worker(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/BrowseWorker.qml")));
+        QVERIFY2(worker.isReady(), qPrintable(worker.errorString()));
+        for (const QString scenario : {"allow", "ask", "block", "sensitive", "navigation", "live"}) {
+            QScopedPointer<QObject> page(shell.create());
+            QVERIFY2(page, qPrintable(shell.errorString()));
+            page->setProperty("scenario", scenario);
+            QVariantList controls;
+            for (int id = 1; id <= 4; ++id)
+                controls << QVariantMap{{"id", id}, {"label", "Field"}, {"kind", id == 2 ? "click" : "type"},
+                                       {"reviewRequired", id == 2 && scenario == "sensitive"}};
+            const auto click = scenario == "ask" || scenario == "block" ? scenario : QString("allow");
+            QScopedPointer<QObject> item(worker.createWithInitialProperties({
+                {"shell", QVariant::fromValue(page.data())}, {"chatId", "test"}, {"tabId", 1},
+                {"modelOptions", QVariantMap{{"provider", "codex"}}},
+                {"assignment", QVariantMap{{"objective", "STEP_BATCH"}, {"url", page->property("url")}}},
+                {"browserPermissions", QVariantMap{{"type", "allow"}, {"click", click}}},
+                {"snapshotRevision", 1}, {"snapshot", QVariantMap{{"controls", controls},
+                    {"links", QVariantList{}}, {"page", page->property("url")}, {"actionSnapshot", "fixture"}}}
+            }));
+            QVERIFY2(item, qPrintable(worker.errorString()));
+            auto *model = item->findChild<Backend *>();
+            QVERIFY(model);
+            QSignalSpy turns(model, &Backend::completed);
+            QVERIFY(QMetaObject::invokeMethod(item.data(), "askSnapshot"));
+            QVERIFY(turns.wait(5000));
+            QCOMPARE(turns.count(), 1);
+            QCOMPARE(model->batchedActions().size(), 3);
+            QCOMPARE(page->property("calls").toInt(), scenario == "allow" ? 4 : scenario == "live" ? 2 : 1);
+            const bool waiting = scenario == "ask" || scenario == "sensitive" || scenario == "live";
+            QCOMPARE(item->property("phase").toString(), waiting ? QString("waiting") : QString("loading"));
+        }
+    }
+
     void backendOperateActionsAndFinalResultTable() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -427,5 +495,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(AgenticWorkflowsTests)
+QTEST_MAIN(AgenticWorkflowsTests)
 #include "agentic_workflows_tests.moc"

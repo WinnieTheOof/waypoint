@@ -8,6 +8,9 @@
 #include "theme.h"
 #include "externallinks.h"
 #include "translator.h"
+#ifdef Q_OS_MACOS
+#include "mac/menubar.h"
+#endif
 #include <QStyleHints>
 #include "workspace.h"
 #include "workspacecontext.h"
@@ -1474,6 +1477,245 @@ private slots:
         QCOMPARE(reloaded.hiddenSidebarItems(), QStringList({QStringLiteral("meetings"), QStringLiteral("skills")}));
         reloaded.reset();
         QVERIFY(reloaded.hiddenSidebarItems().isEmpty());
+    }
+
+#ifdef Q_OS_MACOS
+    void macMenuBarCreatesMenusAndDispatchesActions() {
+        MacMenuBar menuBar;
+        menuBar.install();
+
+        const QStringList expectedMenus{
+            QStringLiteral("Waypoint"),
+            QStringLiteral("File"),
+            QStringLiteral("Edit"),
+            QStringLiteral("View"),
+            QStringLiteral("History"),
+            QStringLiteral("Window")
+        };
+        QCOMPARE(menuBar.topLevelMenuTitles(), expectedMenus);
+
+        const QStringList actions = menuBar.registeredActions();
+        const QStringList requiredActions{
+            QStringLiteral("settings"),
+            QStringLiteral("help"),
+            QStringLiteral("newTab"),
+            QStringLiteral("newPrivateWindow"),
+            QStringLiteral("reopenClosedTab"),
+            QStringLiteral("closeTab"),
+            QStringLiteral("find"),
+            QStringLiteral("focusAddressBar"),
+            QStringLiteral("reload"),
+            QStringLiteral("toggleSplit"),
+            QStringLiteral("toggleCompanion"),
+            QStringLiteral("toggleSidebar"),
+            QStringLiteral("floatingDashboard"),
+            QStringLiteral("back"),
+            QStringLiteral("forward"),
+            QStringLiteral("universalSearch")
+        };
+        for (const QString &action : requiredActions)
+            QVERIFY2(actions.contains(action), qPrintable(QStringLiteral("Missing action: ") + action));
+
+        QSignalSpy triggered(&menuBar, &MacMenuBar::actionTriggered);
+        QVERIFY(menuBar.triggerActionForTest(QStringLiteral("newTab")));
+        QVERIFY(menuBar.triggerActionForTest(QStringLiteral("toggleSplit")));
+        QVERIFY(menuBar.triggerActionForTest(QStringLiteral("newPrivateWindow")));
+        QVERIFY(!menuBar.triggerActionForTest(QStringLiteral("unknownAction")));
+
+        QCOMPARE(triggered.size(), 3);
+        QCOMPARE(triggered.at(0).first().toString(), QStringLiteral("newTab"));
+        QCOMPARE(triggered.at(1).first().toString(), QStringLiteral("toggleSplit"));
+        QCOMPARE(triggered.at(2).first().toString(), QStringLiteral("newPrivateWindow"));
+    }
+#endif
+
+    void dragToSplitAndMoveTabToNewWindow() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Workspace store(dir.filePath(QStringLiteral("workspace.ini")));
+        Theme theme;
+
+        struct DryRunLauncher {
+            QList<QStringList> launches;
+            bool openWindow(const QString &address, bool privateWindow) {
+                const QUrl url(address.trimmed());
+                if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))
+                    || url.host().isEmpty()) {
+                    return false;
+                }
+                QStringList args;
+                if (privateWindow)
+                    args << QStringLiteral("--private");
+                args << url.toString(QUrl::FullyEncoded);
+                launches.append(args);
+                return true;
+            }
+        } launcher;
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        window.resize(760, 120);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("workspace", &store);
+
+        QQmlComponent hostComponent(&engine);
+        const QString hostQml = QString(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "Item {\n"
+            "    id: root\n"
+            "    width: 760\n"
+            "    height: 60\n"
+            "    property int activeIndex: 0\n"
+            "    property int activeTabId: tabs.count ? tabs.get(activeIndex).tabId : -1\n"
+            "    property string activeOwner: ''\n"
+            "    property int splitTabId: -1\n"
+            "    property bool companionRunning: false\n"
+            "    property bool privateWindow: false\n"
+            "    property color color: '#222222'\n"
+            "    property color surface: '#181818'\n"
+            "    property color edge: '#444444'\n"
+            "    property var draggedCalls: []\n"
+            "    ListModel {\n"
+            "        id: tabs\n"
+            "        ListElement { tabId: 1; groupId: -1; heading: 'Alpha'; ownerChat: ''; pinned: false; initialUrl: 'https://example.org/alpha' }\n"
+            "        ListElement { tabId: 2; groupId: -1; heading: 'Beta'; ownerChat: ''; pinned: false; initialUrl: 'http://example.test/beta' }\n"
+            "    }\n"
+            "    function tabIndex(id) {\n"
+            "        for (let i = 0; i < tabs.count; i++)\n"
+            "            if (tabs.get(i).tabId === id)\n"
+            "                return i\n"
+            "        return -1\n"
+            "    }\n"
+            "    function tabGroup(id) { return null }\n"
+            "    function tabPreviewInfo(id) {\n"
+            "        return { summary: '', capturingScreen: false, capturingMic: false, capturingCamera: false, muted: false, audible: false, suspended: false }\n"
+            "    }\n"
+            "    function canMoveToChat(id) { return false }\n"
+            "    function canSplitTab(id) {\n"
+            "        const idx = tabIndex(id)\n"
+            "        return idx >= 0 && id !== activeTabId && tabs.count > 1 && tabs.get(idx).ownerChat === activeOwner\n"
+            "    }\n"
+            "    function splitWithTab(id) {\n"
+            "        if (!canSplitTab(id))\n"
+            "            return false\n"
+            "        splitTabId = id\n"
+            "        return true\n"
+            "    }\n"
+            "    function dragTabTo(tabId, targetId, after) {\n"
+            "        draggedCalls = draggedCalls.concat([{ tabId, targetId, after }])\n"
+            "    }\n"
+            "    function selectIndex(idx) { activeIndex = idx }\n"
+            "    function closeTab(idx) {\n"
+            "        if (tabs.count === 1)\n"
+            "            tabs.append({ tabId: 99, groupId: -1, heading: '', ownerChat: '', pinned: false, initialUrl: '' })\n"
+            "        tabs.remove(idx)\n"
+            "        if (activeIndex >= tabs.count)\n"
+            "            activeIndex = Math.max(0, tabs.count - 1)\n"
+            "    }\n"
+            "    function tabWebUrl(id) {\n"
+            "        const idx = tabIndex(id)\n"
+            "        if (idx < 0)\n"
+            "            return ''\n"
+            "        const raw = String(tabs.get(idx).initialUrl || '')\n"
+            "        return workspace.isWebUrl(raw) ? raw : ''\n"
+            "    }\n"
+            "    function addTestTab(id, url) {\n"
+            "        tabs.append({ tabId: id, groupId: -1, heading: 'Test', ownerChat: '', pinned: false, initialUrl: url })\n"
+            "    }\n"
+            "    function tabCount() { return tabs.count }\n"
+            "    TabStrip {\n"
+            "        id: strip\n"
+            "        objectName: 'tabStrip'\n"
+            "        x: 0; y: 0; width: 640; height: 48\n"
+            "        shell: root\n"
+            "        model: tabs\n"
+            "        splitTarget: splitTargetButton\n"
+            "    }\n"
+            "    ToolButton {\n"
+            "        id: splitTargetButton\n"
+            "        objectName: 'splitTargetButton'\n"
+            "        x: 650; y: 6; width: 90; height: 36\n"
+            "        text: 'Split'\n"
+            "    }\n"
+            "}\n");
+        hostComponent.setData(hostQml.toUtf8(), QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+
+        QVERIFY2(hostComponent.isReady(), qPrintable(hostComponent.errorString()));
+        const QScopedPointer<QObject> hostObj(hostComponent.create());
+        QVERIFY2(hostObj, qPrintable(hostComponent.errorString()));
+        auto *host = qobject_cast<QQuickItem *>(hostObj.data());
+        QVERIFY(host);
+        host->setParentItem(window.contentItem());
+        window.show();
+
+        auto *strip = host->findChild<QQuickItem *>("tabStrip");
+        auto *splitBtn = host->findChild<QQuickItem *>("splitTargetButton");
+        QVERIFY(strip && splitBtn);
+
+        // 1. Drag non-active tab (tab 2) onto splitTargetButton -> splits with tab 2.
+        strip->setProperty("draggingTab", 2);
+        const QPointF splitBtnCenter = splitBtn->mapToScene(QPointF(splitBtn->width() / 2, splitBtn->height() / 2));
+        QVERIFY(QMetaObject::invokeMethod(strip, "updateDrag", Q_ARG(QVariant, splitBtnCenter)));
+        QVERIFY(strip->property("dropTarget").toMap().value("split").toBool());
+        QVERIFY(QMetaObject::invokeMethod(strip, "finishDrag"));
+        QCOMPARE(host->property("splitTabId").toInt(), 2);
+
+        // 2. Drag non-active tab (tab 2) onto the right edge of TabStrip -> also splits with tab 2.
+        host->setProperty("splitTabId", -1);
+        strip->setProperty("draggingTab", 2);
+        const QPointF rightEdge = strip->mapToScene(QPointF(strip->width() - 10, strip->height() / 2));
+        QVERIFY(QMetaObject::invokeMethod(strip, "updateDrag", Q_ARG(QVariant, rightEdge)));
+        QVERIFY(strip->property("dropTarget").toMap().value("split").toBool());
+        QVERIFY(QMetaObject::invokeMethod(strip, "finishDrag"));
+        QCOMPARE(host->property("splitTabId").toInt(), 2);
+
+        // 3. Dragging the active tab (tab 1) onto splitTargetButton does NOT split with itself.
+        host->setProperty("splitTabId", -1);
+        strip->setProperty("draggingTab", 1);
+        QVERIFY(QMetaObject::invokeMethod(strip, "updateDrag", Q_ARG(QVariant, splitBtnCenter)));
+        QVERIFY(!strip->property("dropTarget").toMap().value("split").toBool());
+        QVERIFY(QMetaObject::invokeMethod(strip, "finishDrag"));
+        QCOMPARE(host->property("splitTabId").toInt(), -1);
+
+        // 4. Move-tab-to-new-window validation: http/https accepted, --private preserved, non-web rejected.
+        auto moveTab = [&](int tabId, bool isPrivate) -> bool {
+            QVariant urlVar;
+            if (!QMetaObject::invokeMethod(host, "tabWebUrl", Q_RETURN_ARG(QVariant, urlVar), Q_ARG(QVariant, tabId)))
+                return false;
+            const QString url = urlVar.toString();
+            if (url.isEmpty() || !launcher.openWindow(url, isPrivate))
+                return false;
+            QVariant idxVar;
+            QMetaObject::invokeMethod(host, "tabIndex", Q_RETURN_ARG(QVariant, idxVar), Q_ARG(QVariant, tabId));
+            QMetaObject::invokeMethod(host, "closeTab", Q_ARG(QVariant, idxVar.toInt()));
+            return true;
+        };
+
+        // Reject non-web URLs cleanly.
+        QVERIFY(QMetaObject::invokeMethod(host, "addTestTab", Q_ARG(QVariant, 3), Q_ARG(QVariant, QStringLiteral("file:///tmp/secret.txt"))));
+        QVERIFY(QMetaObject::invokeMethod(host, "addTestTab", Q_ARG(QVariant, 4), Q_ARG(QVariant, QStringLiteral("javascript:alert(1)"))));
+        QVERIFY(QMetaObject::invokeMethod(host, "addTestTab", Q_ARG(QVariant, 5), Q_ARG(QVariant, QStringLiteral("waypoint://settings"))));
+        QVERIFY(!moveTab(3, false));
+        QVERIFY(!moveTab(4, false));
+        QVERIFY(!moveTab(5, true));
+        QVERIFY(launcher.launches.isEmpty());
+
+        // Accept https in regular window.
+        QVERIFY(moveTab(1, false));
+        QCOMPARE(launcher.launches.size(), 1);
+        QCOMPARE(launcher.launches.last(), QStringList({QStringLiteral("https://example.org/alpha")}));
+
+        // Accept http in private window and preserve --private.
+        QVERIFY(moveTab(2, true));
+        QCOMPARE(launcher.launches.size(), 2);
+        QCOMPARE(launcher.launches.last(), QStringList({QStringLiteral("--private"), QStringLiteral("http://example.test/beta")}));
+
+        // Direct launcher validation also rejects non-web URLs even if called directly.
+        QVERIFY(!launcher.openWindow(QStringLiteral("file:///etc/hosts"), false));
+        QVERIFY(!launcher.openWindow(QStringLiteral("https:///missing-host"), true));
+        QVERIFY(!launcher.openWindow(QString(), true));
+        QCOMPARE(launcher.launches.size(), 2);
     }
 };
 

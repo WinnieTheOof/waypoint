@@ -1061,7 +1061,7 @@ Rectangle {
         status = qsTr("Reading visible pages…")
         if (pages.some(page => pageStillBlocking(page))) {
             if (++loadChecks <= 85)
-                settle.restart()
+                settle.schedule()
             else
                 stopWith(qsTr("The page is taking too long to load."))
             return
@@ -1214,11 +1214,13 @@ Rectangle {
             stopWith(qsTr("The task’s browser tab is no longer available."))
             return
         }
+        if (mode === "operate" && !shell.privateWindow)
+            backend.prewarmOperateSession(sessionOptions(activeModelOptions(runProvider)))
         phase = "reading"
         status = qsTr("Inspecting the page…")
         if (pageStillBlocking(page)) {
             if (++loadChecks <= 85) {
-                settle.restart()
+                settle.schedule()
                 return
             }
             stopWith(qsTr("The page is taking too long to load."))
@@ -1279,16 +1281,7 @@ Rectangle {
             snapshot = data
         status = automatic ? qsTr("Considering the request…")
             : qsTr("Waiting for %1…").arg(providerDisplayName(modelOpts.provider || activeProviderId()))
-        backend.askWithContext({
-            question: goal,
-            usage_chat: chatId,
-            provider: modelOpts.provider || activeProviderId(),
-            model: modelOpts.model || "",
-            effort: modelOpts.effort || "",
-            browser_role: automatic ? "auto" : "",
-            operate_tab: mode === "operate",
-            operate_session: mode === "operate" && !shell.privateWindow ? String(generation) : "",
-            result_table: true,
+        backend.askWithContext(Object.assign(sessionOptions(modelOpts), {
             browser_state: data && mode === "operate" ? {
                 page: data.url, text: data.text, controls: data.controls,
                 tabs: requestMode !== "auto" || pageRevision >= 0 ? shell.tabMetadata() : [],
@@ -1306,7 +1299,21 @@ Rectangle {
             previous_turns: previousTurns(),
             user_instructions: pane.runInstructions,
             user_memory: pane.runMemory
-        })
+        }))
+    }
+
+    function sessionOptions(modelOpts) {
+        return {
+            question: goal,
+            usage_chat: chatId,
+            provider: modelOpts.provider || activeProviderId(),
+            model: modelOpts.model || "",
+            effort: modelOpts.effort || "",
+            browser_role: mode === "auto" ? "auto" : "",
+            operate_tab: mode === "operate",
+            operate_session: mode === "operate" && !shell.privateWindow ? String(generation) : "",
+            result_table: true,
+        }
     }
 
     function routeAutomaticReply() {
@@ -1381,7 +1388,7 @@ Rectangle {
         return parts.join(" · ")
     }
 
-    function propose(action) {
+    function propose(action, remaining = []) {
         if (action.kind === "mcp_call") {
             if (shell.privateWindow || typeof mcpClient === "undefined" || !mcpClient) {
                 stopWith(qsTr("MCP tools are unavailable in this window."))
@@ -1456,7 +1463,7 @@ Rectangle {
         nextAction = step
         phase = "approval"
         if (decision === "allow") {
-            performApprovedStep(true)
+            performApprovedStep(true, remaining)
         } else {
             highlightProposedStep(action, description)
             status = qsTr("Review the next step.")
@@ -1467,7 +1474,7 @@ Rectangle {
         performApprovedStep(false)
     }
 
-    function performApprovedStep(automatic) {
+    function performApprovedStep(automatic, remaining = []) {
         if (phase !== "approval" || !nextAction)
             return
         const step = nextAction
@@ -1568,14 +1575,19 @@ Rectangle {
                 stopWith(data?.error || qsTr("The page did not confirm the action."))
                 return
             }
-            stepFinished(step.description, automatic)
+            const stable = shell.tabPage(taskTab) === page && !page.loading && page.revision === pageRevision
+            stepFinished(step.description, automatic, stable, remaining)
         })
     }
 
-    function stepFinished(description, automatic = false) {
+    function stepFinished(description, automatic = false, stable = false, remaining = []) {
         trace = [...trace, automatic ? qsTr("Automatic · %1").arg(description) : qsTr("Approved · %1").arg(description)]
         loadChecks = 0
-        settle.restart()
+        if (automatic && stable && remaining.length && trace.length < actionLimit) {
+            propose(remaining[0], remaining.slice(1))
+            return
+        }
+        settle.schedule(stable)
     }
 
     function operateNote(answer, table) {
@@ -1647,7 +1659,10 @@ Rectangle {
     }
     Timer {
         id: settle
-        interval: 350
+        function schedule(fast = false) {
+            interval = fast ? 60 : 350
+            restart()
+        }
         onTriggered: pane.phase === "context" ? pane.inspectVisiblePages() : pane.inspect()
     }
     Timer {
@@ -1760,7 +1775,7 @@ Rectangle {
                 return
             }
             pane.resultText = backend.answer
-            pane.propose(backend.action)
+            pane.propose(backend.action, backend.batchedActions)
         }
     }
 

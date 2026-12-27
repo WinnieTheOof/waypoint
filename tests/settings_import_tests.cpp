@@ -858,6 +858,107 @@ private slots:
         QVERIFY(!corruptResult.value(QStringLiteral("ok")).toBool());
         QVERIFY(!corruptResult.value(QStringLiteral("error")).toString().isEmpty());
     }
+
+    void importTabListFormatsValidationDedupCapAndErrors() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        BrowserImport importer;
+
+        // 1. Plain-text / OneTab export with invalid schemes, comments, and duplicates.
+        const QString oneTabPath = dir.filePath(QStringLiteral("onetab.txt"));
+        QVERIFY(writeBytes(oneTabPath,
+            "# OneTab export\n"
+            "https://example.com/one | First Page\n"
+            "https://example.com/two\n"
+            "https://example.com/one | Duplicate First\n"
+            "javascript:alert(1) | XSS\n"
+            "file:///etc/passwd | Local File\n"
+            "chrome://settings | Chrome\n"
+            "data:text/html,hi | Data\n"
+            "   \n"));
+
+        const QVariantMap oneTabPreview = importer.previewTabList(oneTabPath);
+        QVERIFY(oneTabPreview.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(oneTabPreview.value(QStringLiteral("sourceType")).toString(), QStringLiteral("onetab-text"));
+        QCOMPARE(oneTabPreview.value(QStringLiteral("tabCount")).toInt(), 2);
+        QCOMPARE(oneTabPreview.value(QStringLiteral("skippedCount")).toInt(), 4);
+
+        const QVariantMap oneTabResult = importer.importTabList(oneTabPath);
+        QVERIFY(oneTabResult.value(QStringLiteral("ok")).toBool());
+        const QVariantList oneTabTabs = oneTabResult.value(QStringLiteral("tabs")).toList();
+        QCOMPARE(oneTabTabs.size(), 2);
+        QCOMPARE(oneTabTabs.at(0).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://example.com/one"));
+        QCOMPARE(oneTabTabs.at(0).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("First Page"));
+        QCOMPARE(oneTabTabs.at(1).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://example.com/two"));
+        QCOMPARE(oneTabTabs.at(1).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("example.com"));
+
+        // 2. Firefox session JSON (windows[].tabs[].entries[-1]).
+        const QString ffSessionPath = dir.filePath(QStringLiteral("session.json"));
+        QVERIFY(writeBytes(ffSessionPath,
+            "{\"windows\":[{\"tabs\":["
+            "{\"entries\":[{\"url\":\"https://old.example/\",\"title\":\"Old\"},{\"url\":\"https://mozilla.org/en-US/\",\"title\":\"Mozilla\"}]},"
+            "{\"entries\":[{\"url\":\"about:preferences\",\"title\":\"Settings\"}]},"
+            "{\"entries\":[{\"url\":\"https://qt.io/\",\"title\":\"Qt\"}]}"
+            "]}]}"));
+        const QVariantMap ffResult = importer.importTabList(ffSessionPath);
+        QVERIFY(ffResult.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(ffResult.value(QStringLiteral("sourceType")).toString(), QStringLiteral("firefox-session"));
+        QCOMPARE(ffResult.value(QStringLiteral("skippedCount")).toInt(), 1);
+        const QVariantList ffTabs = ffResult.value(QStringLiteral("tabs")).toList();
+        QCOMPARE(ffTabs.size(), 2);
+        QCOMPARE(ffTabs.at(0).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://mozilla.org/en-US/"));
+        QCOMPARE(ffTabs.at(0).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Mozilla"));
+        QCOMPARE(ffTabs.at(1).toMap().value(QStringLiteral("url")).toString(), QStringLiteral("https://qt.io/"));
+
+        // 3. Generic JSON tab arrays (both top-level array and {tabs: [...]}), plus cap at 100.
+        const QString genericObjPath = dir.filePath(QStringLiteral("tabs-obj.json"));
+        QVERIFY(writeBytes(genericObjPath,
+            "{\"tabs\":[{\"url\":\"https://a.example/\",\"title\":\"A\"},{\"url\":\"javascript:void(0)\",\"title\":\"Bad\"}]}"));
+        const QVariantMap genericObj = importer.importTabList(genericObjPath);
+        QVERIFY(genericObj.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(genericObj.value(QStringLiteral("sourceType")).toString(), QStringLiteral("json-tabs"));
+        QCOMPARE(genericObj.value(QStringLiteral("tabs")).toList().size(), 1);
+        QCOMPARE(genericObj.value(QStringLiteral("skippedCount")).toInt(), 1);
+
+        QJsonArray manyTabs;
+        for (int i = 0; i < 110; ++i) {
+            QJsonObject t;
+            t.insert(QStringLiteral("url"), QStringLiteral("https://example.org/page/%1").arg(i));
+            t.insert(QStringLiteral("title"), QStringLiteral("Page %1").arg(i));
+            manyTabs.append(t);
+        }
+        const QString genericArrPath = dir.filePath(QStringLiteral("tabs-arr.json"));
+        QVERIFY(writeBytes(genericArrPath, QJsonDocument(manyTabs).toJson(QJsonDocument::Compact)));
+        const QVariantMap capped = importer.importTabList(genericArrPath);
+        QVERIFY(capped.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(capped.value(QStringLiteral("tabs")).toList().size(), 100);
+        QCOMPARE(capped.value(QStringLiteral("skippedCount")).toInt(), 10);
+
+        // 4. Netscape / Safari HTML reading list.
+        const QString htmlPath = dir.filePath(QStringLiteral("reading-list.html"));
+        QVERIFY(writeBytes(htmlPath,
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n"
+            "<DL><p>\n"
+            "  <DT><A HREF=\"https://webkit.org/\">WebKit</A>\n"
+            "  <DT><A HREF=\"file:///tmp/secret.txt\">Secret</A>\n"
+            "</DL><p>\n"));
+        const QVariantMap htmlResult = importer.importTabList(htmlPath);
+        QVERIFY(htmlResult.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(htmlResult.value(QStringLiteral("sourceType")).toString(), QStringLiteral("netscape-html"));
+        QCOMPARE(htmlResult.value(QStringLiteral("tabs")).toList().size(), 1);
+        QCOMPARE(htmlResult.value(QStringLiteral("skippedCount")).toInt(), 1);
+
+        // 5. Missing and malformed files.
+        const QVariantMap missing = importer.importTabList(dir.filePath(QStringLiteral("nope.txt")));
+        QVERIFY(!missing.value(QStringLiteral("ok")).toBool());
+        QVERIFY(!missing.value(QStringLiteral("error")).toString().isEmpty());
+
+        const QString malformedJson = dir.filePath(QStringLiteral("malformed.json"));
+        QVERIFY(writeBytes(malformedJson, "{not valid json"));
+        const QVariantMap badJson = importer.importTabList(malformedJson);
+        QVERIFY(!badJson.value(QStringLiteral("ok")).toBool());
+        QVERIFY(!badJson.value(QStringLiteral("error")).toString().isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(SettingsImportTests)

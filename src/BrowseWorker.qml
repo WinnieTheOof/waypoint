@@ -56,13 +56,15 @@ Item {
             fail(qsTr("Could not open a worker tab."))
             return
         }
+        if (!shell.privateWindow)
+            model.prewarmOperateSession(sessionOptions())
         status = qsTr("Opening the starting page…")
         if (checkpoint?.interaction?.kind && checkpoint?.nextPage) {
             waitForUser(checkpoint.interaction)
             return
         }
         deadline.restart()
-        navigationSettle.restart()
+        navigationSettle.schedule()
     }
 
     function saveCheckpoint(address, complete = false) {
@@ -98,14 +100,14 @@ Item {
         recheckPage()
     }
 
-    function recheckPage() {
+    function recheckPage(fast = false) {
         expectedUrl = String(page.url)
         saveCheckpoint(expectedUrl)
         loadChecks = 0
         phase = "loading"
         status = qsTr("Checking the worker tab again…")
         deadline.restart()
-        navigationSettle.restart()
+        navigationSettle.schedule(fast)
     }
 
     function respondToControl(approved) {
@@ -128,7 +130,7 @@ Item {
         applyControl(request, false)
     }
 
-    function applyControl(request, automatic) {
+    function applyControl(request, automatic, remaining = []) {
         if (!snapshot
                 || (page.loading && Number(page.loadProgress || 0) < 80)
                 || page.revision !== snapshotRevision
@@ -167,7 +169,16 @@ Item {
                 return
             }
             const applied = automatic ? qsTr("Applied automatically") : qsTr("Approved and applied")
-            recordControl(request, data?.done ? applied : qsTr("The page did not confirm the action"))
+            const stable = data?.done && page && !page.loading && page.revision === snapshotRevision
+                && workspace.sameOrigin(assignment.url, page.url)
+            const outcome = data?.done ? applied : qsTr("The page did not confirm the action")
+            controlSteps = [...controlSteps, request.label + " · " + outcome]
+            if (automatic && stable && remaining.length && controlSteps.length < controlLimit) {
+                proposeControl(remaining[0], remaining.slice(1))
+                return
+            }
+            if (page)
+                recheckPage(Boolean(stable))
         })
     }
 
@@ -176,7 +187,7 @@ Item {
         recheckPage()
     }
 
-    function proposeControl(action) {
+    function proposeControl(action, remaining = []) {
         const description = workspace.pageControlDescription(action, snapshot.controls)
         if (!description || controlSteps.length >= controlLimit) {
             fail(qsTr("This worker could not verify another page action."))
@@ -187,7 +198,7 @@ Item {
         const request = { kind: "control", message: description, label, page: snapshot.page, action }
         const decision = workspace.browserActionDecision(browserPermissions, action, snapshot.controls)
         if (decision === "allow")
-            applyControl(request, true)
+            applyControl(request, true, remaining)
         else if (decision === "block")
             recordControl(request, qsTr("Blocked by browser permissions"))
         else {
@@ -223,7 +234,7 @@ Item {
         status = qsTr("Following “%1”").arg(link.label)
         page.url = link.url
         deadline.restart()
-        navigationSettle.restart()
+        navigationSettle.schedule()
     }
 
     function skipRequest() {
@@ -287,7 +298,7 @@ Item {
         status = qsTr("Starting page not found — opening site home…")
         page.url = fallback
         deadline.restart()
-        navigationSettle.restart()
+        navigationSettle.schedule()
         return true
     }
 
@@ -304,7 +315,7 @@ Item {
             const progress = Number(page.loadProgress || 0)
             if (!(loadChecks >= 10 && progress >= 80)) {
                 loadChecks++
-                navigationSettle.restart()
+                navigationSettle.schedule()
                 return
             }
         }
@@ -332,34 +343,44 @@ Item {
             snapshot = data
             snapshotRevision = revision
             visitedUrls = [...visitedUrls, expectedUrl, String(page.url)]
-            phase = "thinking"
-            status = qsTr("Reviewing %1").arg(data.title || data.page)
-            model.askWithContext({
-                question: assignment.objective,
-                browser_role: "worker",
-                operate_session: worker.shell.privateWindow ? "" : "worker",
-                usage_chat: chatId,
-                provider: modelOptions?.provider || "",
-                model: modelOptions?.model || "",
-                effort: modelOptions?.effort || "",
-                browser_state: {
-                    page: data.page,
-                    text: data.text,
-                    links: data.links.filter(link => !visitedUrls.includes(link.url)).map(link => ({
-                        id: link.id, label: link.label, address: link.citation
-                    })),
-                    controls: data.controls,
-                    permissions: browserPermissions,
-                    control_steps: controlSteps,
-                    control_steps_remaining: controlLimit - controlSteps.length,
-                    observations: observations,
-                    collected_items: typeof taskScratchpad !== "undefined" && taskScratchpad
-                        ? taskScratchpad.contextPayload(chatId || "active") : [],
-                    user_feedback: userFeedback,
-                    pages_remaining: 3 - observations.length
-                }
-            })
+            askSnapshot()
         })
+    }
+
+    function sessionOptions() {
+        return {
+            question: assignment.objective,
+            browser_role: "worker",
+            operate_session: worker.shell.privateWindow ? "" : "worker",
+            usage_chat: chatId,
+            provider: modelOptions?.provider || "",
+            model: modelOptions?.model || "",
+            effort: modelOptions?.effort || "",
+        }
+    }
+
+    function askSnapshot() {
+        const data = snapshot
+        phase = "thinking"
+        status = qsTr("Reviewing %1").arg(data.title || data.page)
+        model.askWithContext(Object.assign(sessionOptions(), {
+            browser_state: {
+                page: data.page,
+                text: data.text,
+                links: data.links.filter(link => !visitedUrls.includes(link.url)).map(link => ({
+                    id: link.id, label: link.label, address: link.citation
+                })),
+                controls: data.controls,
+                permissions: browserPermissions,
+                control_steps: controlSteps,
+                control_steps_remaining: controlLimit - controlSteps.length,
+                observations: observations,
+                collected_items: typeof taskScratchpad !== "undefined" && taskScratchpad
+                    ? taskScratchpad.contextPayload(chatId || "active") : [],
+                user_feedback: userFeedback,
+                pages_remaining: 3 - observations.length
+            }
+        }))
     }
 
     function complete(restored = false) {
@@ -395,16 +416,26 @@ Item {
                 worker.phase = "loading"
                 worker.expectedUrl = String(worker.page.url)
                 deadline.restart()
-                navigationSettle.restart()
+                navigationSettle.schedule()
                 return
             }
             const action = model.action.kind
             if (action === "save_item") {
+                if (worker.controlSteps.length >= worker.controlLimit) {
+                    worker.fail(qsTr("This worker could not verify another page action."))
+                    return
+                }
                 if (typeof taskScratchpad !== "undefined" && taskScratchpad) {
                     const saved = taskScratchpad.addItemFromJson(worker.chatId || "active", model.action.value || "")
                     if (saved.ok) {
                         worker.controlSteps = [...worker.controlSteps, qsTr("Saved “%1”").arg(saved.title)]
-                        worker.recheckPage()
+                        if (worker.page.loading || !workspace.sameOrigin(worker.assignment.url, worker.page.url)
+                                || worker.page.revision !== worker.snapshotRevision)
+                            worker.recheckPage()
+                        else {
+                            worker.saveCheckpoint(String(worker.page.url))
+                            worker.askSnapshot()
+                        }
                         return
                     }
                 }
@@ -412,7 +443,7 @@ Item {
                 return
             }
             if (["click", "type", "select", "scroll", "press_key", "go_back"].includes(action)) {
-                worker.proposeControl(model.action)
+                worker.proposeControl(model.action, model.batchedActions)
                 return
             }
             if (action === "ask_user" || action === "manual_step") {
@@ -442,7 +473,7 @@ Item {
 
     Connections {
         target: worker.page
-        function onVisited() { navigationSettle.restart() }
+        function onVisited() { navigationSettle.schedule() }
         function onFailureChanged() {
             if (worker.phase === "loading" && worker.page?.failure) {
                 if (worker.tryRootOriginFallback(worker.page.failure))
@@ -451,6 +482,13 @@ Item {
             }
         }
     }
-    Timer { id: navigationSettle; interval: 350; onTriggered: worker.readPage() }
+    Timer {
+        id: navigationSettle
+        function schedule(fast = false) {
+            interval = fast ? 60 : 350
+            restart()
+        }
+        onTriggered: worker.readPage()
+    }
     Timer { id: deadline; interval: 30000; onTriggered: worker.fail(qsTr("The worker’s page did not respond.")) }
 }

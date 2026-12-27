@@ -23,6 +23,7 @@
 namespace {
 constexpr int kMaxExtensions = 32;
 constexpr qint64 kMaxManifestBytes = 131072;
+constexpr int kMaxCommands = 20;
 
 QStringList stringListFromJson(const QJsonArray &arr, int limit = 40) {
     QStringList out;
@@ -34,6 +35,87 @@ QStringList stringListFromJson(const QJsonArray &arr, int limit = 40) {
             break;
     }
     return out;
+}
+
+QString normalizeExtensionRelativePath(const QString &rawPath) {
+    QString path = rawPath.trimmed();
+    if (path.isEmpty() || path.size() > 240)
+        return {};
+    for (const QChar ch : path) {
+        if (ch.category() == QChar::Other_Control)
+            return {};
+    }
+    if (path.contains(QLatin1Char('\\')) || path.contains(QLatin1Char(':')))
+        return {};
+    if (path.startsWith(QLatin1Char('/')))
+        return {};
+
+    // Strip optional query/fragment only if present? Manifest paths shouldn't escape, keep clean segments.
+    const qsizetype qIdx = path.indexOf(QLatin1Char('?'));
+    if (qIdx >= 0)
+        path = path.left(qIdx);
+    const qsizetype hIdx = path.indexOf(QLatin1Char('#'));
+    if (hIdx >= 0)
+        path = path.left(hIdx);
+
+    const QStringList rawSegments = path.split(QLatin1Char('/'));
+    QStringList cleanSegments;
+    for (const QString &seg : rawSegments) {
+        if (seg.isEmpty() || seg == QStringLiteral("."))
+            continue;
+        if (seg == QStringLiteral(".."))
+            return {};
+        cleanSegments.append(seg);
+    }
+    if (cleanSegments.isEmpty())
+        return {};
+    return cleanSegments.join(QLatin1Char('/'));
+}
+
+QVariantList extractCommands(const QJsonObject &commandsObj) {
+    QVariantList out;
+    QStringList keys = commandsObj.keys();
+    keys.sort();
+    for (const QString &key : keys) {
+        if (out.size() >= kMaxCommands)
+            break;
+        const QJsonValue val = commandsObj.value(key);
+        if (!val.isObject())
+            continue;
+        const QJsonObject cmdObj = val.toObject();
+        QString shortcut;
+        const QJsonValue skVal = cmdObj.value(QStringLiteral("suggested_key"));
+        if (skVal.isString()) {
+            shortcut = skVal.toString().simplified().left(60);
+        } else if (skVal.isObject()) {
+            const QJsonObject skObj = skVal.toObject();
+            shortcut = skObj.value(QStringLiteral("default")).toString().simplified();
+            if (shortcut.isEmpty())
+                shortcut = skObj.value(QStringLiteral("mac")).toString().simplified();
+            if (shortcut.isEmpty())
+                shortcut = skObj.value(QStringLiteral("linux")).toString().simplified();
+            if (shortcut.isEmpty())
+                shortcut = skObj.value(QStringLiteral("windows")).toString().simplified();
+            shortcut = shortcut.left(60);
+        }
+        const QString description = cmdObj.value(QStringLiteral("description")).toString().simplified().left(160);
+        out.append(QVariantMap{
+            {QStringLiteral("name"), key.simplified().left(80)},
+            {QStringLiteral("shortcut"), shortcut},
+            {QStringLiteral("description"), description},
+        });
+    }
+    return out;
+}
+
+bool isValidWebEngineId(const QString &id) {
+    if (id.isEmpty() || id.size() > 128)
+        return false;
+    for (const QChar ch : id) {
+        if (!ch.isLetterOrNumber() && ch != QLatin1Char('-') && ch != QLatin1Char('_'))
+            return false;
+    }
+    return true;
 }
 } // namespace
 
@@ -95,11 +177,13 @@ void ExtensionRegistry::attachProfile(QObject *profileObject) {
                     const QString err = info.error().trimmed();
                     if (info.isLoaded() && err.isEmpty()) {
                         rec.loadedInEngine = true;
+                        rec.webEngineId = info.id().trimmed();
                         if (info.isEnabled() != rec.enabled)
                             mgr->setExtensionEnabled(info, rec.enabled);
                         rec.engineStatus = rec.enabled ? tr("Loaded in WebEngine") : tr("Disabled");
                     } else {
                         rec.loadedInEngine = false;
+                        rec.webEngineId.clear();
                         rec.engineStatus = err.isEmpty()
                             ? tr("WebEngine failed to load extension")
                             : tr("Load failed: %1").arg(err);
@@ -127,6 +211,7 @@ void ExtensionRegistry::attachProfile(QObject *profileObject) {
                         continue;
                     rec.loadRequested = false;
                     rec.loadedInEngine = false;
+                    rec.webEngineId.clear();
                     rec.engineStatus = rec.enabled ? tr("Unloaded from WebEngine") : tr("Disabled");
                     updated = true;
                     break;
@@ -182,9 +267,22 @@ QVariantMap ExtensionRegistry::inspectManifest(const QString &directoryPath) con
     const QStringList perms = stringListFromJson(obj.value(QStringLiteral("permissions")).toArray());
     const QStringList hosts = stringListFromJson(obj.value(QStringLiteral("host_permissions")).toArray());
 
-    QString popup = obj.value(QStringLiteral("action")).toObject().value(QStringLiteral("default_popup")).toString().trimmed();
-    if (popup.isEmpty())
-        popup = obj.value(QStringLiteral("browser_action")).toObject().value(QStringLiteral("default_popup")).toString().trimmed();
+    QString rawPopup = obj.value(QStringLiteral("action")).toObject().value(QStringLiteral("default_popup")).toString();
+    if (rawPopup.trimmed().isEmpty())
+        rawPopup = obj.value(QStringLiteral("browser_action")).toObject().value(QStringLiteral("default_popup")).toString();
+    if (rawPopup.trimmed().isEmpty())
+        rawPopup = obj.value(QStringLiteral("page_action")).toObject().value(QStringLiteral("default_popup")).toString();
+    const QString popupPath = normalizeExtensionRelativePath(rawPopup);
+
+    const QString sidePanelPath = normalizeExtensionRelativePath(
+        obj.value(QStringLiteral("side_panel")).toObject().value(QStringLiteral("default_path")).toString());
+
+    QString rawOptions = obj.value(QStringLiteral("options_ui")).toObject().value(QStringLiteral("page")).toString();
+    if (rawOptions.trimmed().isEmpty())
+        rawOptions = obj.value(QStringLiteral("options_page")).toString();
+    const QString optionsPath = normalizeExtensionRelativePath(rawOptions);
+
+    const QVariantList commands = extractCommands(obj.value(QStringLiteral("commands")).toObject());
 
     return {
         {QStringLiteral("ok"), true},
@@ -195,7 +293,11 @@ QVariantMap ExtensionRegistry::inspectManifest(const QString &directoryPath) con
         {QStringLiteral("path"), canonicalDir},
         {QStringLiteral("permissions"), perms},
         {QStringLiteral("hostPermissions"), hosts},
-        {QStringLiteral("actionPopup"), popup.left(120)}
+        {QStringLiteral("actionPopup"), popupPath},
+        {QStringLiteral("popupPath"), popupPath},
+        {QStringLiteral("sidePanelPath"), sidePanelPath},
+        {QStringLiteral("optionsPath"), optionsPath},
+        {QStringLiteral("commands"), commands}
     };
 }
 
@@ -225,9 +327,17 @@ void ExtensionRegistry::loadFromDisk() {
             rec.permissions = info.value(QStringLiteral("permissions")).toStringList();
             rec.hostPermissions = info.value(QStringLiteral("hostPermissions")).toStringList();
             rec.actionPopup = info.value(QStringLiteral("actionPopup")).toString();
+            rec.popupPath = info.value(QStringLiteral("popupPath")).toString();
+            rec.sidePanelPath = info.value(QStringLiteral("sidePanelPath")).toString();
+            rec.optionsPath = info.value(QStringLiteral("optionsPath")).toString();
+            rec.commands = info.value(QStringLiteral("commands")).toList();
         } else {
             rec.name = settings.value(QStringLiteral("name")).toString().simplified();
             rec.version = settings.value(QStringLiteral("version")).toString();
+            rec.popupPath = normalizeExtensionRelativePath(settings.value(QStringLiteral("popupPath")).toString());
+            rec.actionPopup = rec.popupPath;
+            rec.sidePanelPath = normalizeExtensionRelativePath(settings.value(QStringLiteral("sidePanelPath")).toString());
+            rec.optionsPath = normalizeExtensionRelativePath(settings.value(QStringLiteral("optionsPath")).toString());
             rec.engineStatus = info.value(QStringLiteral("error")).toString();
         }
         if (!rec.name.isEmpty())
@@ -253,6 +363,9 @@ void ExtensionRegistry::persist() const {
         settings.setValue(QStringLiteral("version"), rec.version);
         settings.setValue(QStringLiteral("path"), rec.path);
         settings.setValue(QStringLiteral("enabled"), rec.enabled);
+        settings.setValue(QStringLiteral("popupPath"), rec.popupPath);
+        settings.setValue(QStringLiteral("sidePanelPath"), rec.sidePanelPath);
+        settings.setValue(QStringLiteral("optionsPath"), rec.optionsPath);
     }
     settings.endArray();
     settings.sync();
@@ -344,6 +457,11 @@ QVariantList ExtensionRegistry::extensions() const {
             {QStringLiteral("permissions"), rec.permissions},
             {QStringLiteral("hostPermissions"), rec.hostPermissions},
             {QStringLiteral("actionPopup"), rec.actionPopup},
+            {QStringLiteral("popupPath"), rec.popupPath},
+            {QStringLiteral("sidePanelPath"), rec.sidePanelPath},
+            {QStringLiteral("optionsPath"), rec.optionsPath},
+            {QStringLiteral("commands"), rec.commands},
+            {QStringLiteral("webEngineId"), rec.webEngineId},
             {QStringLiteral("enabled"), rec.enabled},
             {QStringLiteral("loadRequested"), rec.loadRequested},
             {QStringLiteral("loadedInEngine"), rec.loadedInEngine},
@@ -389,6 +507,10 @@ QVariantMap ExtensionRegistry::installUnpacked(const QString &directoryPath) {
     rec.permissions = info.value(QStringLiteral("permissions")).toStringList();
     rec.hostPermissions = info.value(QStringLiteral("hostPermissions")).toStringList();
     rec.actionPopup = info.value(QStringLiteral("actionPopup")).toString();
+    rec.popupPath = info.value(QStringLiteral("popupPath")).toString();
+    rec.sidePanelPath = info.value(QStringLiteral("sidePanelPath")).toString();
+    rec.optionsPath = info.value(QStringLiteral("optionsPath")).toString();
+    rec.commands = info.value(QStringLiteral("commands")).toList();
     rec.enabled = true;
     m_extensions.append(rec);
     applyRecordToEngine(m_extensions.last());
@@ -431,4 +553,31 @@ void ExtensionRegistry::reset() {
     if (!m_privateMode && !m_settingsPath.isEmpty())
         QFile::remove(m_settingsPath);
     emit changed();
+}
+
+QString ExtensionRegistry::extensionPageUrl(const QString &extensionId, const QString &surface) const {
+    if (m_privateMode)
+        return {};
+    const int idx = findIndex(extensionId);
+    if (idx < 0)
+        return {};
+    const ExtensionRecord &rec = m_extensions.at(idx);
+    if (!rec.enabled || !rec.loadedInEngine || !isValidWebEngineId(rec.webEngineId))
+        return {};
+
+    QString rawPath;
+    if (surface == QStringLiteral("popup"))
+        rawPath = rec.popupPath;
+    else if (surface == QStringLiteral("sidePanel") || surface == QStringLiteral("side_panel"))
+        rawPath = rec.sidePanelPath;
+    else if (surface == QStringLiteral("options"))
+        rawPath = rec.optionsPath;
+    else
+        return {};
+
+    const QString cleanPath = normalizeExtensionRelativePath(rawPath);
+    if (cleanPath.isEmpty())
+        return {};
+
+    return QStringLiteral("chrome-extension://") + rec.webEngineId + QLatin1Char('/') + cleanPath;
 }

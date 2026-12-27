@@ -26,6 +26,7 @@ class Backend : public QObject {
     Q_PROPERTY(QUrl proposal READ proposal NOTIFY changed)
     Q_PROPERTY(QJsonArray assignments READ assignments NOTIFY changed)
     Q_PROPERTY(QString route READ route NOTIFY changed)
+    Q_PROPERTY(QVariantList batchedActions READ batchedActions NOTIFY completed)
     Q_PROPERTY(QJsonObject action READ action NOTIFY changed)
     Q_PROPERTY(QVariantMap resultTable READ resultTable NOTIFY changed)
     Q_PROPERTY(QVariantMap onboardingDraft READ onboardingDraft NOTIFY changed)
@@ -43,6 +44,7 @@ public:
     QString findText() const { return pageSearch; }
     QJsonArray assignments() const { return browserAssignments; }
     QString route() const { return responseRoute; }
+    QVariantList batchedActions() const { return followUps; }
     QJsonObject action() const { return pageAction; }
     QVariantMap resultTable() const { return tableData; }
     QVariantMap onboardingDraft() const { return onboardingData; }
@@ -57,6 +59,7 @@ public:
     Q_INVOKABLE void ask(const QString &question, const QUrl &page, const QString &content);
     Q_INVOKABLE void askWithContext(const QJsonObject &request);
     Q_INVOKABLE void stop();
+    Q_INVOKABLE void prewarmOperateSession(const QJsonObject &request);
     Q_INVOKABLE void endOperateSession();
     Q_INVOKABLE void clearProposal();
 
@@ -76,10 +79,17 @@ private:
     bool allowCodexSessionConfig = false;
     AgentProvider::Invocation fallback;
     QByteArray unsupportedKey;
+    QVariantList followUps;
+    QByteArray snapshotHash, httpKey;
+    QJsonArray history;
+    QTimer httpIdle;
+    QElapsedTimer httpClock;
+    void prepareTurn(const QJsonObject &request, bool prewarm);
+    void clearHistory();
     void startOneShot(const AgentProvider::Invocation &invocation);
     void startHttpRequest(const QString &providerId, const QString &endpoint, const QString &model,
                           const QString &apiKey, const QString &prompt, const QByteArray &schemaBytes,
-                          int timeoutMs);
+                          int timeoutMs, const QString &instructions);
     void handleHttpFinished(QNetworkReply *reply);
     void finishTurn();
     QTimer timeout;
