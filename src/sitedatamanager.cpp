@@ -42,10 +42,13 @@ const QHash<QString, ScopeAllowlist> &resetAllowlist() {
         {QStringLiteral("models"), {{QStringLiteral("models.ini"), QStringLiteral("providers.ini")}, {}}},
         {QStringLiteral("companions"), {{QStringLiteral("companions.ini")}, {}}},
         {QStringLiteral("workspace"), {{QStringLiteral("workspace.ini"), QStringLiteral("routines.ini"), QStringLiteral("projects.ini"), QStringLiteral("waypoint-context.md")}, {}}},
+        {QStringLiteral("siteStorage"),
+         {{}, {QStringLiteral("Local Storage"), QStringLiteral("IndexedDB"),
+               QStringLiteral("Service Worker"), QStringLiteral("Session Storage")}}},
         {QStringLiteral("cache"),
          {{},
           {QStringLiteral("cache"), QStringLiteral("Cache"), QStringLiteral("GPUCache"),
-           QStringLiteral("Code Cache"), QStringLiteral("Service Worker"), QStringLiteral("webengine")}}},
+           QStringLiteral("Code Cache")}}},
     };
     return kMap;
 }
@@ -216,6 +219,23 @@ QVariantMap SiteDataManager::categoryToMap(const CategoryStats &stats) {
     };
 }
 
+void SiteDataManager::attachProfile(QObject *profile) {
+    auto *quick = qobject_cast<QQuickWebEngineProfile *>(profile);
+    if (!m_privateMode && quick && !quick->isOffTheRecord()) {
+        m_storagePath = quick->persistentStoragePath();
+        emit dataChanged();
+    }
+}
+
+QString SiteDataManager::storageRoot(const QString &target) const {
+    if (m_privateMode || target.isEmpty())
+        return {};
+    if (!m_storagePath.isEmpty() && QFileInfo(target) == QFileInfo(m_profileDirectory))
+        return m_storagePath;
+    const QString nested = QDir(target).filePath(QStringLiteral("webengine"));
+    return QFileInfo(nested).isDir() ? nested : target;
+}
+
 QVariantMap SiteDataManager::storageSummary(const QString &profileDir) const {
     const QString targetDir = profileDir.isEmpty() ? m_profileDirectory : profileDir;
 
@@ -261,9 +281,26 @@ QVariantMap SiteDataManager::storageSummary(const QString &profileDir) const {
         }
     }
 
+    CategoryStats siteStorage;
+    const QFileInfo root(storageRoot(targetDir));
+    if (root.isDir() && !root.isSymLink()) {
+        const auto directories = resetAllowlist().value("siteStorage").directories;
+        for (const QString &name : directories) {
+            const QString path = QDir(root.filePath()).filePath(name);
+            if (QFileInfo(path).isDir())
+                accumulatePath(path, &siteStorage);
+        }
+        // The general profile walk already counted nested WebEngine data.
+        const QString relative = QDir(targetDir).relativeFilePath(root.absoluteFilePath());
+        if (exists && relative != ".." && !relative.startsWith("../")) {
+            webData.bytes -= siteStorage.bytes;
+            webData.files -= siteStorage.files;
+        }
+    }
+
     CategoryStats total;
-    total.bytes = chats.bytes + meetings.bytes + workspace.bytes + settings.bytes + webData.bytes;
-    total.files = chats.files + meetings.files + workspace.files + settings.files + webData.files;
+    total.bytes = chats.bytes + meetings.bytes + workspace.bytes + settings.bytes + webData.bytes + siteStorage.bytes;
+    total.files = chats.files + meetings.files + workspace.files + settings.files + webData.files + siteStorage.files;
 
     return {
         {QStringLiteral("profileExists"), exists},
@@ -271,6 +308,7 @@ QVariantMap SiteDataManager::storageSummary(const QString &profileDir) const {
         {QStringLiteral("meetings"), categoryToMap(meetings)},
         {QStringLiteral("workspace"), categoryToMap(workspace)},
         {QStringLiteral("settings"), categoryToMap(settings)},
+        {QStringLiteral("siteStorage"), categoryToMap(siteStorage)},
         {QStringLiteral("webData"), categoryToMap(webData)},
         {QStringLiteral("total"), categoryToMap(total)},
         {QStringLiteral("totalBytes"), total.bytes},
@@ -394,11 +432,17 @@ QVariantMap SiteDataManager::resetLocalProfileData(const QString &profileDir, co
     for (const QString &relDir : dirsToRemove) {
         if (relDir.contains(QLatin1Char('/')) || relDir.contains(QLatin1Char('\\')) || relDir.contains(QStringLiteral("..")))
             continue;
-        const QString fullPath = baseDir.filePath(relDir);
+        const bool site = allowlist.value("siteStorage").directories.contains(relDir);
+        const QFileInfo root(site ? storageRoot(targetDir) : baseCanonical);
+        if (root.isSymLink()) {
+            failedPaths.insert(relDir);
+            continue;
+        }
+        const QString fullPath = QDir(root.filePath()).filePath(relDir);
         const QFileInfo info(fullPath);
         if (!info.exists() || info.isSymLink() || !info.isDir())
             continue;
-        if (info.dir().canonicalPath() != baseCanonical)
+        if (info.dir().canonicalPath() != root.canonicalFilePath())
             continue;
         const int fileCount = countFilesInDirectory(fullPath);
         QDir subDir(fullPath);

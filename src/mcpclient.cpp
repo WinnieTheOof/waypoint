@@ -9,16 +9,46 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QUuid>
 #include <functional>
+#include <utility>
 
 namespace {
 constexpr qint64 kMaxResponseBytes = 262144;
 constexpr int kRequestTimeoutMs = 15000;
+
+QVariantMap initializeParams() {
+    return {
+        {QStringLiteral("protocolVersion"), QStringLiteral("2024-11-05")},
+        {QStringLiteral("capabilities"), QVariantMap{}},
+        {QStringLiteral("clientInfo"), QVariantMap{
+            {QStringLiteral("name"), QStringLiteral("Waypoint")},
+            {QStringLiteral("version"), QStringLiteral("1.0")}
+        }}
+    };
+}
+
+bool validCommand(const QString &command, const QStringList &args, const QVariantMap &env) {
+    if (command.trimmed().isEmpty() || command.contains(QChar::Null)
+            || (command.contains('/') && !QDir::isAbsolutePath(command)))
+        return false;
+    for (const QString &arg : args)
+        if (arg.contains(QChar::Null))
+            return false;
+    static const QRegularExpression key("^[A-Za-z_][A-Za-z_0-9]*\\z");
+    for (auto it = env.begin(); it != env.end(); ++it) {
+        if (!key.match(it.key()).hasMatch() || it.value().typeId() != QMetaType::QString
+                || it.value().toString().contains(QChar::Null))
+            return false;
+    }
+    return true;
+}
 
 bool isValidPermission(const QString &decision) {
     return decision == QStringLiteral("ask")
@@ -103,13 +133,24 @@ void McpClient::loadFromDisk() {
         ServerRecord rec;
         rec.id = settings.value(QStringLiteral("id")).toString().trimmed();
         rec.name = settings.value(QStringLiteral("name")).toString().simplified().left(80);
-        QUrl url;
-        if (rec.id.isEmpty() || rec.name.isEmpty()
-                || !isAllowedEndpoint(settings.value(QStringLiteral("endpoint")).toString(), &url))
+        if (rec.id.isEmpty() || rec.name.isEmpty())
             continue;
-        rec.endpoint = url.toString(QUrl::FullyEncoded);
-        rec.authHeaderName = sanitizeHeaderName(settings.value(QStringLiteral("authHeaderName")).toString());
-        rec.authToken = settings.value(QStringLiteral("authToken")).toString().left(512);
+        const QString transport = settings.value("transport", "http").toString();
+        if (transport == "stdio") {
+            rec.command = settings.value("command").toString();
+            rec.arguments = settings.value("arguments").toStringList();
+            rec.env = settings.value("env").toMap();
+            rec.commandConfirmed = settings.value("commandConfirmed", false).toBool();
+            if (!rec.commandConfirmed || !validCommand(rec.command, rec.arguments, rec.env))
+                continue;
+        } else {
+            QUrl url;
+            if (transport != "http" || !isAllowedEndpoint(settings.value("endpoint").toString(), &url))
+                continue;
+            rec.endpoint = url.toString(QUrl::FullyEncoded);
+            rec.authHeaderName = sanitizeHeaderName(settings.value("authHeaderName").toString());
+            rec.authToken = settings.value("authToken").toString().left(512);
+        }
         rec.enabled = settings.value(QStringLiteral("enabled"), true).toBool();
         rec.tools = settings.value(QStringLiteral("tools")).toList();
         rec.permissions = settings.value(QStringLiteral("permissions")).toMap();
@@ -132,6 +173,11 @@ void McpClient::persist() const {
         const ServerRecord &rec = m_servers.at(i);
         settings.setValue(QStringLiteral("id"), rec.id);
         settings.setValue(QStringLiteral("name"), rec.name);
+        settings.setValue("transport", rec.command.isEmpty() ? "http" : "stdio");
+        settings.setValue("command", rec.command);
+        settings.setValue("arguments", rec.arguments);
+        settings.setValue("env", rec.env);
+        settings.setValue("commandConfirmed", rec.commandConfirmed);
         settings.setValue(QStringLiteral("endpoint"), rec.endpoint);
         settings.setValue(QStringLiteral("authHeaderName"), rec.authHeaderName);
         settings.setValue(QStringLiteral("authToken"), rec.authToken);
@@ -165,6 +211,10 @@ QVariantList McpClient::servers() const {
         out.append(QVariantMap{
             {QStringLiteral("id"), rec.id},
             {QStringLiteral("name"), rec.name},
+            {"transport", rec.command.isEmpty() ? "http" : "stdio"},
+            {"command", rec.command},
+            {"arguments", rec.arguments},
+            {"commandConfirmed", rec.commandConfirmed},
             {QStringLiteral("endpoint"), rec.endpoint},
             {QStringLiteral("authHeaderName"), rec.authHeaderName},
             {QStringLiteral("hasAuth"), !rec.authToken.isEmpty()},
@@ -219,6 +269,7 @@ bool McpClient::removeServer(const QString &serverId) {
     if (idx < 0)
         return false;
     m_servers.removeAt(idx);
+    stopSession(serverId);
     persist();
     emit changed();
     return true;
@@ -231,6 +282,8 @@ bool McpClient::setServerEnabled(const QString &serverId, bool enabled) {
     if (m_servers[idx].enabled == enabled)
         return true;
     m_servers[idx].enabled = enabled;
+    if (!enabled)
+        stopSession(serverId);
     persist();
     emit changed();
     return true;
@@ -258,6 +311,10 @@ QString McpClient::toolPermission(const QString &serverId, const QString &toolNa
 
 void McpClient::postJsonRpc(const ServerRecord &server, const QString &method, const QVariantMap &params,
                             std::function<void(bool, const QVariantMap &, const QString &)> callback) {
+    if (!server.command.isEmpty()) {
+        postLocal(server, method, params, std::move(callback));
+        return;
+    }
     QNetworkRequest req(QUrl(server.endpoint));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "application/json");
@@ -371,15 +428,11 @@ void McpClient::discoverTools(const QString &serverId) {
         return;
     }
     const ServerRecord snapshot = m_servers.at(idx);
-    const QVariantMap initParams{
-        {QStringLiteral("protocolVersion"), QStringLiteral("2024-11-05")},
-        {QStringLiteral("capabilities"), QVariantMap{}},
-        {QStringLiteral("clientInfo"), QVariantMap{
-            {QStringLiteral("name"), QStringLiteral("Waypoint")},
-            {QStringLiteral("version"), QStringLiteral("1.0")}
-        }}
-    };
-    postJsonRpc(snapshot, QStringLiteral("initialize"), initParams,
+    if (!snapshot.enabled || m_privateMode) {
+        emit discoveryFinished(serverId, false, tr("MCP server is disabled or unavailable."));
+        return;
+    }
+    postJsonRpc(snapshot, QStringLiteral("initialize"), initializeParams(),
                 [this, serverId](bool initOk, const QVariantMap &, const QString &initErr) {
         const int curIdx = findServerIndex(serverId);
         if (curIdx < 0)
@@ -427,7 +480,7 @@ void McpClient::discoverTools(const QString &serverId) {
 void McpClient::callTool(const QString &serverId, const QString &toolName,
                          const QVariantMap &arguments, bool approved) {
     const int idx = findServerIndex(serverId);
-    if (idx < 0 || !m_servers.at(idx).enabled) {
+    if (m_privateMode || idx < 0 || !m_servers.at(idx).enabled) {
         const QString msg = tr("MCP server is disabled or unavailable.");
         emit toolCallFinished(serverId, toolName, false, msg);
         return;
@@ -487,8 +540,180 @@ QVariantList McpClient::allTools() const {
 
 void McpClient::reset() {
     m_servers.clear();
+    for (const auto &id : m_sessions.keys())
+        stopSession(id);
     m_lastError.clear();
     if (!m_privateMode && !m_settingsPath.isEmpty())
         QFile::remove(m_settingsPath);
+    emit changed();
+}
+
+
+QVariantMap McpClient::addLocalServer(const QString &name, const QString &command,
+                                      const QStringList &arguments, const QVariantMap &env, bool confirmed) {
+    if (m_privateMode || !confirmed || name.simplified().isEmpty() || m_servers.size() >= 24
+            || !validCommand(command, arguments, env)) {
+        m_lastError = tr("Local MCP requires a regular window, a name and a confirmed valid command.");
+        emit changed();
+        return {{"ok", false}, {"error", m_lastError}};
+    }
+    ServerRecord rec;
+    rec.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    rec.name = name.simplified().left(80);
+    rec.command = command;
+    rec.arguments = arguments;
+    rec.env = env;
+    rec.commandConfirmed = true;
+    rec.status = tr("Not connected yet");
+    m_servers.append(rec);
+    m_lastError.clear();
+    persist();
+    emit changed();
+    return {{"ok", true}, {"id", rec.id}};
+}
+
+struct McpClient::Session : QProcess {
+    using QProcess::QProcess;
+    QTimer timeout;
+    QByteArray input;
+    qint64 received = 0;
+    int expected = 0;
+    Callback pending;
+    bool initialized = false;
+};
+
+McpClient::~McpClient() {
+    for (auto *session : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) {
+        session->disconnect(this);
+        session->kill();
+        session->waitForFinished(1000);
+    }
+}
+
+void McpClient::stopSession(const QString &id, const QString &error) {
+    auto *session = m_sessions.take(id);
+    if (!session)
+        return;
+    session->timeout.stop();
+    session->disconnect(this);
+    if (session->state() != QProcess::NotRunning) {
+        connect(session, &QProcess::finished, session, &QObject::deleteLater);
+        session->kill();
+    } else {
+        session->deleteLater();
+    }
+    if (session->pending) {
+        --m_activeRequests;
+        m_lastError = error.isEmpty() ? tr("MCP server is disabled or unavailable.") : error;
+        auto callback = std::move(session->pending);
+        callback(false, {}, m_lastError);
+        emit changed();
+    }
+}
+
+void McpClient::postLocal(const ServerRecord &server, const QString &method,
+                          const QVariantMap &params, Callback callback) {
+    const QString id = server.id;
+    Session *session = m_sessions.value(id);
+    if (!server.enabled || !server.commandConfirmed || m_privateMode || (session && session->pending)) {
+        callback(false, {}, tr("Local MCP server is busy or unavailable."));
+        return;
+    }
+    // A cached tool may be called before discovery after restart or process failure.
+    if (!session && method != "initialize") {
+        postLocal(server, "initialize", initializeParams(),
+                  [this, id, params, method, callback](bool ok, const QVariantMap &, const QString &error) {
+            const int index = findServerIndex(id);
+            if (!ok || index < 0)
+                return callback(false, {}, error);
+            postLocal(m_servers.at(index), method, params, callback);
+        });
+        return;
+    }
+    if (session && method == "initialize") {
+        callback(true, {}, {});
+        return;
+    }
+    if (!session) {
+        session = new Session(this);
+        m_sessions.insert(id, session);
+        QProcessEnvironment environment;
+        environment.insert("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin");
+        environment.insert("LANG", "C");
+        for (auto it = server.env.begin(); it != server.env.end(); ++it)
+            environment.insert(it.key(), it.value().toString());
+        session->setProcessEnvironment(environment);
+        session->setWorkingDirectory(QDir::rootPath());
+        session->timeout.setSingleShot(true);
+        connect(&session->timeout, &QTimer::timeout, this, [this, id] {
+            stopSession(id, tr("Local MCP request timed out."));
+        });
+        connect(session, &QProcess::errorOccurred, this, [this, id](QProcess::ProcessError) {
+            stopSession(id, tr("Local MCP process failed."));
+        });
+        connect(session, &QProcess::finished, this, [this, id] {
+            stopSession(id, tr("Local MCP process exited."));
+        });
+        connect(session, &QProcess::readyReadStandardError, this, [this, session, id] {
+            session->received += session->readAllStandardError().size();
+            if (session->received > kMaxResponseBytes)
+                stopSession(id, tr("MCP response exceeded the 256 KB safety limit."));
+        });
+        connect(session, &QProcess::readyReadStandardOutput, this, [this, session, id] {
+            const QByteArray chunk = session->readAllStandardOutput();
+            session->received += chunk.size();
+            if (session->received > kMaxResponseBytes)
+                return stopSession(id, tr("MCP response exceeded the 256 KB safety limit."));
+            session->input += chunk;
+            while (m_sessions.value(id) == session) {
+                const auto end = session->input.indexOf('\n');
+                if (end < 0)
+                    return;
+                const auto obj = QJsonDocument::fromJson(session->input.left(end)).object();
+                session->input.remove(0, end + 1);
+                if (obj.value("jsonrpc") != "2.0")
+                    return stopSession(id, tr("MCP server did not return a JSON-RPC 2.0 response."));
+                if (!obj.contains("id") && obj.value("method").isString())
+                    continue;
+                if (!session->pending || obj.value("id").toInt(-1) != session->expected)
+                    return stopSession(id, tr("MCP server returned a mismatched JSON-RPC response id."));
+                if (obj.contains("error"))
+                    return stopSession(id, obj.value("error").toObject().value("message").toString(
+                        tr("MCP server returned an error.")));
+                if (!obj.value("result").isObject())
+                    return stopSession(id, tr("MCP server returned a JSON-RPC response without a valid result."));
+                if (!session->initialized) {
+                    session->initialized = true;
+                    session->write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
+                }
+                session->timeout.stop();
+                --m_activeRequests;
+                m_lastError.clear();
+                auto done = std::exchange(session->pending, {});
+                done(true, obj.value("result").toObject().toVariantMap(), {});
+                emit changed();
+            }
+        });
+    }
+    session->pending = std::move(callback);
+    session->expected = m_nextRpcId++;
+    session->received = 0;
+    ++m_activeRequests;
+    session->timeout.start(kRequestTimeoutMs);
+    if (!session->initialized) {
+        QString program = server.command;
+        if (!QDir::isAbsolutePath(program)) {
+            const auto paths = session->processEnvironment().value("PATH").split(':', Qt::SkipEmptyParts);
+            program = paths.isEmpty() ? QString() : QStandardPaths::findExecutable(program, paths);
+        }
+        if (program.isEmpty())
+            return stopSession(id, tr("Local MCP process failed."));
+        session->start(program, server.arguments);
+        if (m_sessions.value(id) != session)
+            return;
+    }
+    const QJsonObject request{{"jsonrpc", "2.0"}, {"id", session->expected}, {"method", method},
+                              {"params", QJsonObject::fromVariantMap(params)}};
+    session->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
     emit changed();
 }

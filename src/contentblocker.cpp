@@ -7,6 +7,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QNetworkReply>
+#include <QThread>
+#include <QTimer>
+#include <QUuid>
 #include <QQuickWebEngineProfile>
 #include <QReadLocker>
 #include <QSettings>
@@ -17,6 +21,7 @@
 
 namespace {
 
+constexpr int kMaxListBytes = 4 * 1024 * 1024;
 constexpr auto kDefaultListId = "waypoint-default";
 constexpr auto kCosmeticScriptName = "waypoint-cosmetic-blocker";
 
@@ -190,6 +195,10 @@ QVariantList ContentBlocker::filterLists() const {
     result.reserve(m_filterLists.size());
     for (const FilterListEntry &entry : m_filterLists) {
         QVariantMap item;
+        item.insert("url", entry.url);
+        item.insert("lastError", entry.lastError);
+        item.insert("lastUpdated", entry.updatedAt);
+        item.insert("updating", entry.updating);
         item.insert(QStringLiteral("id"), entry.id);
         item.insert(QStringLiteral("name"), entry.name);
         item.insert(QStringLiteral("enabled"), entry.enabled);
@@ -447,7 +456,7 @@ bool ContentBlocker::importFilterList(const QString &name, const QString &text) 
         QWriteLocker locker(&m_lock);
         bool updated = false;
         for (FilterListEntry &entry : m_filterLists) {
-            if (!entry.builtIn && (entry.id == id || entry.name.compare(cleanName, Qt::CaseInsensitive) == 0)) {
+            if (!entry.builtIn && entry.url.isEmpty() && (entry.id == id || entry.name.compare(cleanName, Qt::CaseInsensitive) == 0)) {
                 entry.name = cleanName;
                 entry.text = cleanText;
                 entry.updatedAt = timestamp;
@@ -588,10 +597,15 @@ void ContentBlocker::loadSettings() {
                 const QString id = obj.value(QStringLiteral("id")).toString().trimmed();
                 const QString name = obj.value(QStringLiteral("name")).toString().trimmed();
                 const QString text = obj.value(QStringLiteral("text")).toString();
-                if (id.isEmpty() || name.isEmpty() || text.isEmpty() || id == QString::fromLatin1(kDefaultListId))
+                const QString url = obj.value("url").toString();
+                if (!url.isEmpty() && (m_privateMode || !validSubscriptionUrl(url) || text.toUtf8().size() > kMaxListBytes))
+                    continue;
+                if (id.isEmpty() || name.isEmpty() || (text.isEmpty() && url.isEmpty()) || id == QString::fromLatin1(kDefaultListId))
                     continue;
                 FilterListEntry entry;
                 entry.id = id;
+                entry.url = url;
+                entry.lastError = obj.value("lastError").toString();
                 entry.name = name;
                 entry.enabled = obj.value(QStringLiteral("enabled")).toBool(true);
                 entry.builtIn = false;
@@ -624,6 +638,10 @@ void ContentBlocker::saveSettings() const {
             defaultEnabled = entry.enabled;
         } else if (!entry.builtIn) {
             QJsonObject obj;
+            obj.insert("url", entry.url);
+            obj.insert("lastError", entry.lastError);
+            obj.insert("lastUpdated", entry.updatedAt);
+            obj.insert("ruleCount", entry.ruleCount);
             obj.insert(QStringLiteral("id"), entry.id);
             obj.insert(QStringLiteral("name"), entry.name);
             obj.insert(QStringLiteral("enabled"), entry.enabled);
@@ -642,7 +660,21 @@ void ContentBlocker::rebuildRulesLocked() {
     m_compiled = CompiledRules{};
 
     for (FilterListEntry &entry : m_filterLists) {
-        if (entry.enabled) {
+        if (!entry.url.isEmpty()) {
+            if (!entry.cached) {
+                entry.cached = std::make_shared<CompiledRules>();
+                entry.ruleCount = parseRulesInto(entry.text, entry.cached.get());
+            }
+            if (!entry.enabled)
+                continue;
+            const auto &rules = *entry.cached;
+            m_compiled.blockedDomains.unite(rules.blockedDomains);
+            m_compiled.exceptionDomains.unite(rules.exceptionDomains);
+            m_compiled.networkRules += rules.networkRules;
+            m_compiled.exceptionRules += rules.exceptionRules;
+            m_compiled.cosmeticHideRules += rules.cosmeticHideRules;
+            m_compiled.cosmeticExceptionRules += rules.cosmeticExceptionRules;
+        } else if (entry.enabled) {
             entry.ruleCount = parseRulesInto(entry.text, &m_compiled);
         } else {
             CompiledRules probe;
@@ -1176,4 +1208,130 @@ void ContentBlocker::syncAllProfiles() {
         }
         syncProfileScripts(m_profiles.at(i).data(), source);
     }
+}
+
+
+bool ContentBlocker::validSubscriptionUrl(const QString &raw) {
+    const QUrl url(raw, QUrl::StrictMode);
+    if (raw.size() > 2048 || !url.isValid() || url.host().isEmpty()
+            || url.authority().contains('@') || url.hasFragment())
+        return false;
+    return url.scheme() == "https" || (url.scheme() == "http"
+        && (url.host() == "localhost" || url.host() == "127.0.0.1"));
+}
+
+bool ContentBlocker::addSubscription(const QString &name, const QString &url) {
+    if (m_privateMode || name.trimmed().isEmpty() || !validSubscriptionUrl(url))
+        return false;
+    FilterListEntry entry;
+    entry.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    entry.name = name.trimmed().left(100);
+    entry.url = url;
+    {
+        QWriteLocker locker(&m_lock);
+        for (const auto &list : std::as_const(m_filterLists))
+            if (list.url == url)
+                return false;
+        m_filterLists.append(entry);
+    }
+    saveSettings();
+    return refreshSubscription(entry.id);
+}
+
+bool ContentBlocker::refreshSubscription(const QString &id) {
+    if (m_privateMode)
+        return false;
+    QString url;
+    {
+        QWriteLocker locker(&m_lock);
+        for (auto &entry : m_filterLists) {
+            if (entry.id == id && entry.enabled && !entry.updating && validSubscriptionUrl(entry.url)) {
+                entry.updating = true;
+                url = entry.url;
+                break;
+            }
+        }
+    }
+    if (url.isEmpty())
+        return false;
+
+    QNetworkRequest request{QUrl(url)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setRawHeader("Accept-Encoding", "identity");
+    auto *reply = m_network.get(request);
+    reply->setReadBufferSize(kMaxListBytes + 1);
+    QTimer::singleShot(15000, reply, [reply] {
+        if (reply->isRunning())
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > kMaxListBytes)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError
+                || reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200
+                || reply->bytesAvailable() > kMaxListBytes
+                || reply->header(QNetworkRequest::ContentTypeHeader).toString().startsWith("text/html", Qt::CaseInsensitive)) {
+            finishSubscription(id, tr("Download failed. Check the URL and the 4 MiB limit."), {});
+            return;
+        }
+
+        // Compile off the UI thread. Only publish a complete, usable replacement.
+        auto result = std::make_shared<FilterListEntry>();
+        auto *worker = QThread::create([body = reply->readAll(), result] {
+            if (!body.isValidUtf8() || body.contains('\0') || body.count('\n') > 200000
+                    || body.trimmed().startsWith('<'))
+                return;
+            result->cached = std::make_shared<CompiledRules>();
+            for (const auto &line : QString::fromUtf8(body).split('\n')) {
+                if (line.size() <= 4096 && parseSingleRule(line, result->cached.get())) {
+                    if (!result->text.isEmpty())
+                        result->text += '\n';
+                    result->text += line;
+                    ++result->ruleCount;
+                }
+            }
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        connect(worker, &QThread::finished, this, [this, result, id] {
+            finishSubscription(id, result->ruleCount ? QString() : tr("No usable filter rules found."), *result);
+        });
+        worker->start();
+    });
+    emit changed();
+    return true;
+}
+
+void ContentBlocker::finishSubscription(const QString &id, const QString &error, const FilterListEntry &result) {
+    bool applied = false;
+    bool found = false;
+    {
+        QWriteLocker locker(&m_lock);
+        for (auto &entry : m_filterLists) {
+            if (entry.id != id || !entry.updating)
+                continue;
+            found = true;
+            entry.updating = false;
+            entry.lastError = error;
+            if (error.isEmpty() && entry.enabled) {
+                entry.text = result.text;
+                entry.cached = result.cached;
+                entry.ruleCount = result.ruleCount;
+                entry.updatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+                rebuildRulesLocked();
+                applied = true;
+            }
+            break;
+        }
+    }
+    if (!found)
+        return;
+    saveSettings();
+    if (applied)
+        syncAllProfiles();
+    emit changed();
 }

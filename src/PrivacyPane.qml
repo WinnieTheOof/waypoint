@@ -215,7 +215,8 @@ Item {
                 Layout.fillWidth: true
                 CheckBox {
                     Layout.fillWidth: true
-                    text: modelData.name
+                    text: modelData.name + (modelData.url ? "\n" + modelData.url : "")
+                        + (modelData.lastError ? "\n" + modelData.lastError : "")
                     checked: Boolean(modelData.enabled)
                     onToggled: if (pane.blocker) pane.blocker.setFilterListEnabled(modelData.id, checked)
                 }
@@ -223,11 +224,53 @@ Item {
                     text: qsTr("%1 rules").arg(modelData.ruleCount || 0)
                     color: pane.mutedColor
                 }
+                Button {
+                    visible: Boolean(modelData.url) && !pane.privateWindow
+                    enabled: Boolean(modelData.enabled) && !modelData.updating
+                    text: modelData.updating ? qsTr("Updating…") : qsTr("Refresh")
+                    onClicked: pane.blocker.refreshSubscription(modelData.id)
+                }
                 ToolButton {
                     visible: !modelData.builtIn
                     text: "×"
                     Accessible.name: qsTr("Remove filter list")
                     onClicked: if (pane.blocker) pane.blocker.removeFilterList(modelData.id)
+                }
+            }
+        }
+
+        ColumnLayout {
+            visible: !pane.privateWindow
+            Layout.fillWidth: true
+            Label {
+                text: qsTr("Subscribe to a trusted EasyList URL. Updates are manual.")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            TextField {
+                id: subscriptionName
+                placeholderText: qsTr("Filter list name")
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField {
+                    id: subscriptionUrl
+                    placeholderText: "https://example.org/easylist.txt"
+                    Layout.fillWidth: true
+                }
+                Button {
+                    text: qsTr("Subscribe and download")
+                    enabled: Boolean(pane.blocker) && subscriptionName.text.trim().length > 0
+                        && subscriptionUrl.text.trim().length > 0
+                    onClicked: {
+                        if (pane.blocker.addSubscription(subscriptionName.text, subscriptionUrl.text.trim())) {
+                            subscriptionName.clear()
+                            subscriptionUrl.clear()
+                        } else {
+                            pane.setNotice(qsTr("Enter a new HTTPS filter list URL."))
+                        }
+                    }
                 }
             }
         }
@@ -431,6 +474,9 @@ Item {
             Label { text: qsTr("Settings") }
             Label { text: pane.formattedCategory("settings"); Layout.alignment: Qt.AlignRight }
 
+            Label { text: qsTr("Site storage") }
+            Label { text: pane.formattedCategory("siteStorage"); Layout.alignment: Qt.AlignRight }
+
             Label { text: qsTr("Web data") }
             Label { text: pane.formattedCategory("webData"); Layout.alignment: Qt.AlignRight }
 
@@ -454,7 +500,7 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            text: qsTr("Clears selected cookies, HTTP cache, and Waypoint history. Site storage such as LocalStorage or IndexedDB is not cleared while a profile is open.")
+            text: qsTr("Close site tabs first. Open pages can recreate cleared site storage.")
             color: pane.mutedColor
             wrapMode: Text.Wrap
         }
@@ -464,6 +510,12 @@ Item {
             objectName: "clearHttpCacheCheck"
             text: qsTr("HTTP cache")
             checked: true
+        }
+        CheckBox {
+            id: clearSiteStorage
+            objectName: "clearSiteStorageCheck"
+            enabled: !pane.privateWindow && Boolean(pane.dataManager)
+            text: qsTr("Site storage (LocalStorage & IndexedDB)")
         }
         CheckBox {
             id: clearCookies
@@ -497,10 +549,17 @@ Item {
             Button {
                 objectName: "clearBrowsingDataButton"
                 text: qsTr("Clear selected data")
-                enabled: clearHttpCache.checked || clearCookies.checked || clearHistory.checked
+                enabled: (clearSiteStorage.enabled && clearSiteStorage.checked) || clearHttpCache.checked || clearCookies.checked || clearHistory.checked
                     || (clearSitePermissions.enabled && clearSitePermissions.checked)
                     || (clearDownloadHistory.enabled && clearDownloadHistory.checked)
                 onClicked: {
+                    if (clearSiteStorage.enabled && clearSiteStorage.checked) {
+                        const result = pane.dataManager.resetLocalProfileData(pane.profileDir, { siteStorage: true })
+                        if (!result.ok) {
+                            pane.setNotice(result.error)
+                            return
+                        }
+                    }
                     pane.clearRequested({
                         httpCache: clearHttpCache.checked,
                         cookies: clearCookies.checked,
