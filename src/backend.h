@@ -4,13 +4,18 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
+
+class AgentProviderRegistry;
 
 class Backend : public QObject {
     Q_OBJECT
@@ -31,7 +36,10 @@ class Backend : public QObject {
 
 public:
     explicit Backend(QObject *parent = nullptr);
-    bool busy() const { return session.busy() || process.state() != QProcess::NotRunning; }
+    ~Backend() override;
+    void setProviderRegistry(AgentProviderRegistry *registry);
+    static void setDefaultProviderRegistry(AgentProviderRegistry *registry);
+    bool busy() const { return session.busy() || process.state() != QProcess::NotRunning || !activeReply.isNull(); }
     QString findText() const { return pageSearch; }
     QJsonArray assignments() const { return browserAssignments; }
     QString route() const { return responseRoute; }
@@ -61,10 +69,18 @@ private:
     QTemporaryDir directory;
     QProcess process;
     OperateSession session;
+    QNetworkAccessManager networkManager;
+    QPointer<QNetworkReply> activeReply;
+    QPointer<AgentProviderRegistry> providerRegistry;
+    static QPointer<AgentProviderRegistry> defaultProviderRegistry;
     bool allowCodexSessionConfig = false;
     AgentProvider::Invocation fallback;
     QByteArray unsupportedKey;
     void startOneShot(const AgentProvider::Invocation &invocation);
+    void startHttpRequest(const QString &providerId, const QString &endpoint, const QString &model,
+                          const QString &apiKey, const QString &prompt, const QByteArray &schemaBytes,
+                          int timeoutMs);
+    void handleHttpFinished(QNetworkReply *reply);
     void finishTurn();
     QTimer timeout;
     QTimer elapsedTimer;
@@ -75,6 +91,9 @@ private:
     QSet<int> countedSearchSteps;
     QUrl nextPage;
     QByteArray pendingPrompt;
+    QByteArray httpBuffer;
+    bool httpTruncated = false;
+    QString activeApiKey;
     QString pageSearch;
     QJsonObject pageAction;
     QJsonArray browserAssignments;

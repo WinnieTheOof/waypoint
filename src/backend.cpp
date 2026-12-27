@@ -6,11 +6,43 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkRequest>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QStringList>
 #include <algorithm>
 
 namespace {
+constexpr qsizetype kMaxHttpResponseBytes = 512 * 1024;
+
+QString sanitizeHttpError(QString text, const QString &apiKey) {
+    if (!apiKey.isEmpty())
+        text.replace(apiKey, QStringLiteral("[redacted]"));
+    static const QRegularExpression bearerRe(QStringLiteral("(Bearer\\s+)\\S+"), QRegularExpression::CaseInsensitiveOption);
+    text.replace(bearerRe, QStringLiteral("\\1[redacted]"));
+    return text.simplified().left(300);
+}
+
+QString extractHttpErrorDetail(const QByteArray &body, const QString &apiKey) {
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(body.trimmed(), &err);
+    if (err.error == QJsonParseError::NoError && doc.isObject()) {
+        const QJsonObject root = doc.object();
+        const QJsonValue errVal = root.value(QStringLiteral("error"));
+        if (errVal.isObject()) {
+            const QString msg = errVal.toObject().value(QStringLiteral("message")).toString().trimmed();
+            if (!msg.isEmpty())
+                return sanitizeHttpError(msg, apiKey);
+        } else if (errVal.isString() && !errVal.toString().trimmed().isEmpty()) {
+            return sanitizeHttpError(errVal.toString(), apiKey);
+        }
+        const QString msg = root.value(QStringLiteral("message")).toString().trimmed();
+        if (!msg.isEmpty())
+            return sanitizeHttpError(msg, apiKey);
+    }
+    return {};
+}
+
 bool webAddress(const QUrl &url) {
     return url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
         && (url.scheme() == "https" || url.scheme() == "http");
@@ -70,12 +102,16 @@ QJsonArray boundSources(const QJsonArray &sources) {
 }
 }
 
+QPointer<AgentProviderRegistry> Backend::defaultProviderRegistry;
+
 Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvider::defaultProviderId()) {
     timeout.setSingleShot(true);
     timeout.setInterval(120000);
     connect(&timeout, &QTimer::timeout, this, [this] {
         timedOut = true;
-        if (session.busy()) {
+        if (activeReply) {
+            activeReply->abort();
+        } else if (session.busy()) {
             session.close();
             response = tr("%1 timed out before finishing. Try a faster model or lower reasoning effort.")
                 .arg(AgentProvider::displayName(activeProviderId));
@@ -158,12 +194,33 @@ Backend::Backend(QObject *parent) : QObject(parent), activeProviderId(AgentProvi
     });
 }
 
+Backend::~Backend() {
+    if (activeReply) {
+        activeReply->disconnect(this);
+        activeReply->abort();
+        activeReply->deleteLater();
+        activeReply = nullptr;
+    }
+    activeApiKey.clear();
+}
+
+void Backend::setProviderRegistry(AgentProviderRegistry *registry) {
+    providerRegistry = registry;
+}
+
+void Backend::setDefaultProviderRegistry(AgentProviderRegistry *registry) {
+    defaultProviderRegistry = registry;
+}
+
 void Backend::finishTurn() {
     timeout.stop();
     elapsedTimer.stop();
     elapsedSecs = 0;
     activityText.clear();
     fallback = {};
+    activeApiKey.clear();
+    httpBuffer.clear();
+    httpTruncated = false;
     if (!reportedUsage.isEmpty()) {
         if (!reportedUsage.contains(QStringLiteral("provider")))
             reportedUsage.insert(QStringLiteral("provider"), activeProviderId);
@@ -636,6 +693,89 @@ void Backend::askWithContext(const QJsonObject &request) {
     const auto modelOptions = normalizeModelOptions(request.toVariantMap());
     const auto model = modelOptions.value("model").toString();
     const auto effort = modelOptions.value("effort").toString();
+
+    if (AgentProvider::isHttpProvider(providerId)) {
+        AgentProviderRegistry *effectiveRegistry = providerRegistry ? providerRegistry.data() : defaultProviderRegistry.data();
+        AgentProviderRegistry::HttpCredentials creds;
+        const QString reqEndpoint = request.value(QStringLiteral("http_endpoint")).toString().trimmed();
+        const QString reqApiKey = request.value(QStringLiteral("http_api_key")).toString().trimmed();
+        if (!reqEndpoint.isEmpty()) {
+            QString urlErr;
+            if (!AgentProvider::isValidHttpEndpoint(reqEndpoint, &urlErr)) {
+                response = urlErr;
+                emit changed();
+                emit completed();
+                return;
+            }
+            if (AgentProvider::requiresApiKeyForEndpoint(providerId, reqEndpoint) && reqApiKey.isEmpty()) {
+                response = tr("%1 requires an API key for %2. Add one in AI provider settings.")
+                    .arg(AgentProvider::displayName(providerId), reqEndpoint);
+                emit changed();
+                emit completed();
+                return;
+            }
+            creds.endpoint = reqEndpoint;
+            creds.model = model.isEmpty() ? AgentProvider::defaultHttpModel(providerId) : model;
+            creds.apiKey = reqApiKey;
+            creds.valid = true;
+        } else if (effectiveRegistry) {
+            creds = effectiveRegistry->resolveHttpCredentials(providerId, model);
+        } else {
+            creds.error = tr("%1 is not configured. Configure its endpoint and API key in AI provider settings.")
+                .arg(AgentProvider::displayName(providerId));
+        }
+
+        if (!creds.valid) {
+            response = creds.error.isEmpty() ? AgentProvider::startErrorMessage(providerId) : creds.error;
+            emit changed();
+            emit completed();
+            return;
+        }
+
+        activeProviderId = providerId;
+        replyFilePath.clear();
+        stdoutBuffer.clear();
+        stdoutTruncated = false;
+        httpBuffer.clear();
+        httpTruncated = false;
+        cancelled = false;
+        timedOut = false;
+        antigravityResultReceived = false;
+        antigravityResultLine.clear();
+        validReply = false;
+        nextPage = QUrl();
+        pageSearch.clear();
+        browserAssignments = {};
+        responseRoute.clear();
+        usageCategory = request.value("usage_category").toString();
+        if (usageCategory.isEmpty()) {
+            if (automatic)
+                usageCategory = "auto";
+            else if (browserRole == "plan" || browserRole == "worker")
+                usageCategory = "delegated";
+            else if (research)
+                usageCategory = "research";
+            else if (request.value("operate_tab").toBool())
+                usageCategory = "browser";
+            else
+                usageCategory = "chat";
+        }
+        usageChat = request.value("usage_chat").toString();
+        eventLine.clear();
+        discardEventLine = false;
+        reportedUsage = {};
+        response.clear();
+        searchCount = 0;
+        countedSearchSteps.clear();
+        elapsedSecs = 0;
+        activityText = tr("Waiting for %1…").arg(AgentProvider::shortName(activeProviderId));
+        const int reqTimeoutMs = qBound(1000, request.value(QStringLiteral("timeout_ms")).toInt(research ? 240000 : 120000), 300000);
+        startHttpRequest(providerId, creds.endpoint, creds.model, creds.apiKey,
+                         QString::fromUtf8(prompt), outputSchema, reqTimeoutMs);
+        emit changed();
+        return;
+    }
+
     auto invocation = AgentProvider::prepareInvocation(
         providerId, QString::fromUtf8(prompt), outputSchema, schema.fileName(), reply, research, model, effort);
     if (!invocation.valid) {
@@ -711,6 +851,154 @@ void Backend::startOneShot(const AgentProvider::Invocation &invocation) {
     process.start(invocation.program, invocation.arguments);
 }
 
+void Backend::startHttpRequest(const QString &providerId, const QString &endpoint, const QString &model,
+                               const QString &apiKey, const QString &prompt, const QByteArray &schemaBytes,
+                               int timeoutMs) {
+    const QByteArray compactSchema = QJsonDocument::fromJson(schemaBytes).toJson(QJsonDocument::Compact);
+    const QString systemPrompt =
+        QStringLiteral("You are Waypoint's browser companion. Return ONLY a single valid JSON object "
+                       "conforming to this JSON Schema (no markdown fences, no extra prose):\n")
+        + QString::fromUtf8(compactSchema);
+
+    QUrl url(endpoint, QUrl::StrictMode);
+    QJsonObject payload;
+    QNetworkRequest netReq;
+    netReq.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
+    netReq.setRawHeader(QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json"));
+    netReq.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+
+    if (providerId == QStringLiteral("openai-api")) {
+        if (!apiKey.isEmpty())
+            netReq.setRawHeader(QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + apiKey.toUtf8());
+        payload = QJsonObject{
+            {QStringLiteral("model"), model},
+            {QStringLiteral("messages"), QJsonArray{
+                QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), systemPrompt}},
+                QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), prompt}},
+            }},
+            {QStringLiteral("response_format"), QJsonObject{{QStringLiteral("type"), QStringLiteral("json_object")}}},
+        };
+    } else if (providerId == QStringLiteral("anthropic-api")) {
+        netReq.setRawHeader(QByteArrayLiteral("anthropic-version"), QByteArrayLiteral("2023-06-01"));
+        if (!apiKey.isEmpty())
+            netReq.setRawHeader(QByteArrayLiteral("x-api-key"), apiKey.toUtf8());
+        payload = QJsonObject{
+            {QStringLiteral("model"), model},
+            {QStringLiteral("max_tokens"), 4096},
+            {QStringLiteral("system"), systemPrompt},
+            {QStringLiteral("messages"), QJsonArray{
+                QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), prompt}},
+            }},
+        };
+    } else if (providerId == QStringLiteral("gemini-api")) {
+        QString base = endpoint.trimmed();
+        while (base.endsWith(QLatin1Char('/')))
+            base.chop(1);
+        const QString encodedModel = QString::fromUtf8(QUrl::toPercentEncoding(model));
+        url = QUrl(base + QStringLiteral("/models/") + encodedModel + QStringLiteral(":generateContent"), QUrl::StrictMode);
+        if (!apiKey.isEmpty())
+            netReq.setRawHeader(QByteArrayLiteral("x-goog-api-key"), apiKey.toUtf8());
+        payload = QJsonObject{
+            {QStringLiteral("systemInstruction"), QJsonObject{
+                {QStringLiteral("parts"), QJsonArray{QJsonObject{{QStringLiteral("text"), systemPrompt}}}},
+            }},
+            {QStringLiteral("contents"), QJsonArray{
+                QJsonObject{
+                    {QStringLiteral("role"), QStringLiteral("user")},
+                    {QStringLiteral("parts"), QJsonArray{QJsonObject{{QStringLiteral("text"), prompt}}}},
+                },
+            }},
+            {QStringLiteral("generationConfig"), QJsonObject{
+                {QStringLiteral("responseMimeType"), QStringLiteral("application/json")},
+            }},
+        };
+    } else {
+        response = tr("The selected AI provider is not supported.");
+        finishTurn();
+        return;
+    }
+
+    netReq.setUrl(url);
+    activeApiKey = apiKey;
+    httpBuffer.clear();
+    httpTruncated = false;
+
+    const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    QNetworkReply *reply = networkManager.post(netReq, body);
+    activeReply = reply;
+    elapsedTimer.start();
+    timeout.start(timeoutMs);
+
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply] {
+        if (reply != activeReply || httpTruncated)
+            return;
+        const QByteArray chunk = reply->readAll();
+        if (httpBuffer.size() + chunk.size() > kMaxHttpResponseBytes) {
+            httpTruncated = true;
+            reply->abort();
+            return;
+        }
+        httpBuffer.append(chunk);
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        handleHttpFinished(reply);
+    });
+}
+
+void Backend::handleHttpFinished(QNetworkReply *reply) {
+    if (!reply)
+        return;
+    if (reply == activeReply && !httpTruncated && reply->isOpen()) {
+        const QByteArray remaining = reply->readAll();
+        if (httpBuffer.size() + remaining.size() > kMaxHttpResponseBytes)
+            httpTruncated = true;
+        else
+            httpBuffer.append(remaining);
+    }
+    const bool isCurrent = (reply == activeReply);
+    if (isCurrent)
+        activeReply = nullptr;
+    const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError netErr = reply->error();
+    const QString netErrStr = reply->errorString();
+    reply->deleteLater();
+    if (!isCurrent)
+        return;
+
+    if (cancelled) {
+        response = tr("Stopped.");
+    } else if (timedOut) {
+        response = tr("%1 timed out before finishing. Try a faster model or lower reasoning effort.")
+            .arg(AgentProvider::displayName(activeProviderId));
+    } else if (httpTruncated) {
+        response = tr("%1 returned a response that exceeded the size limit.")
+            .arg(AgentProvider::displayName(activeProviderId));
+    } else if (netErr != QNetworkReply::NoError || statusCode >= 400) {
+        const QString bodyDetail = extractHttpErrorDetail(httpBuffer, activeApiKey);
+        const QString detail = !bodyDetail.isEmpty() ? bodyDetail : sanitizeHttpError(netErrStr, activeApiKey);
+        if (statusCode >= 400) {
+            response = detail.isEmpty()
+                ? tr("%1 request failed (HTTP %2).").arg(AgentProvider::displayName(activeProviderId)).arg(statusCode)
+                : tr("%1 request failed (HTTP %2): %3").arg(AgentProvider::displayName(activeProviderId)).arg(statusCode).arg(detail);
+        } else {
+            response = detail.isEmpty()
+                ? AgentProvider::failureErrorMessage(activeProviderId)
+                : tr("%1 request failed: %2").arg(AgentProvider::displayName(activeProviderId), detail);
+        }
+    } else {
+        const auto parsed = AgentProvider::parseHttpReply(activeProviderId, httpBuffer);
+        if (!parsed.usage.isEmpty())
+            reportedUsage = parsed.usage;
+        if (!parsed.ok) {
+            const QString errMsg = sanitizeHttpError(parsed.error, activeApiKey);
+            response = errMsg.isEmpty() ? AgentProvider::unreadableReplyMessage(activeProviderId) : errMsg;
+        } else {
+            applyStructuredReply(parsed.reply);
+        }
+    }
+    finishTurn();
+}
+
 void Backend::endOperateSession() {
     if (!session.busy()) {
         session.close();
@@ -722,7 +1010,10 @@ void Backend::stop() {
     const bool pending = session.busy();
     session.close();
     unsupportedKey.clear();
-    if (pending) {
+    if (activeReply) {
+        cancelled = true;
+        activeReply->abort();
+    } else if (pending) {
         cancelled = true;
         response = tr("Stopped.");
         finishTurn();

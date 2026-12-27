@@ -1,8 +1,11 @@
 #include "agentprovider.h"
+#include "codexcatalog.h"
 
 #include <QDir>
 #include <QFile>
+#include <QFileDevice>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -11,6 +14,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QUrl>
 
 namespace {
 
@@ -18,6 +22,28 @@ constexpr const char *kCodexId = "codex";
 constexpr const char *kClaudeId = "claude";
 constexpr const char *kGeminiId = "gemini";
 constexpr const char *kAntigravityId = "antigravity";
+constexpr const char *kOpenAiApiId = "openai-api";
+constexpr const char *kAnthropicApiId = "anthropic-api";
+constexpr const char *kGeminiApiId = "gemini-api";
+
+QJsonObject parseOrWrapHttpText(const QString &text) {
+    const QJsonObject parsed = AgentProvider::extractJsonObjectFromText(text);
+    if (!parsed.isEmpty())
+        return parsed;
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return {};
+    return QJsonObject{
+        {QStringLiteral("answer"), trimmed},
+        {QStringLiteral("open_url"), QString()},
+        {QStringLiteral("find_text"), QString()},
+        {QStringLiteral("action"), QJsonObject{
+            {QStringLiteral("kind"), QStringLiteral("done")},
+            {QStringLiteral("target"), 0},
+            {QStringLiteral("value"), QString()},
+        }},
+    };
+}
 
 QJsonObject parseLastJsonObject(const QByteArray &raw) {
     const QByteArray trimmed = raw.trimmed();
@@ -181,6 +207,12 @@ QString AgentProvider::normalizeProviderId(const QString &providerId) {
     if (lowered == QLatin1String(kAntigravityId) || lowered == QStringLiteral("agy")
         || lowered == QStringLiteral("google-antigravity"))
         return QString::fromLatin1(kAntigravityId);
+    if (lowered == QLatin1String(kOpenAiApiId) || lowered == QStringLiteral("openai_api"))
+        return QString::fromLatin1(kOpenAiApiId);
+    if (lowered == QLatin1String(kAnthropicApiId) || lowered == QStringLiteral("anthropic_api"))
+        return QString::fromLatin1(kAnthropicApiId);
+    if (lowered == QLatin1String(kGeminiApiId) || lowered == QStringLiteral("gemini_api"))
+        return QString::fromLatin1(kGeminiApiId);
     return {};
 }
 
@@ -189,16 +221,40 @@ bool AgentProvider::isKnownProvider(const QString &providerId) {
     return lowered == QLatin1String(kCodexId)
         || lowered == QLatin1String(kClaudeId)
         || lowered == QLatin1String(kGeminiId)
-        || lowered == QLatin1String(kAntigravityId);
+        || lowered == QLatin1String(kAntigravityId)
+        || lowered == QLatin1String(kOpenAiApiId)
+        || lowered == QLatin1String(kAnthropicApiId)
+        || lowered == QLatin1String(kGeminiApiId);
 }
 
-QStringList AgentProvider::providerIds() {
+bool AgentProvider::isHttpProvider(const QString &providerId) {
+    const QString id = normalizeProviderId(providerId);
+    return id == QLatin1String(kOpenAiApiId)
+        || id == QLatin1String(kAnthropicApiId)
+        || id == QLatin1String(kGeminiApiId);
+}
+
+QStringList AgentProvider::cliProviderIds() {
     return {
         QString::fromLatin1(kCodexId),
         QString::fromLatin1(kClaudeId),
         QString::fromLatin1(kGeminiId),
         QString::fromLatin1(kAntigravityId),
     };
+}
+
+QStringList AgentProvider::httpProviderIds() {
+    return {
+        QString::fromLatin1(kOpenAiApiId),
+        QString::fromLatin1(kAnthropicApiId),
+        QString::fromLatin1(kGeminiApiId),
+    };
+}
+
+QStringList AgentProvider::providerIds() {
+    QStringList ids = cliProviderIds();
+    ids.append(httpProviderIds());
+    return ids;
 }
 
 QString AgentProvider::displayName(const QString &providerId) {
@@ -209,6 +265,12 @@ QString AgentProvider::displayName(const QString &providerId) {
         return AgentProviderRegistry::tr("Gemini CLI");
     if (id == QLatin1String(kAntigravityId))
         return AgentProviderRegistry::tr("Antigravity CLI");
+    if (id == QLatin1String(kOpenAiApiId))
+        return AgentProviderRegistry::tr("OpenAI-compatible API");
+    if (id == QLatin1String(kAnthropicApiId))
+        return AgentProviderRegistry::tr("Anthropic API");
+    if (id == QLatin1String(kGeminiApiId))
+        return AgentProviderRegistry::tr("Gemini API");
     return AgentProviderRegistry::tr("OpenAI Codex");
 }
 
@@ -220,11 +282,19 @@ QString AgentProvider::shortName(const QString &providerId) {
         return QStringLiteral("Gemini");
     if (id == QLatin1String(kAntigravityId))
         return QStringLiteral("Antigravity");
+    if (id == QLatin1String(kOpenAiApiId))
+        return QStringLiteral("OpenAI API");
+    if (id == QLatin1String(kAnthropicApiId))
+        return QStringLiteral("Anthropic API");
+    if (id == QLatin1String(kGeminiApiId))
+        return QStringLiteral("Gemini API");
     return QStringLiteral("Codex");
 }
 
 QString AgentProvider::binaryName(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
+    if (isHttpProvider(id))
+        return {};
     if (id == QLatin1String(kClaudeId))
         return QStringLiteral("claude");
     if (id == QLatin1String(kGeminiId))
@@ -242,12 +312,89 @@ QString AgentProvider::loginHint(const QString &providerId) {
         return AgentProviderRegistry::tr("Uses your local Gemini CLI login (gemini).");
     if (id == QLatin1String(kAntigravityId))
         return AgentProviderRegistry::tr("Uses your local Antigravity CLI login (agy).");
+    if (id == QLatin1String(kOpenAiApiId))
+        return AgentProviderRegistry::tr("Connect directly to OpenAI, OpenRouter, Ollama, LM Studio, or another OpenAI-compatible endpoint.");
+    if (id == QLatin1String(kAnthropicApiId))
+        return AgentProviderRegistry::tr("Connect directly to the Anthropic Messages API with an API key.");
+    if (id == QLatin1String(kGeminiApiId))
+        return AgentProviderRegistry::tr("Connect directly to the Gemini REST API with an API key.");
     return AgentProviderRegistry::tr("Uses your local Codex CLI login (codex).");
+}
+
+QString AgentProvider::defaultHttpEndpoint(const QString &providerId) {
+    const QString id = normalizeProviderId(providerId);
+    if (id == QLatin1String(kOpenAiApiId))
+        return QStringLiteral("https://api.openai.com/v1/chat/completions");
+    if (id == QLatin1String(kAnthropicApiId))
+        return QStringLiteral("https://api.anthropic.com/v1/messages");
+    if (id == QLatin1String(kGeminiApiId))
+        return QStringLiteral("https://generativelanguage.googleapis.com/v1beta");
+    return {};
+}
+
+QString AgentProvider::defaultHttpModel(const QString &providerId) {
+    const QString id = normalizeProviderId(providerId);
+    if (id == QLatin1String(kOpenAiApiId))
+        return QStringLiteral("gpt-4o-mini");
+    if (id == QLatin1String(kAnthropicApiId))
+        return QStringLiteral("claude-sonnet-4-6");
+    if (id == QLatin1String(kGeminiApiId))
+        return QStringLiteral("gemini-2.5-flash");
+    return {};
+}
+
+bool AgentProvider::isLoopbackHost(const QString &host) {
+    QString normalized = host.trimmed().toLower();
+    if (normalized.startsWith(QLatin1Char('[')) && normalized.endsWith(QLatin1Char(']')))
+        normalized = normalized.mid(1, normalized.size() - 2);
+    if (normalized.isEmpty())
+        return false;
+    if (normalized == QStringLiteral("localhost"))
+        return true;
+    QHostAddress addr;
+    return addr.setAddress(normalized) && addr.isLoopback();
+}
+
+bool AgentProvider::isValidHttpEndpoint(const QString &endpointUrl, QString *errorOut) {
+    const QString trimmed = endpointUrl.trimmed();
+    const QUrl url(trimmed, QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty()) {
+        if (errorOut)
+            *errorOut = AgentProviderRegistry::tr("Enter a valid endpoint URL starting with https:// (or http:// for localhost).");
+        return false;
+    }
+    if (!url.userInfo().isEmpty()) {
+        if (errorOut)
+            *errorOut = AgentProviderRegistry::tr("Endpoint URL must not include embedded credentials.");
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QStringLiteral("https"))
+        return true;
+    if (scheme == QStringLiteral("http")) {
+        if (isLoopbackHost(url.host()))
+            return true;
+        if (errorOut)
+            *errorOut = AgentProviderRegistry::tr("Plain http:// endpoints are only allowed for localhost or loopback addresses. Use https:// for remote hosts.");
+        return false;
+    }
+    if (errorOut)
+        *errorOut = AgentProviderRegistry::tr("Endpoint URL must use https:// (or http:// for localhost).");
+    return false;
+}
+
+bool AgentProvider::requiresApiKeyForEndpoint(const QString &providerId, const QString &endpointUrl) {
+    if (!isHttpProvider(providerId))
+        return false;
+    const QUrl url(endpointUrl.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty())
+        return true;
+    return !isLoopbackHost(url.host());
 }
 
 bool AgentProvider::supportsLiveWebSearch(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
-    return !id.isEmpty();
+    return !id.isEmpty() && !isHttpProvider(id);
 }
 
 bool AgentProvider::supportsModelDiscovery(const QString &providerId) {
@@ -292,7 +439,7 @@ QString AgentProvider::resolveExecutable(const QString &command) {
 
 bool AgentProvider::isInstalled(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
-    if (id.isEmpty())
+    if (id.isEmpty() || isHttpProvider(id))
         return false;
     return !resolveExecutable(binaryName(id)).isEmpty();
 }
@@ -333,6 +480,29 @@ QVariantList AgentProvider::curatedModelsForProvider(const QString &providerId) 
             makeModelEntry(QStringLiteral("claude-opus-5-5-medium"), QStringLiteral("Claude Opus 5.5 (Medium)")),
         };
     }
+    if (id == QLatin1String(kOpenAiApiId)) {
+        return {
+            makeModelEntry(QStringLiteral("gpt-4o-mini"), QStringLiteral("GPT-4o mini"), true),
+            makeModelEntry(QStringLiteral("gpt-4o"), QStringLiteral("GPT-4o")),
+            makeModelEntry(QStringLiteral("gpt-4.1"), QStringLiteral("GPT-4.1")),
+            makeModelEntry(QStringLiteral("o4-mini"), QStringLiteral("o4-mini")),
+            makeModelEntry(QStringLiteral("llama3.2"), QStringLiteral("Llama 3.2 (Ollama)")),
+        };
+    }
+    if (id == QLatin1String(kAnthropicApiId)) {
+        return {
+            makeModelEntry(QStringLiteral("claude-sonnet-4-6"), QStringLiteral("Claude Sonnet 4.6"), true),
+            makeModelEntry(QStringLiteral("claude-opus-4-6"), QStringLiteral("Claude Opus 4.6")),
+            makeModelEntry(QStringLiteral("claude-haiku-4-5"), QStringLiteral("Claude Haiku 4.5")),
+        };
+    }
+    if (id == QLatin1String(kGeminiApiId)) {
+        return {
+            makeModelEntry(QStringLiteral("gemini-2.5-flash"), QStringLiteral("Gemini 2.5 Flash"), true),
+            makeModelEntry(QStringLiteral("gemini-2.5-pro"), QStringLiteral("Gemini 2.5 Pro")),
+            makeModelEntry(QStringLiteral("gemini-2.5-flash-lite"), QStringLiteral("Gemini 2.5 Flash-Lite")),
+        };
+    }
     return {};
 }
 
@@ -369,13 +539,22 @@ QVariantMap AgentProvider::providerInfo(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
     if (id.isEmpty())
         return {};
+    const bool http = isHttpProvider(id);
+    const QString defaultEndpoint = defaultHttpEndpoint(id);
     return {
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), displayName(id)},
         {QStringLiteral("shortName"), shortName(id)},
         {QStringLiteral("binary"), binaryName(id)},
+        {QStringLiteral("isHttp"), http},
         {QStringLiteral("installed"), isInstalled(id)},
         {QStringLiteral("loginHint"), loginHint(id)},
+        {QStringLiteral("endpoint"), defaultEndpoint},
+        {QStringLiteral("defaultEndpoint"), defaultEndpoint},
+        {QStringLiteral("model"), defaultHttpModel(id)},
+        {QStringLiteral("defaultModel"), defaultHttpModel(id)},
+        {QStringLiteral("hasApiKey"), false},
+        {QStringLiteral("requiresApiKey"), http ? requiresApiKeyForEndpoint(id, defaultEndpoint) : false},
         {QStringLiteral("supportsLiveWebSearch"), supportsLiveWebSearch(id)},
         {QStringLiteral("supportsModelDiscovery"), supportsModelDiscovery(id)},
         {QStringLiteral("supportsEffort"), supportsEffort(id)},
@@ -727,6 +906,145 @@ AgentProvider::ParsedReply AgentProvider::parseStdoutReply(const QString &provid
     return parsed;
 }
 
+AgentProvider::ParsedReply AgentProvider::parseHttpReply(const QString &providerId, const QByteArray &body) {
+    ParsedReply parsed;
+    const QString id = normalizeProviderId(providerId);
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(body.trimmed(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        parsed.error = unreadableReplyMessage(id);
+        return parsed;
+    }
+    const QJsonObject root = doc.object();
+
+    if (id == QLatin1String(kOpenAiApiId)) {
+        if (root.value(QStringLiteral("error")).isObject()) {
+            const QString msg = root.value(QStringLiteral("error")).toObject()
+                .value(QStringLiteral("message")).toString().trimmed();
+            parsed.error = msg.isEmpty() ? failureErrorMessage(id) : msg.left(400);
+            return parsed;
+        }
+        const QJsonObject usage = root.value(QStringLiteral("usage")).toObject();
+        if (!usage.isEmpty()) {
+            const qint64 prompt = qMax<qint64>(0, usage.value(QStringLiteral("prompt_tokens")).toInteger(0));
+            const qint64 completion = qMax<qint64>(0, usage.value(QStringLiteral("completion_tokens")).toInteger(0));
+            const qint64 cached = qMax<qint64>(0, usage.value(QStringLiteral("prompt_tokens_details")).toObject()
+                .value(QStringLiteral("cached_tokens")).toInteger(0));
+            if (prompt > 0 || completion > 0 || cached > 0) {
+                parsed.usage = QJsonObject{
+                    {QStringLiteral("input_tokens"), prompt},
+                    {QStringLiteral("cached_input_tokens"), qMin(cached, prompt)},
+                    {QStringLiteral("output_tokens"), completion},
+                    {QStringLiteral("provider"), id},
+                };
+            }
+        }
+        const QJsonArray choices = root.value(QStringLiteral("choices")).toArray();
+        if (!choices.isEmpty()) {
+            const QJsonObject message = choices.first().toObject().value(QStringLiteral("message")).toObject();
+            QString text;
+            const QJsonValue contentVal = message.value(QStringLiteral("content"));
+            if (contentVal.isString()) {
+                text = contentVal.toString();
+            } else if (contentVal.isArray()) {
+                QStringList parts;
+                for (const QJsonValue &part : contentVal.toArray()) {
+                    const QString chunk = part.toObject().value(QStringLiteral("text")).toString();
+                    if (!chunk.isEmpty())
+                        parts.append(chunk);
+                }
+                text = parts.join(QLatin1Char('\n'));
+            }
+            parsed.reply = parseOrWrapHttpText(text);
+        }
+        parsed.ok = !parsed.reply.isEmpty();
+        if (!parsed.ok)
+            parsed.error = unreadableReplyMessage(id);
+        return parsed;
+    }
+
+    if (id == QLatin1String(kAnthropicApiId)) {
+        if (root.value(QStringLiteral("type")).toString() == QStringLiteral("error")
+                || root.value(QStringLiteral("error")).isObject()) {
+            const QString msg = root.value(QStringLiteral("error")).toObject()
+                .value(QStringLiteral("message")).toString().trimmed();
+            parsed.error = msg.isEmpty() ? failureErrorMessage(id) : msg.left(400);
+            return parsed;
+        }
+        const QJsonObject usage = root.value(QStringLiteral("usage")).toObject();
+        if (!usage.isEmpty()) {
+            const qint64 input = qMax<qint64>(0, usage.value(QStringLiteral("input_tokens")).toInteger(0));
+            const qint64 cached = qMax<qint64>(0, usage.value(QStringLiteral("cache_read_input_tokens")).toInteger(0));
+            const qint64 output = qMax<qint64>(0, usage.value(QStringLiteral("output_tokens")).toInteger(0));
+            if (input > 0 || cached > 0 || output > 0) {
+                parsed.usage = QJsonObject{
+                    {QStringLiteral("input_tokens"), input + cached},
+                    {QStringLiteral("cached_input_tokens"), cached},
+                    {QStringLiteral("output_tokens"), output},
+                    {QStringLiteral("provider"), id},
+                };
+            }
+        }
+        QStringList textBlocks;
+        for (const QJsonValue &blockVal : root.value(QStringLiteral("content")).toArray()) {
+            const QJsonObject block = blockVal.toObject();
+            if (block.value(QStringLiteral("type")).toString() == QStringLiteral("text")) {
+                const QString chunk = block.value(QStringLiteral("text")).toString();
+                if (!chunk.isEmpty())
+                    textBlocks.append(chunk);
+            }
+        }
+        parsed.reply = parseOrWrapHttpText(textBlocks.join(QLatin1Char('\n')));
+        parsed.ok = !parsed.reply.isEmpty();
+        if (!parsed.ok)
+            parsed.error = unreadableReplyMessage(id);
+        return parsed;
+    }
+
+    if (id == QLatin1String(kGeminiApiId)) {
+        if (root.value(QStringLiteral("error")).isObject()) {
+            const QString msg = root.value(QStringLiteral("error")).toObject()
+                .value(QStringLiteral("message")).toString().trimmed();
+            parsed.error = msg.isEmpty() ? failureErrorMessage(id) : msg.left(400);
+            return parsed;
+        }
+        const QJsonObject usage = root.value(QStringLiteral("usageMetadata")).toObject();
+        if (!usage.isEmpty()) {
+            const qint64 prompt = qMax<qint64>(0, usage.value(QStringLiteral("promptTokenCount")).toInteger(0));
+            const qint64 cached = qMax<qint64>(0, usage.value(QStringLiteral("cachedContentTokenCount")).toInteger(0));
+            const qint64 candidates = qMax<qint64>(0, usage.value(QStringLiteral("candidatesTokenCount")).toInteger(0));
+            if (prompt > 0 || cached > 0 || candidates > 0) {
+                parsed.usage = QJsonObject{
+                    {QStringLiteral("input_tokens"), prompt},
+                    {QStringLiteral("cached_input_tokens"), qMin(cached, prompt)},
+                    {QStringLiteral("output_tokens"), candidates},
+                    {QStringLiteral("provider"), id},
+                };
+            }
+        }
+        const QJsonArray candidates = root.value(QStringLiteral("candidates")).toArray();
+        if (!candidates.isEmpty()) {
+            const QJsonArray parts = candidates.first().toObject()
+                .value(QStringLiteral("content")).toObject()
+                .value(QStringLiteral("parts")).toArray();
+            QStringList textParts;
+            for (const QJsonValue &partVal : parts) {
+                const QString chunk = partVal.toObject().value(QStringLiteral("text")).toString();
+                if (!chunk.isEmpty())
+                    textParts.append(chunk);
+            }
+            parsed.reply = parseOrWrapHttpText(textParts.join(QLatin1Char('\n')));
+        }
+        parsed.ok = !parsed.reply.isEmpty();
+        if (!parsed.ok)
+            parsed.error = unreadableReplyMessage(id);
+        return parsed;
+    }
+
+    parsed.error = unreadableReplyMessage(id);
+    return parsed;
+}
+
 QString AgentProvider::startErrorMessage(const QString &providerId) {
     const QString id = normalizeProviderId(providerId);
     if (id == QLatin1String(kClaudeId))
@@ -735,6 +1053,8 @@ QString AgentProvider::startErrorMessage(const QString &providerId) {
         return AgentProviderRegistry::tr("Could not start Gemini CLI. Check that gemini is on PATH.");
     if (id == QLatin1String(kAntigravityId))
         return AgentProviderRegistry::tr("Could not start Antigravity CLI. Check that agy is on PATH.");
+    if (isHttpProvider(id))
+        return AgentProviderRegistry::tr("Could not connect to %1. Check your endpoint URL and API key.").arg(displayName(id));
     return AgentProviderRegistry::tr("Could not start Codex. Check that codex is on PATH.");
 }
 
@@ -746,6 +1066,8 @@ QString AgentProvider::failureErrorMessage(const QString &providerId) {
         return AgentProviderRegistry::tr("Gemini CLI could not finish. Check your connection and gemini login status.");
     if (id == QLatin1String(kAntigravityId))
         return AgentProviderRegistry::tr("Antigravity CLI could not finish. Check your connection and agy login status.");
+    if (isHttpProvider(id))
+        return AgentProviderRegistry::tr("%1 could not finish. Check your endpoint URL, model ID, and API key.").arg(displayName(id));
     return AgentProviderRegistry::tr("Codex could not finish. Check your connection and codex login status.");
 }
 
@@ -757,6 +1079,8 @@ QString AgentProvider::unreadableReplyMessage(const QString &providerId) {
         return AgentProviderRegistry::tr("Gemini CLI returned an unreadable reply.");
     if (id == QLatin1String(kAntigravityId))
         return AgentProviderRegistry::tr("Antigravity CLI returned an unreadable reply.");
+    if (isHttpProvider(id))
+        return AgentProviderRegistry::tr("%1 returned an unreadable reply.").arg(displayName(id));
     return AgentProviderRegistry::tr("Codex returned an unreadable reply.");
 }
 
@@ -764,16 +1088,20 @@ AgentProviderRegistry::AgentProviderRegistry(const QString &profileDirectory, bo
     : QObject(parent),
       m_privateMode(privateMode),
       m_activeProvider(AgentProvider::defaultProviderId()) {
-    if (!profileDirectory.trimmed().isEmpty())
+    if (!profileDirectory.trimmed().isEmpty()) {
         m_settingsPath = QDir(profileDirectory).filePath(QStringLiteral("providers.ini"));
+        m_secretsPath = QDir(profileDirectory).filePath(QStringLiteral("provider-secrets.ini"));
+    }
     loadFromDisk();
-    m_cachedProviders = AgentProvider::availableProviders();
+    loadSecretsFromDisk();
+    rebuildCachedProviders();
 }
 
 void AgentProviderRegistry::loadFromDisk() {
     m_activeProvider = AgentProvider::defaultProviderId();
     m_configured = false;
     m_setupDeferred = false;
+    m_httpConfigs.clear();
     if (m_settingsPath.isEmpty() || !QFileInfo::exists(m_settingsPath))
         return;
 
@@ -785,6 +1113,48 @@ void AgentProviderRegistry::loadFromDisk() {
     m_configured = settings.value(QStringLiteral("configured"), false).toBool();
     m_setupDeferred = !m_configured && settings.value(QStringLiteral("setupDeferred"), false).toBool();
     m_allowCodexSessionConfig = !m_privateMode && settings.value("allowCodexSessionConfig", false).toBool();
+
+    for (const QString &id : AgentProvider::httpProviderIds()) {
+        const QString prefix = QStringLiteral("http/") + id + QLatin1Char('/');
+        const QString endpoint = settings.value(prefix + QStringLiteral("endpoint")).toString().trimmed();
+        const QString model = settings.value(prefix + QStringLiteral("model")).toString().trimmed();
+        const bool isConf = settings.value(prefix + QStringLiteral("configured"), false).toBool();
+        if (!endpoint.isEmpty() || !model.isEmpty() || isConf) {
+            HttpProviderEntry entry;
+            if (!endpoint.isEmpty() && AgentProvider::isValidHttpEndpoint(endpoint))
+                entry.endpoint = endpoint;
+            const auto normModel = normalizeModelOptions({{QStringLiteral("model"), model}});
+            entry.model = normModel.value(QStringLiteral("model")).toString();
+            entry.configured = isConf;
+            m_httpConfigs.insert(id, entry);
+        }
+    }
+}
+
+void AgentProviderRegistry::loadSecretsFromDisk() {
+    m_httpApiKeys.clear();
+    if (m_secretsPath.isEmpty() || !QFileInfo::exists(m_secretsPath))
+        return;
+
+    QFile file(m_secretsPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QList<QByteArray> lines = file.readAll().split('\n');
+    for (const QByteArray &rawLine : lines) {
+        const QByteArray line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith('[') || line.startsWith('#') || line.startsWith(';'))
+            continue;
+        const qsizetype eq = line.indexOf('=');
+        if (eq <= 0)
+            continue;
+        const QString id = AgentProvider::normalizeProviderId(QString::fromUtf8(line.left(eq)));
+        if (!AgentProvider::isHttpProvider(id))
+            continue;
+        const QByteArray decoded = QByteArray::fromBase64(line.mid(eq + 1).trimmed());
+        const QString key = QString::fromUtf8(decoded).trimmed();
+        if (!key.isEmpty())
+            m_httpApiKeys.insert(id, key);
+    }
 }
 
 void AgentProviderRegistry::persist() const {
@@ -797,7 +1167,204 @@ void AgentProviderRegistry::persist() const {
     settings.setValue(QStringLiteral("configured"), m_configured);
     settings.setValue(QStringLiteral("setupDeferred"), m_setupDeferred);
     settings.setValue("allowCodexSessionConfig", m_allowCodexSessionConfig);
+    for (const QString &id : AgentProvider::httpProviderIds()) {
+        const QString prefix = QStringLiteral("http/") + id + QLatin1Char('/');
+        if (m_httpConfigs.contains(id)) {
+            const HttpProviderEntry &entry = m_httpConfigs.value(id);
+            if (!entry.endpoint.isEmpty())
+                settings.setValue(prefix + QStringLiteral("endpoint"), entry.endpoint);
+            else
+                settings.remove(prefix + QStringLiteral("endpoint"));
+            if (!entry.model.isEmpty())
+                settings.setValue(prefix + QStringLiteral("model"), entry.model);
+            else
+                settings.remove(prefix + QStringLiteral("model"));
+            settings.setValue(prefix + QStringLiteral("configured"), entry.configured);
+        } else {
+            settings.remove(prefix + QStringLiteral("endpoint"));
+            settings.remove(prefix + QStringLiteral("model"));
+            settings.remove(prefix + QStringLiteral("configured"));
+        }
+    }
     settings.sync();
+}
+
+void AgentProviderRegistry::persistSecrets() const {
+    if (m_privateMode || m_secretsPath.isEmpty())
+        return;
+    if (m_httpApiKeys.isEmpty()) {
+        QFile::remove(m_secretsPath);
+        return;
+    }
+    const QFileInfo info(m_secretsPath);
+    QDir().mkpath(info.absolutePath());
+    QFile file(m_secretsPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QByteArray out = "[keys]\n";
+    for (const QString &id : AgentProvider::httpProviderIds()) {
+        const QString key = m_httpApiKeys.value(id).trimmed();
+        if (!key.isEmpty())
+            out += id.toUtf8() + '=' + key.toUtf8().toBase64() + '\n';
+    }
+    file.write(out);
+    file.flush();
+    file.close();
+    QFile::setPermissions(m_secretsPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
+bool AgentProviderRegistry::isHttpProviderReady(const QString &providerId) const {
+    const QString id = AgentProvider::normalizeProviderId(providerId);
+    if (!AgentProvider::isHttpProvider(id))
+        return false;
+    const HttpProviderEntry entry = m_httpConfigs.value(id);
+    const QString endpoint = entry.endpoint.isEmpty() ? AgentProvider::defaultHttpEndpoint(id) : entry.endpoint;
+    if (!AgentProvider::isValidHttpEndpoint(endpoint))
+        return false;
+    const bool hasKey = !m_httpApiKeys.value(id).trimmed().isEmpty();
+    if (AgentProvider::requiresApiKeyForEndpoint(id, endpoint))
+        return hasKey;
+    return entry.configured || hasKey;
+}
+
+void AgentProviderRegistry::rebuildCachedProviders() {
+    QVariantList list;
+    for (const QString &id : AgentProvider::providerIds()) {
+        QVariantMap info = AgentProvider::providerInfo(id);
+        if (AgentProvider::isHttpProvider(id)) {
+            const HttpProviderEntry entry = m_httpConfigs.value(id);
+            const QString endpoint = entry.endpoint.isEmpty() ? AgentProvider::defaultHttpEndpoint(id) : entry.endpoint;
+            const QString model = entry.model.isEmpty() ? AgentProvider::defaultHttpModel(id) : entry.model;
+            const bool hasKey = !m_httpApiKeys.value(id).trimmed().isEmpty();
+            const bool requiresKey = AgentProvider::requiresApiKeyForEndpoint(id, endpoint);
+            const bool ready = isHttpProviderReady(id);
+            info[QStringLiteral("installed")] = ready;
+            info[QStringLiteral("endpoint")] = endpoint;
+            info[QStringLiteral("model")] = model;
+            info[QStringLiteral("hasApiKey")] = hasKey;
+            info[QStringLiteral("requiresApiKey")] = requiresKey;
+            info[QStringLiteral("curatedModels")] = modelsForProvider(id);
+        }
+        list.append(info);
+    }
+    m_cachedProviders = list;
+}
+
+AgentProviderRegistry::HttpCredentials AgentProviderRegistry::resolveHttpCredentials(
+        const QString &providerId, const QString &modelOverride) const {
+    HttpCredentials creds;
+    const QString id = AgentProvider::normalizeProviderId(providerId);
+    if (!AgentProvider::isHttpProvider(id)) {
+        creds.error = tr("The selected AI provider is not an HTTP API provider.");
+        return creds;
+    }
+    const HttpProviderEntry entry = m_httpConfigs.value(id);
+    const QString endpoint = entry.endpoint.isEmpty() ? AgentProvider::defaultHttpEndpoint(id) : entry.endpoint;
+    QString urlError;
+    if (!AgentProvider::isValidHttpEndpoint(endpoint, &urlError)) {
+        creds.error = urlError;
+        return creds;
+    }
+    const QString apiKey = m_httpApiKeys.value(id).trimmed();
+    if (AgentProvider::requiresApiKeyForEndpoint(id, endpoint) && apiKey.isEmpty()) {
+        creds.error = tr("%1 requires an API key for %2. Add one in AI provider settings.")
+            .arg(AgentProvider::displayName(id), endpoint);
+        return creds;
+    }
+    QString model = modelOverride.trimmed();
+    if (model.isEmpty())
+        model = entry.model.trimmed();
+    if (model.isEmpty())
+        model = AgentProvider::defaultHttpModel(id);
+
+    creds.endpoint = endpoint;
+    creds.model = model;
+    creds.apiKey = apiKey;
+    creds.valid = true;
+    return creds;
+}
+
+bool AgentProviderRegistry::configureHttpProvider(const QString &providerId, const QString &endpointUrl,
+                                                  const QString &modelId, const QString &apiKey,
+                                                  bool clearApiKey) {
+    const QString id = AgentProvider::normalizeProviderId(providerId);
+    if (!AgentProvider::isHttpProvider(id)) {
+        m_httpConfigError = tr("Unknown HTTP API provider.");
+        emit changed();
+        return false;
+    }
+
+    const QString effectiveEndpoint = endpointUrl.trimmed().isEmpty()
+        ? AgentProvider::defaultHttpEndpoint(id)
+        : endpointUrl.trimmed();
+    QString urlError;
+    if (!AgentProvider::isValidHttpEndpoint(effectiveEndpoint, &urlError)) {
+        m_httpConfigError = urlError;
+        emit changed();
+        return false;
+    }
+
+    const QString rawModel = modelId.trimmed();
+    QString validatedModel;
+    if (!rawModel.isEmpty()) {
+        const auto norm = normalizeModelOptions({{QStringLiteral("model"), rawModel}});
+        validatedModel = norm.value(QStringLiteral("model")).toString();
+        if (validatedModel.isEmpty()) {
+            m_httpConfigError = tr("Enter a valid model ID (letters, digits, '.', '_', ':', '/', or '-').");
+            emit changed();
+            return false;
+        }
+    }
+
+    HttpProviderEntry entry = m_httpConfigs.value(id);
+    entry.endpoint = effectiveEndpoint;
+    entry.model = validatedModel.isEmpty() ? AgentProvider::defaultHttpModel(id) : validatedModel;
+    entry.configured = true;
+    m_httpConfigs.insert(id, entry);
+
+    if (clearApiKey) {
+        m_httpApiKeys.remove(id);
+    } else if (!apiKey.trimmed().isEmpty()) {
+        m_httpApiKeys.insert(id, apiKey.trimmed());
+    }
+
+    m_httpConfigError.clear();
+    persist();
+    persistSecrets();
+    rebuildCachedProviders();
+    emit changed();
+    return true;
+}
+
+QVariantMap AgentProviderRegistry::httpProviderConfig(const QString &providerId) const {
+    const QString id = AgentProvider::normalizeProviderId(providerId);
+    if (!AgentProvider::isHttpProvider(id))
+        return {};
+    const HttpProviderEntry entry = m_httpConfigs.value(id);
+    const QString endpoint = entry.endpoint.isEmpty() ? AgentProvider::defaultHttpEndpoint(id) : entry.endpoint;
+    const QString model = entry.model.isEmpty() ? AgentProvider::defaultHttpModel(id) : entry.model;
+    const bool hasKey = !m_httpApiKeys.value(id).trimmed().isEmpty();
+    const bool requiresKey = AgentProvider::requiresApiKeyForEndpoint(id, endpoint);
+    return {
+        {QStringLiteral("endpoint"), endpoint},
+        {QStringLiteral("model"), model},
+        {QStringLiteral("hasApiKey"), hasKey},
+        {QStringLiteral("requiresApiKey"), requiresKey},
+        {QStringLiteral("configured"), isHttpProviderReady(id)},
+    };
+}
+
+bool AgentProviderRegistry::clearHttpApiKey(const QString &providerId) {
+    const QString id = AgentProvider::normalizeProviderId(providerId);
+    if (!AgentProvider::isHttpProvider(id))
+        return false;
+    m_httpApiKeys.remove(id);
+    m_httpConfigError.clear();
+    persistSecrets();
+    rebuildCachedProviders();
+    emit changed();
+    return true;
 }
 
 QVariantList AgentProviderRegistry::providers() const {
@@ -837,7 +1404,7 @@ bool AgentProviderRegistry::privateMode() const {
 }
 
 void AgentProviderRegistry::refreshAvailability() {
-    m_cachedProviders = AgentProvider::availableProviders();
+    rebuildCachedProviders();
     emit changed();
 }
 
@@ -866,12 +1433,24 @@ bool AgentProviderRegistry::deferSetup() {
 }
 
 bool AgentProviderRegistry::completeOnboarding(const QString &providerId) {
-    // Re-check the executable in case it disappeared while the picker was open.
-    if (providerId.trimmed().isEmpty() || !AgentProvider::isInstalled(providerId)) {
+    const QString id = AgentProvider::normalizeProviderId(providerId);
+    if (id.isEmpty()) {
         refreshAvailability();
         return false;
     }
-    return setActiveProvider(providerId);
+    if (AgentProvider::isHttpProvider(id)) {
+        if (!isHttpProviderReady(id)) {
+            refreshAvailability();
+            return false;
+        }
+        return setActiveProvider(id);
+    }
+    // Re-check the executable in case it disappeared while the picker was open.
+    if (!AgentProvider::isInstalled(id)) {
+        refreshAvailability();
+        return false;
+    }
+    return setActiveProvider(id);
 }
 
 QVariantMap AgentProviderRegistry::providerDetails(const QString &providerId) const {
@@ -885,7 +1464,29 @@ QVariantMap AgentProviderRegistry::providerDetails(const QString &providerId) co
 }
 
 QVariantList AgentProviderRegistry::modelsForProvider(const QString &providerId) const {
-    return AgentProvider::curatedModelsForProvider(providerId);
+    const QString id = AgentProvider::normalizeProviderId(providerId);
+    QVariantList models = AgentProvider::curatedModelsForProvider(id);
+    if (AgentProvider::isHttpProvider(id)) {
+        const QString customModel = m_httpConfigs.value(id).model.trimmed();
+        if (!customModel.isEmpty()) {
+            bool found = false;
+            for (const QVariant &entry : models) {
+                if (entry.toMap().value(QStringLiteral("id")).toString() == customModel) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                for (QVariant &entry : models) {
+                    QVariantMap map = entry.toMap();
+                    map[QStringLiteral("default")] = false;
+                    entry = map;
+                }
+                models.prepend(makeModelEntry(customModel, customModel, true));
+            }
+        }
+    }
+    return models;
 }
 
 QVariantList AgentProviderRegistry::effortsForProvider(const QString &providerId) const {
@@ -897,8 +1498,15 @@ void AgentProviderRegistry::reset() {
     m_activeProvider = AgentProvider::defaultProviderId();
     m_configured = false;
     m_setupDeferred = false;
-    if (!m_privateMode && !m_settingsPath.isEmpty())
-        QFile::remove(m_settingsPath);
-    m_cachedProviders = AgentProvider::availableProviders();
+    m_httpConfigError.clear();
+    m_httpConfigs.clear();
+    m_httpApiKeys.clear();
+    if (!m_privateMode) {
+        if (!m_settingsPath.isEmpty())
+            QFile::remove(m_settingsPath);
+        if (!m_secretsPath.isEmpty())
+            QFile::remove(m_secretsPath);
+    }
+    rebuildCachedProviders();
     emit changed();
 }

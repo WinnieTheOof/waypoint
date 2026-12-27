@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -20,6 +21,8 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStringList>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QVariantList>
@@ -290,7 +293,7 @@ private slots:
     }
     void persistentOperate_data() {
         QTest::addColumn<QString>("provider");
-        for (const auto &id : AgentProvider::providerIds())
+        for (const auto &id : AgentProvider::cliProviderIds())
             QTest::newRow(qPrintable(id)) << id;
     }
 
@@ -1013,7 +1016,7 @@ private slots:
 
     void liveOperateForm_data() {
         QTest::addColumn<QString>("provider");
-        for (const auto &id : AgentProvider::providerIds())
+        for (const auto &id : AgentProvider::cliProviderIds())
             QTest::newRow(qPrintable(id)) << id;
     }
 
@@ -1447,6 +1450,435 @@ private slots:
         QVERIFY(researchPrompt.contains(QStringLiteral("Live web search is enabled for planning")));
         QVERIFY(researchPrompt.contains(QStringLiteral("verify real, working HTTP(S) starting URLs")));
         QVERIFY(researchArgv.contains(QStringLiteral("WebSearch")));
+    }
+
+    void httpProviderEndpointValidationSecretsAndPrivateIsolation() {
+        // 1. Provider ID ordering keeps all 4 CLI providers first, then the 3 HTTP providers.
+        QCOMPARE(AgentProvider::cliProviderIds(), QStringList({
+            QStringLiteral("codex"), QStringLiteral("claude"),
+            QStringLiteral("gemini"), QStringLiteral("antigravity")
+        }));
+        QCOMPARE(AgentProvider::httpProviderIds(), QStringList({
+            QStringLiteral("openai-api"), QStringLiteral("anthropic-api"), QStringLiteral("gemini-api")
+        }));
+        QVERIFY(AgentProvider::isHttpProvider(QStringLiteral("openai-api")));
+        QVERIFY(AgentProvider::isHttpProvider(QStringLiteral("anthropic-api")));
+        QVERIFY(AgentProvider::isHttpProvider(QStringLiteral("gemini-api")));
+        QVERIFY(!AgentProvider::isHttpProvider(QStringLiteral("codex")));
+
+        // 2. Endpoint validation: allows https:// and loopback http:// only.
+        QVERIFY(AgentProvider::isValidHttpEndpoint(QStringLiteral("https://api.openai.com/v1/chat/completions")));
+        QVERIFY(AgentProvider::isValidHttpEndpoint(QStringLiteral("http://127.0.0.1:11434/v1/chat/completions")));
+        QVERIFY(AgentProvider::isValidHttpEndpoint(QStringLiteral("http://localhost:1234/v1/chat/completions")));
+        QVERIFY(AgentProvider::isValidHttpEndpoint(QStringLiteral("http://[::1]:8080/v1/chat/completions")));
+        QString err;
+        QVERIFY(!AgentProvider::isValidHttpEndpoint(QStringLiteral("http://example.com/v1/chat/completions"), &err));
+        QVERIFY(!err.isEmpty());
+        QVERIFY(!AgentProvider::isValidHttpEndpoint(QStringLiteral("file:///etc/passwd")));
+        QVERIFY(!AgentProvider::isValidHttpEndpoint(QStringLiteral("ftp://127.0.0.1/api")));
+        QVERIFY(!AgentProvider::isValidHttpEndpoint(QStringLiteral("https://user:secret@api.openai.com/v1/chat/completions")));
+
+        // 3. Registry configuration, 0600 secret storage, masking, reload, and reset.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString profileDir = dir.filePath(QStringLiteral("profile"));
+        QVERIFY(QDir().mkpath(profileDir));
+
+        const QString secretKey = QStringLiteral("sk-super-secret-value-42");
+        {
+            AgentProviderRegistry reg(profileDir, false);
+            // Remote HTTPS endpoint without key is not ready yet.
+            QVERIFY(reg.configureHttpProvider(
+                QStringLiteral("openai-api"),
+                QStringLiteral("https://api.openai.com/v1/chat/completions"),
+                QStringLiteral("gpt-4o-mini"),
+                QString(),
+                false));
+            QVariantMap cfg = reg.httpProviderConfig(QStringLiteral("openai-api"));
+            QCOMPARE(cfg.value(QStringLiteral("hasApiKey")).toBool(), false);
+            QCOMPARE(cfg.value(QStringLiteral("requiresApiKey")).toBool(), true);
+            QCOMPARE(cfg.value(QStringLiteral("configured")).toBool(), false);
+            QVERIFY(!reg.completeOnboarding(QStringLiteral("openai-api")));
+
+            // Invalid non-loopback HTTP URL rejected cleanly.
+            QVERIFY(!reg.configureHttpProvider(
+                QStringLiteral("openai-api"),
+                QStringLiteral("http://example.com/v1/chat/completions"),
+                QStringLiteral("gpt-4o-mini"),
+                secretKey,
+                false));
+            QVERIFY(!reg.httpConfigError().isEmpty());
+
+            // Configure with HTTPS + API key.
+            QVERIFY(reg.configureHttpProvider(
+                QStringLiteral("openai-api"),
+                QStringLiteral("https://api.openai.com/v1/chat/completions"),
+                QStringLiteral("gpt-4o"),
+                secretKey,
+                false));
+            QVERIFY(reg.httpConfigError().isEmpty());
+            cfg = reg.httpProviderConfig(QStringLiteral("openai-api"));
+            QCOMPARE(cfg.value(QStringLiteral("hasApiKey")).toBool(), true);
+            QCOMPARE(cfg.value(QStringLiteral("configured")).toBool(), true);
+            QVERIFY(!cfg.contains(QStringLiteral("apiKey")));
+
+            // Raw key must NEVER appear in providers(), providerDetails(), or providers.ini.
+            const QByteArray providersJson = QJsonDocument::fromVariant(reg.providers()).toJson(QJsonDocument::Compact);
+            QVERIFY(!providersJson.contains(secretKey.toUtf8()));
+            const QByteArray detailsJson = QJsonDocument::fromVariant(reg.providerDetails(QStringLiteral("openai-api"))).toJson(QJsonDocument::Compact);
+            QVERIFY(!detailsJson.contains(secretKey.toUtf8()));
+            QFile providersIni(profileDir + QStringLiteral("/providers.ini"));
+            QVERIFY(providersIni.open(QIODevice::ReadOnly));
+            QVERIFY(!providersIni.readAll().contains(secretKey.toUtf8()));
+            providersIni.close();
+
+            // provider-secrets.ini must exist with owner-only 0600 permissions.
+            const QString secretsPath = profileDir + QStringLiteral("/provider-secrets.ini");
+            QVERIFY(QFileInfo::exists(secretsPath));
+            const QFileDevice::Permissions perms = QFileInfo(secretsPath).permissions();
+            QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
+            QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
+            QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
+            QVERIFY(!perms.testFlag(QFileDevice::WriteGroup));
+            QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+            QVERIFY(!perms.testFlag(QFileDevice::WriteOther));
+
+            QVERIFY(reg.completeOnboarding(QStringLiteral("openai-api")));
+            QCOMPARE(reg.activeProvider(), QStringLiteral("openai-api"));
+        }
+
+        // Reload from disk verifies persistence.
+        {
+            AgentProviderRegistry reloaded(profileDir, false);
+            QCOMPARE(reloaded.activeProvider(), QStringLiteral("openai-api"));
+            QCOMPARE(reloaded.httpProviderConfig(QStringLiteral("openai-api")).value(QStringLiteral("hasApiKey")).toBool(), true);
+            QCOMPARE(reloaded.httpProviderConfig(QStringLiteral("openai-api")).value(QStringLiteral("model")).toString(), QStringLiteral("gpt-4o"));
+            const auto creds = reloaded.resolveHttpCredentials(QStringLiteral("openai-api"));
+            QVERIFY(creds.valid);
+            QCOMPARE(creds.apiKey, secretKey);
+
+            // Private mode keeps modifications in memory and never touches disk.
+            AgentProviderRegistry priv(profileDir, true);
+            QVERIFY(priv.configureHttpProvider(
+                QStringLiteral("anthropic-api"),
+                QStringLiteral("https://api.anthropic.com/v1/messages"),
+                QStringLiteral("claude-sonnet-4-6"),
+                QStringLiteral("sk-ant-private-ephemeral"),
+                false));
+            QCOMPARE(priv.httpProviderConfig(QStringLiteral("anthropic-api")).value(QStringLiteral("hasApiKey")).toBool(), true);
+            QVERIFY(priv.clearHttpApiKey(QStringLiteral("openai-api")));
+            QCOMPARE(priv.httpProviderConfig(QStringLiteral("openai-api")).value(QStringLiteral("hasApiKey")).toBool(), false);
+
+            // Disk state unchanged after private-mode edits.
+            AgentProviderRegistry verifyDisk(profileDir, false);
+            QCOMPARE(verifyDisk.httpProviderConfig(QStringLiteral("openai-api")).value(QStringLiteral("hasApiKey")).toBool(), true);
+            QCOMPARE(verifyDisk.httpProviderConfig(QStringLiteral("anthropic-api")).value(QStringLiteral("hasApiKey")).toBool(), false);
+
+            // Loopback Ollama endpoint works without an API key.
+            QVERIFY(verifyDisk.clearHttpApiKey(QStringLiteral("openai-api")));
+            QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/provider-secrets.ini")));
+            QVERIFY(verifyDisk.configureHttpProvider(
+                QStringLiteral("openai-api"),
+                QStringLiteral("http://127.0.0.1:11434/v1/chat/completions"),
+                QStringLiteral("llama3.2:latest"),
+                QString(),
+                true));
+            QCOMPARE(verifyDisk.httpProviderConfig(QStringLiteral("openai-api")).value(QStringLiteral("requiresApiKey")).toBool(), false);
+            QCOMPARE(verifyDisk.httpProviderConfig(QStringLiteral("openai-api")).value(QStringLiteral("configured")).toBool(), true);
+            QVERIFY(verifyDisk.completeOnboarding(QStringLiteral("openai-api")));
+
+            // Reset removes both providers.ini and provider-secrets.ini.
+            verifyDisk.reset();
+            QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/providers.ini")));
+            QVERIFY(!QFileInfo::exists(profileDir + QStringLiteral("/provider-secrets.ini")));
+        }
+    }
+
+    void httpProvidersEndToEndOpenAiAnthropicGeminiAndErrorHandling() {
+        struct CapturedRequest {
+            QString method;
+            QString path;
+            QMap<QString, QString> headers;
+            QByteArray body;
+        };
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const quint16 port = server.serverPort();
+
+        CapturedRequest lastReq;
+        int nextStatus = 200;
+        QByteArray nextResponseBody;
+        bool holdConnection = false;
+        int receivedCount = 0;
+
+        connect(&server, &QTcpServer::newConnection, this, [&]() {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [&, socket, buffer]() {
+                    buffer->append(socket->readAll());
+                    const qsizetype headerEnd = buffer->indexOf("\r\n\r\n");
+                    if (headerEnd < 0)
+                        return;
+                    const QByteArray headerPart = buffer->left(headerEnd);
+                    const QList<QByteArray> lines = headerPart.split('\n');
+                    if (lines.isEmpty())
+                        return;
+                    const QList<QByteArray> reqLine = lines.first().trimmed().split(' ');
+                    if (reqLine.size() < 2)
+                        return;
+                    QMap<QString, QString> headers;
+                    qsizetype contentLength = 0;
+                    for (qsizetype i = 1; i < lines.size(); ++i) {
+                        const QByteArray line = lines.at(i).trimmed();
+                        const qsizetype colon = line.indexOf(':');
+                        if (colon > 0) {
+                            const QString k = QString::fromLatin1(line.left(colon).trimmed().toLower());
+                            const QString v = QString::fromUtf8(line.mid(colon + 1).trimmed());
+                            headers.insert(k, v);
+                            if (k == QStringLiteral("content-length"))
+                                contentLength = v.toLongLong();
+                        }
+                    }
+                    const QByteArray bodyPart = buffer->mid(headerEnd + 4);
+                    if (bodyPart.size() < contentLength)
+                        return;
+
+                    lastReq.method = QString::fromLatin1(reqLine.at(0));
+                    lastReq.path = QString::fromUtf8(reqLine.at(1));
+                    lastReq.headers = headers;
+                    lastReq.body = bodyPart.left(contentLength);
+                    ++receivedCount;
+
+                    if (holdConnection)
+                        return;
+
+                    const QByteArray resp =
+                        "HTTP/1.1 " + QByteArray::number(nextStatus) + (nextStatus == 200 ? " OK\r\n" : " Error\r\n")
+                        + "Content-Type: application/json\r\n"
+                        + "Content-Length: " + QByteArray::number(nextResponseBody.size()) + "\r\n"
+                        + "Connection: close\r\n\r\n"
+                        + nextResponseBody;
+                    socket->write(resp);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        AgentProviderRegistry registry(dir.path(), false);
+        Backend backend;
+        backend.setProviderRegistry(&registry);
+
+        // 1. OpenAI-compatible (Ollama no-key style + structured JSON + usage + result_table)
+        {
+            QVERIFY(registry.configureHttpProvider(
+                QStringLiteral("openai-api"),
+                QStringLiteral("http://127.0.0.1:%1/v1/chat/completions").arg(port),
+                QStringLiteral("llama3.2:latest"),
+                QString(),
+                true));
+            const QJsonObject innerReply{
+                {"answer", "Ollama local answer"},
+                {"open_url", ""},
+                {"find_text", ""},
+                {"action", QJsonObject{{"kind", "done"}, {"target", 0}, {"value", ""}}},
+                {"result_table", QJsonObject{
+                    {"title", "Local Compare"},
+                    {"columns", QJsonArray{"Model", "RAM"}},
+                    {"rows", QJsonArray{QJsonObject{{"cells", QJsonArray{"Llama", "8GB"}}, {"url", ""}}}}
+                }}
+            };
+            nextStatus = 200;
+            nextResponseBody = QJsonDocument(QJsonObject{
+                {"choices", QJsonArray{QJsonObject{
+                    {"message", QJsonObject{{"role", "assistant"}, {"content", QString::fromUtf8(QJsonDocument(innerReply).toJson(QJsonDocument::Compact))}}}
+                }}},
+                {"usage", QJsonObject{
+                    {"prompt_tokens", 120},
+                    {"completion_tokens", 45},
+                    {"prompt_tokens_details", QJsonObject{{"cached_tokens", 20}}}
+                }}
+            }).toJson(QJsonDocument::Compact);
+
+            QSignalSpy done(&backend, &Backend::completed);
+            QSignalSpy usageSpy(&backend, &Backend::tokenUsage);
+            backend.askWithContext({
+                {"question", "Compare local models"},
+                {"provider", "openai-api"},
+                {"result_table", true}
+            });
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000);
+            QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+            QCOMPARE(backend.answer(), QStringLiteral("Ollama local answer"));
+            QCOMPARE(backend.resultTable().value(QStringLiteral("rows")).toList().size(), 1);
+            QVERIFY(!lastReq.headers.contains(QStringLiteral("authorization")));
+            const QJsonObject sentBody = QJsonDocument::fromJson(lastReq.body).object();
+            QCOMPARE(sentBody.value(QStringLiteral("model")).toString(), QStringLiteral("llama3.2:latest"));
+            QCOMPARE(sentBody.value(QStringLiteral("response_format")).toObject().value(QStringLiteral("type")).toString(), QStringLiteral("json_object"));
+            QCOMPARE(usageSpy.size(), 1);
+            const QVariantMap u = usageSpy.first().at(2).toMap();
+            QCOMPARE(u.value(QStringLiteral("provider")).toString(), QStringLiteral("openai-api"));
+            QCOMPARE(u.value(QStringLiteral("input_tokens")).toLongLong(), 120);
+            QCOMPARE(u.value(QStringLiteral("cached_input_tokens")).toLongLong(), 20);
+            QCOMPARE(u.value(QStringLiteral("output_tokens")).toLongLong(), 45);
+        }
+
+        // 2. OpenAI-compatible (Bearer key + plain text fallback)
+        {
+            const QString apiKey = QStringLiteral("sk-openai-bearer-test-999");
+            QVERIFY(registry.configureHttpProvider(
+                QStringLiteral("openai-api"),
+                QStringLiteral("http://127.0.0.1:%1/v1/chat/completions").arg(port),
+                QStringLiteral("gpt-4o-mini"),
+                apiKey,
+                false));
+            nextStatus = 200;
+            nextResponseBody = QJsonDocument(QJsonObject{
+                {"choices", QJsonArray{QJsonObject{
+                    {"message", QJsonObject{{"role", "assistant"}, {"content", "Plain text fallback answer"}}}
+                }}}
+            }).toJson(QJsonDocument::Compact);
+
+            QSignalSpy done(&backend, &Backend::completed);
+            backend.askWithContext({{"question", "Say hi"}, {"provider", "openai-api"}});
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000);
+            QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+            QCOMPARE(backend.answer(), QStringLiteral("Plain text fallback answer"));
+            QCOMPARE(lastReq.headers.value(QStringLiteral("authorization")), QStringLiteral("Bearer ") + apiKey);
+        }
+
+        // 3. Anthropic Messages API
+        {
+            const QString apiKey = QStringLiteral("sk-ant-test-key-123");
+            QVERIFY(registry.configureHttpProvider(
+                QStringLiteral("anthropic-api"),
+                QStringLiteral("http://127.0.0.1:%1/v1/messages").arg(port),
+                QStringLiteral("claude-sonnet-4-6"),
+                apiKey,
+                false));
+            const QJsonObject innerReply{
+                {"answer", "Anthropic HTTP answer"},
+                {"open_url", ""},
+                {"find_text", ""},
+                {"action", QJsonObject{{"kind", "done"}, {"target", 0}, {"value", ""}}}
+            };
+            nextStatus = 200;
+            nextResponseBody = QJsonDocument(QJsonObject{
+                {"content", QJsonArray{QJsonObject{
+                    {"type", "text"},
+                    {"text", QString::fromUtf8(QJsonDocument(innerReply).toJson(QJsonDocument::Compact))}
+                }}},
+                {"usage", QJsonObject{
+                    {"input_tokens", 80},
+                    {"cache_read_input_tokens", 25},
+                    {"output_tokens", 30}
+                }}
+            }).toJson(QJsonDocument::Compact);
+
+            QSignalSpy done(&backend, &Backend::completed);
+            QSignalSpy usageSpy(&backend, &Backend::tokenUsage);
+            backend.askWithContext({{"question", "Hello Anthropic"}, {"provider", "anthropic-api"}});
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000);
+            QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+            QCOMPARE(backend.answer(), QStringLiteral("Anthropic HTTP answer"));
+            QCOMPARE(lastReq.headers.value(QStringLiteral("x-api-key")), apiKey);
+            QCOMPARE(lastReq.headers.value(QStringLiteral("anthropic-version")), QStringLiteral("2023-06-01"));
+            const QJsonObject sentBody = QJsonDocument::fromJson(lastReq.body).object();
+            QCOMPARE(sentBody.value(QStringLiteral("model")).toString(), QStringLiteral("claude-sonnet-4-6"));
+            QCOMPARE(sentBody.value(QStringLiteral("max_tokens")).toInt(), 4096);
+            QCOMPARE(usageSpy.size(), 1);
+            const QVariantMap u = usageSpy.first().at(2).toMap();
+            QCOMPARE(u.value(QStringLiteral("provider")).toString(), QStringLiteral("anthropic-api"));
+            QCOMPARE(u.value(QStringLiteral("input_tokens")).toLongLong(), 105);
+            QCOMPARE(u.value(QStringLiteral("cached_input_tokens")).toLongLong(), 25);
+            QCOMPARE(u.value(QStringLiteral("output_tokens")).toLongLong(), 30);
+        }
+
+        // 4. Gemini REST API (key in x-goog-api-key header, NEVER query param)
+        {
+            const QString apiKey = QStringLiteral("AIzaTestGeminiSecret789");
+            QVERIFY(registry.configureHttpProvider(
+                QStringLiteral("gemini-api"),
+                QStringLiteral("http://127.0.0.1:%1/v1beta").arg(port),
+                QStringLiteral("gemini-2.5-flash"),
+                apiKey,
+                false));
+            const QJsonObject innerReply{
+                {"answer", "Gemini REST answer"},
+                {"open_url", ""},
+                {"find_text", ""},
+                {"action", QJsonObject{{"kind", "done"}, {"target", 0}, {"value", ""}}}
+            };
+            nextStatus = 200;
+            nextResponseBody = QJsonDocument(QJsonObject{
+                {"candidates", QJsonArray{QJsonObject{
+                    {"content", QJsonObject{
+                        {"parts", QJsonArray{QJsonObject{
+                            {"text", QString::fromUtf8(QJsonDocument(innerReply).toJson(QJsonDocument::Compact))}
+                        }}}
+                    }}
+                }}},
+                {"usageMetadata", QJsonObject{
+                    {"promptTokenCount", 150},
+                    {"candidatesTokenCount", 60},
+                    {"cachedContentTokenCount", 40}
+                }}
+            }).toJson(QJsonDocument::Compact);
+
+            QSignalSpy done(&backend, &Backend::completed);
+            QSignalSpy usageSpy(&backend, &Backend::tokenUsage);
+            backend.askWithContext({{"question", "Hello Gemini"}, {"provider", "gemini-api"}});
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000);
+            QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+            QCOMPARE(backend.answer(), QStringLiteral("Gemini REST answer"));
+            QCOMPARE(lastReq.path, QStringLiteral("/v1beta/models/gemini-2.5-flash:generateContent"));
+            QVERIFY(!lastReq.path.contains(QLatin1Char('?')));
+            QVERIFY(!lastReq.path.contains(apiKey));
+            QCOMPARE(lastReq.headers.value(QStringLiteral("x-goog-api-key")), apiKey);
+            QCOMPARE(usageSpy.size(), 1);
+            const QVariantMap u = usageSpy.first().at(2).toMap();
+            QCOMPARE(u.value(QStringLiteral("provider")).toString(), QStringLiteral("gemini-api"));
+            QCOMPARE(u.value(QStringLiteral("input_tokens")).toLongLong(), 150);
+            QCOMPARE(u.value(QStringLiteral("cached_input_tokens")).toLongLong(), 40);
+            QCOMPARE(u.value(QStringLiteral("output_tokens")).toLongLong(), 60);
+        }
+
+        // 5. HTTP error handling redacts API key so it never leaks into UI messages
+        {
+            const QString leakedSecret = QStringLiteral("sk-openai-bearer-test-999");
+            nextStatus = 401;
+            nextResponseBody = QJsonDocument(QJsonObject{
+                {"error", QJsonObject{{"message", QStringLiteral("Invalid API key: %1").arg(leakedSecret)}}}
+            }).toJson(QJsonDocument::Compact);
+
+            QSignalSpy done(&backend, &Backend::completed);
+            backend.askWithContext({{"question", "Should fail"}, {"provider", "openai-api"}});
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000);
+            QVERIFY(!backend.succeeded());
+            QVERIFY(backend.answer().contains(QStringLiteral("401")));
+            QVERIFY2(!backend.answer().contains(leakedSecret), qPrintable(backend.answer()));
+            QVERIFY(backend.answer().contains(QStringLiteral("[redacted]")));
+        }
+
+        // 6. Clean cancellation via stop()
+        {
+            holdConnection = true;
+            const int beforeCount = receivedCount;
+            QSignalSpy done(&backend, &Backend::completed);
+            backend.askWithContext({{"question", "Cancel me"}, {"provider", "openai-api"}});
+            QVERIFY(backend.busy());
+            QTRY_COMPARE_WITH_TIMEOUT(receivedCount, beforeCount + 1, 5000);
+            backend.stop();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000);
+            QVERIFY(!backend.busy());
+            QVERIFY(!backend.succeeded());
+            QCOMPARE(backend.answer(), QStringLiteral("Stopped."));
+            holdConnection = false;
+        }
     }
 };
 
