@@ -91,12 +91,19 @@ function pageAgentStep(action, snapshotId) {
             [label, element.name, element.autocomplete, element.id].join(" "));
     }
 
-    function describe(element) {
-        const label = labelFor(element);
+    function available(element) {
         const win = element.ownerDocument?.defaultView || window;
-        const visible = element.getClientRects().length && win.getComputedStyle(element).visibility === "visible"
-            && !element.matches(":disabled, [aria-disabled=true]") && !element.closest("[inert], [hidden]");
-        if (!visible || !label)
+        const style = win.getComputedStyle(element);
+        return style.display !== "none" && style.visibility === "visible"
+            && !element.matches(":disabled, [aria-disabled=true]") && !element.closest("[inert], [hidden]")
+            && element.getClientRects().length > 0;
+    }
+
+    function describe(element, inspected = false) {
+        if (!inspected && !available(element))
+            return null;
+        const label = labelFor(element);
+        if (!label)
             return null;
         const reviewRequired = needsReview(element, label);
 
@@ -282,10 +289,10 @@ function pageAgentStep(action, snapshotId) {
             const onScreen = rect.bottom > 0 && rect.top < innerHeight;
             return (onScreen ? 0 : 2) + (element.matches("a") ? 1 : 0);
         }
-        const ordered = candidates.map(element => ({ element, priority: priority(element) }))
+        const ordered = candidates.filter(available).map(element => ({ element, priority: priority(element) }))
             .sort((a, b) => a.priority - b.priority);
         for (const { element } of ordered) {
-            const control = describe(element);
+            const control = describe(element, true);
             if (!control)
                 continue;
             const id = controls.length + 1;

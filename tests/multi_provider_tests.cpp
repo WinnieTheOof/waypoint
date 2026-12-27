@@ -303,7 +303,16 @@ private slots:
         QVERIFY(dir.isValid());
         QFile script(QFINDTESTDATA("operate_provider.py"));
         QVERIFY(script.open(QFile::ReadOnly));
-        QVERIFY(writeExecutable(dir.filePath(AgentProvider::binaryName(provider)), script.readAll()));
+        auto fixture = script.readAll();
+        fixture.replace("    print(event[8:], flush=True)", R"(    print(event[8:], flush=True)
+    if 'thread' in obj.get('result', {}) or 'sessionId' in obj.get('result', {}):
+        (binary.parent / 'ready').touch())");
+        fixture.replace("    turn += 1", R"(    if state.get('expect_delta'):
+        assert state.get('text_unchanged') and 'text' not in state
+    elif state['page'] in ('first','after-done'):
+        assert len(state['text']) == 10000
+    turn += 1)");
+        QVERIFY(writeExecutable(dir.filePath(AgentProvider::binaryName(provider)), fixture));
         const auto oldPath = qgetenv("PATH");
         const auto oldHome = qgetenv("HOME");
         const auto restore = qScopeGuard([&] {
@@ -320,10 +329,17 @@ private slots:
                             {"model", "fixture-1"}, {"effort", "high"}, {"operate_tab", true},
                             {"operate_session", "run-1"}, {"usage_chat", "chat-a"}};
         const auto log = dir.filePath("events");
+        backend.prewarmOperateSession(request);
+        QTRY_COMPARE_WITH_TIMEOUT(readLogLines(log).size(), 1, 5000);
+        if (provider == "codex" || provider == "gemini")
+            QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir.filePath("ready")), 5000);
+        QVERIFY(!backend.busy());
+        QCOMPARE(done.count(), 0);
         const auto run = [&](const QString &page, int turn, const QString &action = "click") {
             done.clear();
             tokens.clear();
-            request["browser_state"] = QJsonObject{{"page", page}, {"action", action}};
+            request["browser_state"] = QJsonObject{{"page", page}, {"action", action},
+                {"text", QString(10000, turn == 3 ? 'b' : 'a')}, {"expect_delta", page == "first" && turn == 2}};
             backend.askWithContext(request);
             QVERIFY(backend.busy());
             QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
@@ -338,13 +354,15 @@ private slots:
             QCOMPARE(usage.value("provider").toString(), provider);
         };
         run("first", 1);
-        run("second", 2);
-        run("third", 3, "done");
+        run("first", 2);
+        run("first", 3, "done");
         const auto first = readLogLines(log);
         QCOMPARE(first.size(), 4); // One launch, three distinct prompts.
         for (const auto &event : first)
             QCOMPARE(event.value("pid"), first.first().value("pid"));
-        run("after-done", 1);
+        backend.prewarmOperateSession(request);
+        run("after-done", 1); // Attach immediately, before the event loop delivers started().
+        QCOMPARE(readLogLines(log).size(), 6);
         request["model"] = "fixture-2";
         run("new-model", 1);
         request["usage_chat"] = "chat-b";
@@ -441,9 +459,13 @@ private slots:
         QVERIFY(writeExecutable(dir.filePath("codex"), script));
         Backend backend;
         QSignalSpy done(&backend, &Backend::completed);
+        const QJsonObject legacy{{"question", "Find the filter"}, {"operate_tab", true},
+                                 {"operate_session", "legacy"}, {"provider", "codex"}};
+        backend.prewarmOperateSession(legacy);
+        QTRY_COMPARE_WITH_TIMEOUT(readLogLines(log).size(), 1, 5000);
+        QCOMPARE(done.count(), 0);
         for (int step = 1; step <= 2; ++step) {
-            backend.askWithContext({{"question", "Find the filter"}, {"operate_tab", true},
-                                    {"operate_session", "legacy"}, {"provider", "codex"}});
+            backend.askWithContext(legacy);
             QTRY_COMPARE_WITH_TIMEOUT(done.count(), step, 5000);
             QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
             QCOMPARE(backend.answer(), QString("Codex click"));
@@ -1845,6 +1867,71 @@ private slots:
             QCOMPARE(u.value(QStringLiteral("input_tokens")).toLongLong(), 150);
             QCOMPARE(u.value(QStringLiteral("cached_input_tokens")).toLongLong(), 40);
             QCOMPARE(u.value(QStringLiteral("output_tokens")).toLongLong(), 60);
+        }
+
+        // Reuse the loopback transport to inspect actual provider wire formats.
+        for (const auto &provider : AgentProvider::httpProviderIds()) {
+            const bool gemini = provider == "gemini-api";
+            const bool openai = provider == "openai-api";
+            const QString reply = R"({"answer":"Fill","action":{"kind":"type","target":1,"value":"A"}})";
+            QJsonObject envelope;
+            if (openai)
+                envelope["choices"] = QJsonArray{QJsonObject{{"message", QJsonObject{{"content", reply}}}}};
+            else if (gemini)
+                envelope["candidates"] = QJsonArray{QJsonObject{{"content", QJsonObject{
+                    {"parts", QJsonArray{QJsonObject{{"text", reply}}}}}}}};
+            else
+                envelope["content"] = QJsonArray{QJsonObject{{"type", "text"}, {"text", reply}}};
+            nextResponseBody = QJsonDocument(envelope).toJson();
+            QJsonObject request{{"provider", provider}, {"question", "Fill fields"},
+                {"operate_session", "form"}, {"operate_tab", true}};
+            QSignalSpy done(&backend, &Backend::completed);
+            qsizetype fullSize = 0, firstBodySize = 0;
+            QJsonValue firstSystem;
+            for (int i = 0; i < 6; ++i) {
+                if (i == 3)
+                    backend.endOperateSession();
+                request["private_mode"] = i >= 4;
+                const QString text(10000, i < 2 ? 'x' : 'y');
+                request["browser_state"] = QJsonObject{{"page", "https://example.test/"}, {"text", text},
+                    {"steps", QJsonArray{i}}};
+                backend.askWithContext(request);
+                QTRY_COMPARE_WITH_TIMEOUT(done.count(), i + 1, 5000);
+                QVERIFY2(backend.succeeded(), qPrintable(backend.answer()));
+                const auto body = QJsonDocument::fromJson(lastReq.body).object();
+                const auto system = gemini ? body.value("systemInstruction") : openai
+                    ? body.value("messages").toArray().first() : body.value("system");
+                if (!i)
+                    firstSystem = system;
+                else if (i < 4)
+                    QCOMPARE(system, firstSystem);
+                const auto messages = body.value(gemini ? "contents" : "messages").toArray();
+                QCOMPARE(messages.size(), (openai ? 2 : 1) + (i < 3 ? i * 2 : 0));
+                if (provider == "anthropic-api" && i < 4)
+                    QCOMPARE(body.value("system").toArray().first().toObject().value("cache_control")
+                        .toObject().value("type").toString(), QString("ephemeral"));
+                const auto latest = messages.last().toObject();
+                const auto prompt = (gemini ? latest.value("parts").toArray().first().toObject().value("text")
+                                            : latest.value("content")).toString().toUtf8();
+                const auto state = QJsonDocument::fromJson(prompt.mid(prompt.indexOf('\n') + 1))
+                    .object().value("browser_state").toObject();
+                QCOMPARE(state.value("steps").toArray(), QJsonArray{i});
+                if (i == 0) {
+                    fullSize = prompt.size();
+                    firstBodySize = lastReq.body.size();
+                }
+                if (i == 1) {
+                    QCOMPARE(messages.at(messages.size() - 2).toObject().value("role").toString(),
+                             gemini ? QString("model") : QString("assistant"));
+                    QVERIFY(state.value("text_unchanged").toBool());
+                    QVERIFY(!state.contains("text"));
+                    QVERIFY(fullSize - prompt.size() > 9900);
+                    qInfo() << provider << "full_bytes=" << fullSize << "delta_bytes=" << prompt.size()
+                            << "first_request_bytes=" << firstBodySize << "second_request_bytes=" << lastReq.body.size();
+                } else {
+                    QCOMPARE(state.value("text").toString(), text);
+                }
+            }
         }
 
         // 5. HTTP error handling redacts API key so it never leaks into UI messages

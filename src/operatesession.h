@@ -17,12 +17,17 @@ public:
     void submit(const AgentProvider::Invocation &invocation, const QString &directory,
                 const QByteArray &key, const QByteArray &schema, const QString &model, const QString &effort,
                 bool allowCodexConfig);
+    void prewarm(const AgentProvider::Invocation &invocation, const QString &directory,
+                 const QByteArray &key, const QByteArray &schema, const QString &model,
+                 const QString &effort, bool allowCodexConfig);
+    bool matches(const AgentProvider::Invocation &inv, const QByteArray &key) const;
+    bool hasHistory() const { return dispatched; }
     void close();
 
 signals:
     void result(const QJsonObject &reply, const QJsonObject &usage, const QString &error);
     void activity(const QJsonObject &event);
-    void unsupported();
+    void unsupported(const QByteArray &key, bool pending);
 
 private:
     QProcess *child = nullptr;
@@ -35,6 +40,7 @@ private:
     QJsonObject schema, usage;
     int requestId = 0;
     bool active = false;
+    bool ready = false;
     bool dispatched = false;
     void start();
     void sendPrompt();

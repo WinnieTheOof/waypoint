@@ -34,7 +34,7 @@ OperateSession::~OperateSession() {
 void OperateSession::close() {
     idle.stop();
     handshake.stop();
-    active = false;
+    ready = dispatched = active = false;
     incoming.clear();
     prompt.clear();
     answer.clear();
@@ -59,24 +59,32 @@ void OperateSession::close() {
 void OperateSession::submit(const AgentProvider::Invocation &inv, const QString &directory,
                             const QByteArray &key, const QByteArray &schemaBytes,
                             const QString &modelName, const QString &reasoning, bool allowCodexConfig) {
-    if (child && (identity != key || child->state() != QProcess::Running ||
-                  child->processEnvironment() != inv.environment))
-        close();
+    prewarm(inv, directory, key, schemaBytes, modelName, reasoning, allowCodexConfig);
     idle.stop();
     turnClock.start();
-    reused = child != nullptr;
+    reused = dispatched;
     active = true;
     dispatched = false;
     answer.clear();
     turnId.clear();
     usage = {};
-    incoming.clear();
     prompt = inv.stdinPayload;
-    if (child) {
+    if (ready)
         sendPrompt();
-        return;
-    }
+}
 
+bool OperateSession::matches(const AgentProvider::Invocation &inv, const QByteArray &key) const {
+    return child && identity == key && child->state() != QProcess::NotRunning
+        && child->program() == inv.program && child->processEnvironment() == inv.environment;
+}
+
+void OperateSession::prewarm(const AgentProvider::Invocation &inv, const QString &directory,
+                            const QByteArray &key, const QByteArray &schemaBytes,
+                            const QString &modelName, const QString &reasoning, bool allowCodexConfig) {
+    if (matches(inv, key))
+        return;
+    close();
+    idle.start();
     identity = key;
     provider = inv.providerId;
     model = modelName;
@@ -140,6 +148,9 @@ void OperateSession::sendRpc(const QString &method, const QJsonObject &params) {
 
 void OperateSession::sendPrompt() {
     handshake.stop();
+    ready = true;
+    if (!active)
+        return;
     dispatched = true;
     const auto payload = std::exchange(prompt, QByteArray{});
     if (provider == "antigravity") {
@@ -166,7 +177,7 @@ void OperateSession::read() {
     auto *current = child;
     const auto bytes = current->readAllStandardOutput();
     const auto turn = requestId;
-    if (!active)
+    if (!active && ready)
         return;
     qsizetype start = 0;
     while (start < bytes.size()) {
@@ -184,7 +195,7 @@ void OperateSession::read() {
         start = newline + 1;
         if (!event.isEmpty())
             handle(event);
-        if (current != child || !active || requestId != turn)
+        if (current != child || (!active && ready) || requestId != turn)
             return;
     }
 }
@@ -317,14 +328,13 @@ void OperateSession::finish(const QJsonObject &reply, const QString &error) {
 void OperateSession::fail() {
     const bool pending = active;
     const bool beforePrompt = !dispatched;
+    const auto key = identity;
     close();
-    if (!pending)
-        return;
     // A failed handshake is safe to retry. Once a prompt was sent, never replay it.
     if (beforePrompt) {
         if (qEnvironmentVariableIntValue("WAYPOINT_SESSION_TIMING") == 1)
             qInfo("Waypoint Operate provider=%s session=fallback", qPrintable(provider));
-        emit unsupported();
-    } else
+        emit unsupported(key, pending);
+    } else if (pending)
         emit result({}, {}, AgentProvider::failureErrorMessage(provider));
 }
