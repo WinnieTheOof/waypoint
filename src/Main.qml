@@ -256,6 +256,13 @@ ApplicationWindow {
         libraryVisible = true
     }
 
+    function openHelp() {
+        libraryMode = "help"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("help")
+        libraryVisible = true
+    }
+
     function openSettings(section = "") {
         libraryMode = "settings"
         selectedReport = null
@@ -1269,6 +1276,10 @@ ApplicationWindow {
             openSettings("")
             return
         }
+        if (address === "waypoint://help") {
+            openHelp()
+            return
+        }
         if (address === "waypoint://settings/import") {
             openSettings("import")
             return
@@ -1857,11 +1868,30 @@ ApplicationWindow {
                     }
                     selectByMouse: true
                     Accessible.name: qsTr("Search or enter an address")
-                    placeholderText: activeFocus ? "" : Accessible.name
+                    placeholderText: ""
                     topPadding: 8
                     bottomPadding: 8
                     verticalAlignment: TextInput.AlignVCenter
                     text: win.page ? String(win.page.url) : ""
+                    Label {
+                        anchors.fill: parent
+                        anchors.leftMargin: addressField.leftPadding
+                        anchors.rightMargin: addressField.rightPadding
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: addressField.Accessible.name
+                        font: addressField.font
+                        color: Qt.alpha(theme.foreground, 0.52)
+                        visible: addressField.text.length === 0
+                    }
+                    Component.onCompleted: {
+                        if (!activeFocus)
+                            cursorPosition = 0
+                    }
+                    onTextChanged: {
+                        if (!activeFocus)
+                            cursorPosition = 0
+                    }
                     onAccepted: win.navigate(text)
                     Connections {
                         target: win
@@ -2072,7 +2102,8 @@ ApplicationWindow {
                                 { label: qsTr("MCP"), key: "mcp" },
                                 { label: qsTr("Extensions"), key: "extensions" },
                                 { label: qsTr("Settings"), key: "settings" },
-                                { label: qsTr("Privacy"), key: "privacy" }
+                                { label: qsTr("Privacy"), key: "privacy" },
+                                { label: qsTr("Help"), key: "help" }
                             ].filter(entry => !win.privateWindow || entry.key !== "workflows").concat(win.privateWindow ? [] : [
                                 { label: qsTr("Chats"), key: "chats" },
                                 { label: qsTr("Site permissions"), key: "permissions" },
@@ -2238,6 +2269,80 @@ ApplicationWindow {
                         privateWindow: win.privateWindow
                         shell: win
                     }
+                    ScrollView {
+                        id: helpPane
+                        objectName: "helpPane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: win.libraryMode === "help"
+                        contentWidth: availableWidth
+                        clip: true
+                        ColumnLayout {
+                            width: helpPane.availableWidth
+                            spacing: 16
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Waypoint Quick Start & Shortcuts")
+                                font.pixelSize: 18
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.WordWrap
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Everything below works offline inside Waypoint.")
+                                color: Qt.alpha(theme.foreground, 0.72)
+                                wrapMode: Text.WordWrap
+                            }
+                            GroupBox {
+                                Layout.fillWidth: true
+                                title: qsTr("Quick start")
+                                ColumnLayout {
+                                    width: parent.width
+                                    spacing: 8
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: qsTr("Use the address bar to enter a URL, search the web, or open built-in pages such as waypoint://settings, waypoint://downloads, and waypoint://help.")
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: qsTr("Use the sidebar to switch between tabs, recent chats, routines, skills, and meetings, or click ⋯ at the bottom of the sidebar to show or hide shortcuts.")
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: qsTr("Private windows keep browsing history, bookmarks, saved reports, and task history isolated from your regular profile.")
+                                    }
+                                }
+                            }
+                            GroupBox {
+                                Layout.fillWidth: true
+                                title: qsTr("Keyboard shortcuts")
+                                ColumnLayout {
+                                    width: parent.width
+                                    spacing: 6
+                                    Repeater {
+                                        model: typeof browserSettings !== "undefined" && browserSettings ? browserSettings.shortcutEntries() : []
+                                        delegate: RowLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.label || modelData.id
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: modelData.sequence || ""
+                                                font.family: "monospace"
+                                                color: Qt.alpha(theme.foreground, 0.78)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Label {
                         Layout.fillWidth: true
                         visible: !win.privateWindow && win.libraryMode === "permissions" && workspace.sitePermissions.length === 0
@@ -2275,7 +2380,7 @@ ApplicationWindow {
                         id: libraryFilter
                         objectName: "libraryFilter"
                         visible: !win.selectedReport &&
-                            !["routines", "meetings", "chats", "downloads", "permissions", "workflows", "memory", "usage", "settings", "privacy"].includes(win.libraryMode)
+                            !["routines", "meetings", "chats", "downloads", "permissions", "workflows", "memory", "usage", "settings", "privacy", "help"].includes(win.libraryMode)
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter library")
                     }

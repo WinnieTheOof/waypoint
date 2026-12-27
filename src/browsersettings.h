@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -20,6 +21,7 @@ class BrowserSettings : public QObject {
     Q_PROPERTY(QString profileAccentColor READ profileAccentColor WRITE setProfileAccentColor NOTIFY changed)
     Q_PROPERTY(QVariantMap shortcuts READ shortcuts NOTIFY changed)
     Q_PROPERTY(QString shortcutError READ shortcutError NOTIFY changed)
+    Q_PROPERTY(QStringList hiddenSidebarItems READ hiddenSidebarItems WRITE setHiddenSidebarItems NOTIFY changed)
     Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
 
 public:
@@ -55,6 +57,11 @@ public:
     Q_INVOKABLE void resetShortcuts();
     Q_INVOKABLE QString shortcutError() const;
 
+    QStringList hiddenSidebarItems() const;
+    Q_INVOKABLE void setHiddenSidebarItems(const QStringList &items);
+    Q_INVOKABLE bool isSidebarItemHidden(const QString &itemId) const;
+    Q_INVOKABLE void setSidebarItemHidden(const QString &itemId, bool hidden);
+
     Q_INVOKABLE QVariantList searchSettings(const QString &query) const;
     Q_INVOKABLE QVariantMap defaultBrowserStatus() const;
     Q_INVOKABLE QVariantMap setAsDefaultBrowser() const;
@@ -73,6 +80,7 @@ private:
     static bool isValidStartupBehavior(const QString &behavior);
     static bool isValidHomepage(const QString &url, QString *normalized = nullptr);
     static QString normalizeShortcut(const QString &sequence);
+    static QStringList normalizeHiddenSidebarItems(const QStringList &items);
 
     QString m_settingsPath;
     bool m_privateMode = false;
@@ -86,4 +94,5 @@ private:
     QString m_profileAccentColor;
     QHash<QString, QString> m_shortcuts;
     QString m_shortcutError;
+    QStringList m_hiddenSidebarItems;
 };
