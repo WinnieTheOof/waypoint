@@ -56,8 +56,8 @@ void addUsage(QVariantMap &total, const QVariantMap &usage) {
 Workspace::Workspace(const QString &settingsPath, QObject *parent)
     : QObject(parent), settings(settingsPath.isEmpty() ? statePath() : settingsPath, QSettings::IniFormat) {}
 
-QVariantList Workspace::bookmarks() const { return settings.value("bookmarks").toList(); }
-QVariantList Workspace::history() const { return settings.value("history").toList(); }
+QVariantList Workspace::bookmarks() const { return m_privateMode ? QVariantList{} : settings.value("bookmarks").toList(); }
+QVariantList Workspace::history() const { return m_privateMode ? QVariantList{} : settings.value("history").toList(); }
 QVariantList Workspace::workflows() const {
     auto skills = settings.value("workflows").toList();
     for (auto &value : skills) {
@@ -117,9 +117,9 @@ bool Workspace::saveMemory(const QString &companion, const QString &text) {
     emit memoryChanged();
     return true;
 }
-QVariantList Workspace::runs() const { return settings.value("runs").toList(); }
-QVariantList Workspace::savedDelegations() const { return settings.value("savedDelegations").toList(); }
-QVariantList Workspace::reports() const { return settings.value("reports").toList(); }
+QVariantList Workspace::runs() const { return m_privateMode ? QVariantList{} : settings.value("runs").toList(); }
+QVariantList Workspace::savedDelegations() const { return m_privateMode ? QVariantList{} : settings.value("savedDelegations").toList(); }
+QVariantList Workspace::reports() const { return m_privateMode ? QVariantList{} : settings.value("reports").toList(); }
 QStringList Workspace::session() const {
     return m_privateMode ? QStringList{} : settings.value("session").toStringList();
 }
@@ -395,7 +395,11 @@ void Workspace::setBrowserSettings(BrowserSettings *browserSettings) {
 }
 
 void Workspace::setPrivateMode(bool enabled) {
+    if (m_privateMode == enabled)
+        return;
     m_privateMode = enabled;
+    emit changed();
+    emit savedDelegationsChanged();
 }
 
 QVariantMap Workspace::folderExcerpt(const QUrl &folderUrl) const {
@@ -718,7 +722,7 @@ bool Workspace::isBookmarked(const QUrl &url) const {
 }
 
 void Workspace::toggleBookmark(const QUrl &url, const QString &title) {
-    if (!isWebUrl(url))
+    if (m_privateMode || !isWebUrl(url))
         return;
     if (!isBookmarked(url)) {
         remember("bookmarks", pageEntry(url, title), 200);
@@ -881,6 +885,8 @@ QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
     }
 
     const auto planId = QUuid::fromString(id).isNull() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : id;
+    if (m_privateMode)
+        return {};
     auto history = savedDelegations();
     history.removeIf([&](const QVariant &entry) { return entry.toMap().value("planId").toString() == planId; });
     history.prepend(QVariantMap{{"planId", planId}, {"chatId", chatId}, {"goal", goal},
@@ -903,7 +909,7 @@ QString Workspace::saveDelegation(const QString &id, const QVariantMap &plan) {
 }
 
 void Workspace::forgetDelegations(const QString &id, bool byChat) {
-    if (id.isEmpty())
+    if (m_privateMode || id.isEmpty())
         return;
     auto history = savedDelegations();
     const auto key = byChat ? "chatId" : "planId";
@@ -957,7 +963,7 @@ void Workspace::saveMeetingReport(const QString &meetingId, const QString &title
 }
 
 void Workspace::removeMeetingReport(const QString &meetingId) {
-    if (meetingId.isEmpty())
+    if (m_privateMode || meetingId.isEmpty())
         return;
     auto entries = reports();
     const auto oldSize = entries.size();
@@ -1195,6 +1201,8 @@ QVariantMap Workspace::tokenUsage(int days, const QString &chatId) const {
 }
 
 void Workspace::remember(const QString &key, const QVariantMap &entry, int maximum) {
+    if (m_privateMode)
+        return;
     auto entries = settings.value(key).toList();
     const auto url = entry.value("url");
     if (url.isValid())

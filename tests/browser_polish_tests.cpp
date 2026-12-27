@@ -1406,6 +1406,75 @@ private slots:
             QVERIFY2(steps.first().contains(QStringLiteral("Blocked by browser permissions")), qPrintable(steps.first()));
         }
     }
+
+    void privateWorkspaceIsolatesLibraryData() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("workspace.ini"));
+
+        {
+            Workspace regular(path);
+            const QUrl page(QStringLiteral("https://example.com/article"));
+            regular.visit(page, QStringLiteral("Example Article"));
+            regular.toggleBookmark(page, QStringLiteral("Example Bookmark"));
+            regular.saveReport(QStringLiteral("Saved Report"), QStringLiteral("Report body"));
+            regular.recordRun(QStringLiteral("Saved Run"), QStringLiteral("delegate"),
+                              QStringLiteral("finished"), QStringLiteral("Run result"));
+            QCOMPARE(regular.history().size(), 1);
+            QCOMPARE(regular.bookmarks().size(), 1);
+            QCOMPARE(regular.reports().size(), 1);
+            QCOMPARE(regular.runs().size(), 1);
+        }
+
+        Workspace privateWs(path);
+        privateWs.setPrivateMode(true);
+        QVERIFY(privateWs.history().isEmpty());
+        QVERIFY(privateWs.reports().isEmpty());
+        QVERIFY(privateWs.runs().isEmpty());
+        QVERIFY(privateWs.bookmarks().isEmpty());
+        QVERIFY(privateWs.savedDelegations().isEmpty());
+        QVERIFY(!privateWs.isBookmarked(QUrl(QStringLiteral("https://example.com/article"))));
+
+        // Private mutations must not leak into workspace.ini.
+        const QUrl privatePage(QStringLiteral("https://private.example.org/secret"));
+        privateWs.visit(privatePage, QStringLiteral("Private Page"));
+        privateWs.toggleBookmark(privatePage, QStringLiteral("Private Bookmark"));
+        privateWs.saveReport(QStringLiteral("Private Report"), QStringLiteral("Secret"));
+        privateWs.recordRun(QStringLiteral("Private Run"), QStringLiteral("delegate"),
+                            QStringLiteral("finished"), QStringLiteral("Secret run"));
+        QVERIFY(privateWs.history().isEmpty());
+        QVERIFY(privateWs.reports().isEmpty());
+        QVERIFY(privateWs.runs().isEmpty());
+        QVERIFY(privateWs.bookmarks().isEmpty());
+
+        Workspace verifyRegular(path);
+        QCOMPARE(verifyRegular.history().size(), 1);
+        QCOMPARE(verifyRegular.bookmarks().size(), 1);
+        QCOMPARE(verifyRegular.reports().size(), 1);
+        QCOMPARE(verifyRegular.runs().size(), 1);
+    }
+
+    void sidebarCustomizationPersistsAndResets() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        {
+            BrowserSettings settings(dir.path(), false);
+            QVERIFY(settings.hiddenSidebarItems().isEmpty());
+            settings.setSidebarItemHidden(QStringLiteral("meetings"), true);
+            settings.setSidebarItemHidden(QStringLiteral("skills"), true);
+            settings.setSidebarItemHidden(QStringLiteral("unknown"), true);
+            QVERIFY(settings.isSidebarItemHidden(QStringLiteral("meetings")));
+            QVERIFY(settings.isSidebarItemHidden(QStringLiteral("skills")));
+            QVERIFY(!settings.isSidebarItemHidden(QStringLiteral("chats")));
+            QCOMPARE(settings.hiddenSidebarItems(), QStringList({QStringLiteral("meetings"), QStringLiteral("skills")}));
+        }
+
+        BrowserSettings reloaded(dir.path(), false);
+        QCOMPARE(reloaded.hiddenSidebarItems(), QStringList({QStringLiteral("meetings"), QStringLiteral("skills")}));
+        reloaded.reset();
+        QVERIFY(reloaded.hiddenSidebarItems().isEmpty());
+    }
 };
 
 QTEST_MAIN(BrowserPolishTests)

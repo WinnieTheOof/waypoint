@@ -206,6 +206,9 @@ void BrowserSettings::loadFromDisk() {
     }
     if (!hasConflict)
         m_shortcuts = loadedShortcuts;
+
+    m_hiddenSidebarItems = normalizeHiddenSidebarItems(
+        settings.value(QStringLiteral("appearance/hiddenSidebarItems")).toStringList());
 }
 
 void BrowserSettings::persist() const {
@@ -221,6 +224,7 @@ void BrowserSettings::persist() const {
     settings.setValue(QStringLiteral("startup/homepage"), m_homepage);
     settings.setValue(QStringLiteral("tabs/idleSuspendMinutes"), m_idleTabSuspendMinutes);
     settings.setValue(QStringLiteral("appearance/profileAccentColor"), m_profileAccentColor);
+    settings.setValue(QStringLiteral("appearance/hiddenSidebarItems"), m_hiddenSidebarItems);
 
     settings.beginGroup(QStringLiteral("shortcuts"));
     settings.remove(QString());
@@ -537,7 +541,55 @@ void BrowserSettings::reset() {
         m_shortcuts[action] = defaultShortcutFor(action);
     }
     m_shortcutError.clear();
+    m_hiddenSidebarItems.clear();
     emit changed();
+}
+
+QStringList BrowserSettings::normalizeHiddenSidebarItems(const QStringList &items) {
+    static const QStringList kAllowed = {
+        QStringLiteral("routines"),
+        QStringLiteral("skills"),
+        QStringLiteral("meetings"),
+        QStringLiteral("chats"),
+    };
+    QStringList normalized;
+    for (const QString &raw : items) {
+        const QString id = raw.trimmed().toLower();
+        if (kAllowed.contains(id) && !normalized.contains(id))
+            normalized.append(id);
+    }
+    return normalized;
+}
+
+QStringList BrowserSettings::hiddenSidebarItems() const {
+    return m_hiddenSidebarItems;
+}
+
+void BrowserSettings::setHiddenSidebarItems(const QStringList &items) {
+    const QStringList normalized = normalizeHiddenSidebarItems(items);
+    if (normalized == m_hiddenSidebarItems)
+        return;
+    m_hiddenSidebarItems = normalized;
+    persist();
+    emit changed();
+}
+
+bool BrowserSettings::isSidebarItemHidden(const QString &itemId) const {
+    return m_hiddenSidebarItems.contains(itemId.trimmed().toLower());
+}
+
+void BrowserSettings::setSidebarItemHidden(const QString &itemId, bool hidden) {
+    const QString id = itemId.trimmed().toLower();
+    if (normalizeHiddenSidebarItems({id}).isEmpty())
+        return;
+    QStringList updated = m_hiddenSidebarItems;
+    if (hidden) {
+        if (!updated.contains(id))
+            updated.append(id);
+    } else {
+        updated.removeAll(id);
+    }
+    setHiddenSidebarItems(updated);
 }
 
 QString BrowserSettings::shortcutError() const {
