@@ -11,14 +11,16 @@ Dialog {
     property string selectedProvider: "codex"
 
     readonly property bool canDefer: Boolean(registry && registry.needsOnboarding && !privateWindow)
-    readonly property bool selectedInstalled: Boolean(registry && registry.providers.some(
-        entry => entry.id === selectedProvider && entry.installed))
+    readonly property var selectedEntry: registry
+        ? (registry.providers.find(entry => entry.id === selectedProvider) || null) : null
+    readonly property bool selectedInstalled: Boolean(selectedEntry && selectedEntry.installed)
+    readonly property bool selectedIsHttp: Boolean(selectedEntry && selectedEntry.isHttp)
     signal providerSelected(string providerId, bool initialSetup)
     signal setupSkipped()
 
     anchors.centerIn: parent
-    width: Math.min(540, Math.max(320, (shell ? shell.width : (parent ? parent.width : 560)) - 30))
-    height: Math.min(700, (shell ? shell.height : (parent ? parent.height : 640)) - 30)
+    width: Math.min(560, Math.max(320, (shell ? shell.width : (parent ? parent.width : 580)) - 30))
+    height: Math.min(720, (shell ? shell.height : (parent ? parent.height : 660)) - 30)
     title: canDefer ? qsTr("Welcome to Waypoint") : qsTr("Choose your AI provider")
     modal: true
     onRejected: {
@@ -31,7 +33,7 @@ Dialog {
             return
         registry.refreshAvailability()
         const list = registry.providers
-        const current = list.find(entry => entry.id === preferred && entry.installed)
+        const current = list.find(entry => entry.id === preferred && (entry.installed || entry.isHttp))
         selectedProvider = current?.id || list.find(entry => entry.installed)?.id || ""
     }
 
@@ -41,6 +43,12 @@ Dialog {
     }
 
     function capabilitySummary(entry) {
+        if (entry.isHttp) {
+            const httpParts = [qsTr("Direct HTTP API"), qsTr("Custom endpoint & model")]
+            if (entry.hasApiKey)
+                httpParts.push(qsTr("API key saved"))
+            return httpParts.join(" · ")
+        }
         const parts = []
         if (entry.supportsLiveWebSearch)
             parts.push(qsTr("Live web search"))
@@ -101,7 +109,7 @@ Dialog {
                         }
 
                         TapHandler {
-                            enabled: card.modelData.installed
+                            enabled: card.modelData.installed || card.modelData.isHttp
                             onTapped: dialog.selectedProvider = card.modelData.id
                         }
 
@@ -116,13 +124,15 @@ Dialog {
                                     text: card.modelData.name
                                     topPadding: 0
                                     bottomPadding: 0
-                                    enabled: card.modelData.installed
+                                    enabled: card.modelData.installed || card.modelData.isHttp
                                     checked: dialog.selectedProvider === card.modelData.id
                                     onClicked: dialog.selectedProvider = card.modelData.id
                                 }
                                 Item { Layout.fillWidth: true }
                                 Label {
-                                    text: card.modelData.installed ? qsTr("Installed") : qsTr("Not found on PATH")
+                                    text: card.modelData.isHttp
+                                        ? (card.modelData.installed ? qsTr("Configured") : qsTr("API setup needed"))
+                                        : (card.modelData.installed ? qsTr("Installed") : qsTr("Not found on PATH"))
                                     color: card.modelData.installed
                                         ? (typeof theme !== "undefined" ? theme.accent : palette.highlight)
                                         : Qt.alpha(typeof theme !== "undefined" ? theme.foreground : palette.text, 0.65)
@@ -147,6 +157,104 @@ Dialog {
                                 wrapMode: Text.Wrap
                                 opacity: 0.7
                                 font.pixelSize: 12
+                            }
+
+                            ColumnLayout {
+                                visible: Boolean(card.modelData.isHttp && dialog.selectedProvider === card.modelData.id)
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 28
+                                Layout.topMargin: 6
+                                spacing: 6
+
+                                Label {
+                                    text: qsTr("Endpoint URL")
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+                                TextField {
+                                    id: httpEndpointField
+                                    objectName: "httpEndpointField-" + card.modelData.id
+                                    Layout.fillWidth: true
+                                    text: card.modelData.endpoint || card.modelData.defaultEndpoint || ""
+                                    placeholderText: card.modelData.defaultEndpoint || ""
+                                    selectByMouse: true
+                                }
+
+                                Label {
+                                    text: qsTr("Model ID")
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+                                TextField {
+                                    id: httpModelField
+                                    objectName: "httpModelField-" + card.modelData.id
+                                    Layout.fillWidth: true
+                                    text: card.modelData.model || card.modelData.defaultModel || ""
+                                    placeholderText: card.modelData.defaultModel || ""
+                                    selectByMouse: true
+                                }
+
+                                Label {
+                                    text: qsTr("API key")
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+                                TextField {
+                                    id: httpApiKeyField
+                                    objectName: "httpApiKeyField-" + card.modelData.id
+                                    Layout.fillWidth: true
+                                    echoMode: TextInput.Password
+                                    placeholderText: card.modelData.hasApiKey
+                                        ? qsTr("API key saved (enter a new key to replace)")
+                                        : qsTr("Optional for localhost; required for HTTPS")
+                                    selectByMouse: true
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Local loopback endpoints such as Ollama (http://127.0.0.1:11434/v1/chat/completions) and LM Studio do not require an API key. Remote endpoints must use HTTPS.")
+                                    wrapMode: Text.Wrap
+                                    opacity: 0.72
+                                    font.pixelSize: 11
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: Boolean(dialog.registry && dialog.registry.httpConfigError)
+                                    text: dialog.registry ? dialog.registry.httpConfigError : ""
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    color: "#ef4444"
+                                    font.pixelSize: 12
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Button {
+                                        objectName: "saveHttpProviderButton-" + card.modelData.id
+                                        text: qsTr("Save configuration")
+                                        enabled: Boolean(dialog.registry)
+                                        onClicked: {
+                                            if (dialog.registry && dialog.registry.configureHttpProvider(
+                                                    card.modelData.id, httpEndpointField.text,
+                                                    httpModelField.text, httpApiKeyField.text, false)) {
+                                                httpApiKeyField.text = ""
+                                            }
+                                        }
+                                    }
+                                    Button {
+                                        objectName: "clearHttpKeyButton-" + card.modelData.id
+                                        text: qsTr("Clear key")
+                                        visible: Boolean(card.modelData.hasApiKey)
+                                        enabled: Boolean(dialog.registry && card.modelData.hasApiKey)
+                                        onClicked: {
+                                            if (dialog.registry)
+                                                dialog.registry.clearHttpApiKey(card.modelData.id)
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
                             }
                         }
                     }

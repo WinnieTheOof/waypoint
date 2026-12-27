@@ -17,6 +17,10 @@ class McpClient : public QObject {
 public:
     explicit McpClient(const QString &profileDirectory = {}, bool privateMode = false, QObject *parent = nullptr);
 
+    ~McpClient() override;
+    Q_INVOKABLE QVariantMap addLocalServer(const QString &name, const QString &command,
+                                           const QStringList &arguments, const QVariantMap &env,
+                                           bool commandConfirmed = false);
     QVariantList servers() const;
     bool busy() const { return m_activeRequests > 0; }
     QString lastError() const { return m_lastError; }
@@ -47,6 +51,10 @@ private:
         QString id;
         QString name;
         QString endpoint;
+        QString command;
+        QStringList arguments;
+        QVariantMap env;
+        bool commandConfirmed = false;
         QString authHeaderName;
         QString authToken;
         bool enabled = true;
@@ -55,6 +63,11 @@ private:
         QVariantMap permissions;
     };
 
+    struct Session;
+    using Callback = std::function<void(bool, const QVariantMap &, const QString &)>;
+    QHash<QString, Session *> m_sessions;
+    void stopSession(const QString &id, const QString &error = {});
+    void postLocal(const ServerRecord &server, const QString &method, const QVariantMap &params, Callback callback);
     void loadFromDisk();
     void persist() const;
     int findServerIndex(const QString &serverId) const;

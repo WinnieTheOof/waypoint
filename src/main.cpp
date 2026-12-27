@@ -110,6 +110,8 @@ int main(int argc, char *argv[]) {
     Backend backend;
     CodexCatalog codexCatalog;
     AgentProviderRegistry agentProviders(profileDirectory, privateWindow);
+    Backend::setDefaultProviderRegistry(&agentProviders);
+    backend.setProviderRegistry(&agentProviders);
     ModelPrefs modelPrefs(profileDirectory, privateWindow);
     BrowserSettings browserSettings(profileDirectory, privateWindow);
     BrowserImport browserImport;

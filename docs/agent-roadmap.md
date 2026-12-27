@@ -35,29 +35,24 @@ Pick tasks in priority order, match the model tier to task complexity per [../AG
 - **macOS Parity Sync (Dec 21–26 shared features)** (`7907e1b` / `92f88a3`) — Ported routine examples, proactive agents, transcript search, 7-day routine calendar, local `.ics` calendar, compact replies, `Ctrl/Cmd+K` search, floating dashboard, #18, #16, #19, and Dec 26 stability fixes.
 - **macOS Browser Imports & System Settings Guidance** (`075258c`) — Mac profile discovery roots, Safari HTML bookmark import, and macOS System Settings default-browser guidance.
 - **macOS Native Links, Appearance, Locale & Finder CLI Discovery** (`a6c60ac`) — `CFBundleURLTypes` (`http`/`https`), `QFileOpenEvent` queuing, native appearance/locale in `theme.cpp`/`translator.cpp`, and shared Finder-safe CLI discovery.
-- **Issue #17 Phase 1 (Contract & ACL Harness)** (`e8febc8`, merged `30e7a95`) — [team-memory-contract.md](team-memory-contract.md), reference server, ACL fixtures, and `team_memory_tests`.
+- **Issue #17 Phase 1 (Contract & ACL Harness)** (`e8febc8`, merged `30e7a95`) — [team-memory-contract.md](team-memory-contract.md), reference server, ACL fixtures, `team_memory_tests`, and `team_memory_contract_tests` registered in CTest/CI.
+- **Direct HTTP API Provider Adapters** (`feat/wave2-integration`) — Opt-in OpenAI-compatible (including local loopback Ollama/LM Studio), Anthropic Messages, and Gemini REST adapters with `0600` key storage, header-only auth, error redaction, and loopback mock server tests.
+- **Confirmed Local Command (stdio) MCP, Site Storage Clearing & Remote Filter Subscriptions** (`feat/wave2-integration`) — Opt-in stdio MCP servers with explicit confirmation and sanitized env, `Local Storage`/`IndexedDB`/`Service Worker`/`Session Storage` clearing, and safe HTTPS/loopback manual EasyList subscriptions.
+- **Address Bar Polish, Private-Window Library Isolation, Sidebar Customization & Built-in Help** (`feat/wave2-integration`) — Non-floating address placeholder + unfocused URL start-position reset, private-window `Workspace` read/write isolation, per-profile hidden sidebar toggles, and offline `waypoint://help`.
 
 ### P2 — Next Architecture & Feature Wave
 
-1. **Direct HTTP API Provider Adapters** (shared) — *Tier: Neon Medium*
-   - Add optional OpenAI-compatible, Anthropic, Google, and local HTTP endpoint adapters alongside the four CLI providers while preserving credential isolation and usage attribution.
-
-2. **macOS Native Menus & Remaining §2–§4 Integration** (shared) — *Tier: Neon Medium*
+1. **macOS Native Menus & Remaining §2–§4 Integration** (shared) — *Tier: Neon Medium*
    - Wire native macOS menu bar and shortcut display (`⌘L/T/W/⇧T/F/,/Q`, `Control-Tab`) and complete remaining [macos-roadmap.md](macos-roadmap.md) §2–§4 items.
 
-3. **Issue #17: Team Memory from Meetings — Phase 2 (Authenticated Policy & UI)** (shared) — *Tier: Neon High / Carbon*
+2. **Issue #17: Team Memory from Meetings — Phase 2 (Authenticated Policy & UI)** (shared) — *Tier: Neon High / Carbon*
    - Verify production identity and server policy integration before enabling live publication or UI wiring.
 
-4. **Remaining Single-Device Parity Items** (shared, pick independently):
-   - Contextual help links, internal docs routes, and sidebar item hide/show — *Tier: Hydrogen Medium*.
-   - Live WebEngine site storage clearing (`LocalStorage`/`IndexedDB`) and remote EasyList filter-list updates — *Tier: Neon Medium*.
+3. **Remaining Single-Device Parity Items** (shared, pick independently):
    - Window-to-window tab moves and drag-to-split — *Tier: Neon Medium*.
-   - Opt-in local command MCP server support alongside existing HTTP MCP — *Tier: Neon Medium*.
    - First read-only online account connector (OAuth calendar/mail read + revocation tests) — *Tier: Neon Medium*.
    - Password/passkey credential workflow and tab/cookie import — *Tier: Neon Medium*.
-
-5. **Repo Maintenance (Owner Approval Required)** — *Tier: Hydrogen Medium*
-   - Open/merge PR from `dev/browser-usability-fixes` to `main` (resolving #19 on `main` and landing #16, #18, #20, #17 Phase 1, and unified macOS support), and close superseded PR #2.
+   - Chrome Web Store one-click install and extension popup/side-panel chrome — *Tier: Neon Medium*.
 
 ### P3 — Owner & Hardware-Gated Verification (Do Not Fabricate)
 

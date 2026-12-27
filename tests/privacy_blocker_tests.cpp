@@ -17,6 +17,8 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStringList>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QVariantList>
@@ -48,6 +50,93 @@ class PrivacyBlockerTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void siteStorageSelectiveReset() {
+        QTemporaryDir root;
+        const QString profile = root.filePath("profile");
+        const QString engine = profile + "/webengine";
+        const QStringList dirs{"Local Storage", "IndexedDB", "Service Worker", "Session Storage"};
+        for (const auto &name : dirs)
+            QVERIFY(writeFile(engine + "/" + name + "/nested/data", "data"));
+        const QStringList keep{"settings.ini", "bookmarks.ini", "workspace.ini", "chats.ini", "webengine/Cookies"};
+        for (const auto &name : keep)
+            QVERIFY(writeFile(profile + "/" + name, "keep"));
+        SiteDataManager manager(profile);
+        int clears = 0;
+        manager.registerResetHandler("siteStorage", [&] { ++clears; });
+        const auto summary = manager.storageSummary();
+        QCOMPARE(summary.value("siteStorage").toMap().value("bytes").toInt(), 16);
+        QCOMPARE(summary.value("totalBytes").toInt(), 36);
+        QVERIFY(manager.resetLocalProfileData(profile, {{"cache",true}}).value("ok").toBool());
+        QCOMPARE(manager.storageSummary().value("siteStorage").toMap().value("files").toInt(), 4);
+        QVERIFY(manager.resetLocalProfileData(profile, {{"siteStorage",true}}).value("ok").toBool());
+        QCOMPARE(clears, 1);
+        for (const auto &name : dirs)
+            QVERIFY(!QFileInfo::exists(engine + "/" + name));
+        for (const auto &name : keep)
+            QCOMPARE(readText(profile + "/" + name), "keep");
+        QVERIFY(QFile::link(profile, engine + "/IndexedDB"));
+        manager.resetLocalProfileData(profile, {{"siteStorage",true}});
+        QCOMPARE(readText(profile + "/workspace.ini"), "keep");
+    }
+
+    void remoteSubscription() {
+        QTemporaryDir root;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArray body = "||subscribed.example^\npage.example##.sponsored\n";
+        QByteArray status = "200 OK";
+        int requests = 0;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                socket->readAll();
+                ++requests;
+                socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Length: "
+                              + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        const QString url = QString("http://127.0.0.1:%1/list").arg(server.serverPort());
+        ContentBlocker blocker(root.path());
+        QVERIFY(ContentBlocker::validSubscriptionUrl("https://lists.example/test"));
+        QVERIFY(ContentBlocker::validSubscriptionUrl("http://localhost/test"));
+        for (const auto *bad : {"file:///test", "http://example.org/", "https://user:pass@example.org",
+                                "http://localhost.evil.org", "ftp://localhost/"})
+            QVERIFY(!blocker.addSubscription("bad", bad));
+        QVERIFY(blocker.addSubscription("remote", url));
+        auto list = [&] { return blocker.filterLists().last().toMap(); };
+        QTRY_VERIFY(!list().value("updating").toBool());
+        QCOMPARE(list().value("ruleCount").toInt(), 2);
+        QVERIFY(!list().value("lastUpdated").toString().isEmpty());
+        const auto id = list().value("id").toString();
+        const QUrl ad("https://subscribed.example/ad");
+        QVERIFY(blocker.shouldBlock(ad));
+        QVERIFY(blocker.cosmeticCssForHost("page.example").contains(".sponsored"));
+        QVERIFY(blocker.setFilterListEnabled(id, false));
+        QVERIFY(!blocker.shouldBlock(ad));
+        QVERIFY(!blocker.refreshSubscription(id));
+        QVERIFY(blocker.setFilterListEnabled(id, true));
+        body = QByteArray(4194305, 'x');
+        QVERIFY(blocker.refreshSubscription(id));
+        QTRY_VERIFY(!list().value("updating").toBool());
+        QVERIFY(!list().value("lastError").toString().isEmpty());
+        body = "||other.example^";
+        status = "302 Found\r\nLocation: file:///bad";
+        QVERIFY(blocker.refreshSubscription(id));
+        QTRY_VERIFY(!list().value("updating").toBool());
+        QVERIFY(!list().value("lastError").toString().isEmpty());
+        QVERIFY(blocker.shouldBlock(ad));
+        ContentBlocker priv(root.path(), true);
+        QVERIFY(!priv.addSubscription("private", url));
+        QVERIFY(!priv.refreshSubscription(id));
+        ContentBlocker reload(root.path());
+        QVERIFY(reload.shouldBlock(ad));
+        QCOMPARE(requests, 3);
+        QVERIFY(reload.removeFilterList(id));
+        QVERIFY(!reload.shouldBlock(ad));
+        QVERIFY(!ContentBlocker(root.path()).shouldBlock(ad));
+    }
+
     void builtInRulesAndExemptions() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
