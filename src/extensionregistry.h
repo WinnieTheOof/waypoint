@@ -10,6 +10,7 @@ class QQuickWebEngineProfile;
 
 class ExtensionRegistry : public QObject {
     Q_OBJECT
+    friend class ExtensionsTests;
     Q_PROPERTY(QVariantList extensions READ extensions NOTIFY changed)
     Q_PROPERTY(bool nativeLoaderSupported READ nativeLoaderSupported CONSTANT)
     Q_PROPERTY(bool privateMode READ privateMode CONSTANT)
@@ -32,6 +33,7 @@ public:
     Q_INVOKABLE bool removeExtension(const QString &extensionId);
     Q_INVOKABLE void syncToEngine();
     Q_INVOKABLE void reset();
+    Q_INVOKABLE QString extensionPageUrl(const QString &extensionId, const QString &surface) const;
 
 signals:
     void changed();
@@ -47,6 +49,11 @@ private:
         QStringList permissions;
         QStringList hostPermissions;
         QString actionPopup;
+        QString popupPath;
+        QString sidePanelPath;
+        QString optionsPath;
+        QVariantList commands;
+        QString webEngineId;
         bool enabled = true;
         bool loadRequested = false;
         bool loadedInEngine = false;

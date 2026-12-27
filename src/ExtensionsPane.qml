@@ -155,6 +155,66 @@ ScrollView {
                         font.pixelSize: 12
                         opacity: 0.8
                     }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        visible: Boolean(modelData.popupPath) || Boolean(modelData.sidePanelPath)
+                            || Boolean(modelData.optionsPath) || (modelData.commands || []).length > 0
+
+                        Label {
+                            text: qsTr("Surfaces:")
+                            font.pixelSize: 12
+                            opacity: 0.72
+                            height: 28
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        Button {
+                            visible: Boolean(modelData.popupPath)
+                            text: qsTr("Popup")
+                            enabled: !pane.privateWindow && Boolean(modelData.enabled) && Boolean(modelData.loadedInEngine)
+                                && typeof extensionRegistry !== "undefined" && extensionRegistry
+                                && extensionRegistry.extensionPageUrl(modelData.id, "popup").length > 0
+                            onClicked: {
+                                const url = extensionRegistry.extensionPageUrl(modelData.id, "popup")
+                                if (url && pane.shell && typeof pane.shell.openTab === "function")
+                                    pane.shell.openTab(url, true)
+                            }
+                        }
+                        Button {
+                            visible: Boolean(modelData.sidePanelPath)
+                            text: qsTr("Side panel")
+                            enabled: !pane.privateWindow && Boolean(modelData.enabled) && Boolean(modelData.loadedInEngine)
+                                && typeof extensionRegistry !== "undefined" && extensionRegistry
+                                && extensionRegistry.extensionPageUrl(modelData.id, "sidePanel").length > 0
+                            onClicked: {
+                                const url = extensionRegistry.extensionPageUrl(modelData.id, "sidePanel")
+                                if (url && pane.shell && typeof pane.shell.openTab === "function")
+                                    pane.shell.openTab(url, true)
+                            }
+                        }
+                        Button {
+                            visible: Boolean(modelData.optionsPath)
+                            text: qsTr("Options")
+                            enabled: !pane.privateWindow && Boolean(modelData.enabled) && Boolean(modelData.loadedInEngine)
+                                && typeof extensionRegistry !== "undefined" && extensionRegistry
+                                && extensionRegistry.extensionPageUrl(modelData.id, "options").length > 0
+                            onClicked: {
+                                const url = extensionRegistry.extensionPageUrl(modelData.id, "options")
+                                if (url && pane.shell && typeof pane.shell.openTab === "function")
+                                    pane.shell.openTab(url, true)
+                            }
+                        }
+                        Label {
+                            visible: (modelData.commands || []).length > 0
+                            text: (modelData.commands || []).length === 1
+                                ? qsTr("1 shortcut")
+                                : qsTr("%1 shortcuts").arg((modelData.commands || []).length)
+                            font.pixelSize: 12
+                            opacity: 0.8
+                            height: 28
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
                 }
             }
         }

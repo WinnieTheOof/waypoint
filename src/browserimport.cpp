@@ -27,6 +27,7 @@
 namespace {
 constexpr int kMaxBookmarks = 5000;
 constexpr int kMaxHistory = 5000;
+constexpr int kMaxImportedTabs = 100;
 constexpr qint64 kMaxJsonBytes = 64LL * 1024LL * 1024LL;
 constexpr qint64 kMaxHtmlBytes = 32LL * 1024LL * 1024LL;
 constexpr qint64 kChromeEpochOffsetMicros = 11644473600000000LL;
@@ -1003,6 +1004,184 @@ QVariantMap BrowserImport::parseImport(const QString &sourcePath) const {
         {QStringLiteral("bookmarks"), acc.bookmarks},
         {QStringLiteral("history"), acc.history},
         {QStringLiteral("warnings"), acc.warnings},
+        {QStringLiteral("error"), QString()},
+    };
+}
+
+namespace {
+struct TabListAccumulator {
+    QVariantList tabs;
+    QSet<QString> seenUrls;
+    int skippedCount = 0;
+
+    void addTab(const QString &rawUrl, const QString &rawTitle) {
+        const QUrl url = sanitizeWebUrl(rawUrl);
+        if (!url.isValid()) {
+            if (!rawUrl.trimmed().isEmpty())
+                ++skippedCount;
+            return;
+        }
+        const QString canonical = url.toString();
+        if (seenUrls.contains(canonical))
+            return;
+        if (tabs.size() >= kMaxImportedTabs) {
+            ++skippedCount;
+            return;
+        }
+        seenUrls.insert(canonical);
+        QString cleanTitle = rawTitle.simplified().left(200);
+        if (cleanTitle.isEmpty())
+            cleanTitle = url.host();
+        tabs.append(QVariantMap{
+            {QStringLiteral("url"), canonical},
+            {QStringLiteral("title"), cleanTitle},
+        });
+    }
+};
+
+void parseTabArray(const QJsonArray &arr, TabListAccumulator &acc) {
+    for (const QJsonValue &entryVal : arr) {
+        if (entryVal.isString()) {
+            acc.addTab(entryVal.toString(), QString());
+            continue;
+        }
+        if (!entryVal.isObject())
+            continue;
+        const QJsonObject obj = entryVal.toObject();
+        const QString url = obj.value(QStringLiteral("url")).toString(obj.value(QStringLiteral("uri")).toString());
+        const QString title = obj.value(QStringLiteral("title")).toString();
+        acc.addTab(url, title);
+    }
+}
+
+void parsePlainTextTabList(const QString &text, TabListAccumulator &acc) {
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString &rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const qsizetype pipeIdx = line.indexOf(QLatin1Char('|'));
+        if (pipeIdx >= 0) {
+            const QString urlPart = line.left(pipeIdx).trimmed();
+            const QString titlePart = line.mid(pipeIdx + 1).trimmed();
+            acc.addTab(urlPart, titlePart);
+        } else {
+            acc.addTab(line, QString());
+        }
+    }
+}
+
+QVariantMap makeTabListError(const QString &error, const QString &sourceType = {}) {
+    return QVariantMap{
+        {QStringLiteral("ok"), false},
+        {QStringLiteral("sourceType"), sourceType},
+        {QStringLiteral("tabs"), QVariantList{}},
+        {QStringLiteral("skippedCount"), 0},
+        {QStringLiteral("error"), error},
+    };
+}
+} // namespace
+
+QVariantMap BrowserImport::previewTabList(const QString &filePath) const {
+    const QVariantMap parsed = importTabList(filePath);
+    return QVariantMap{
+        {QStringLiteral("ok"), parsed.value(QStringLiteral("ok")).toBool()},
+        {QStringLiteral("sourceType"), parsed.value(QStringLiteral("sourceType")).toString()},
+        {QStringLiteral("tabCount"), static_cast<int>(parsed.value(QStringLiteral("tabs")).toList().size())},
+        {QStringLiteral("skippedCount"), parsed.value(QStringLiteral("skippedCount")).toInt()},
+        {QStringLiteral("error"), parsed.value(QStringLiteral("error")).toString()},
+    };
+}
+
+QVariantMap BrowserImport::importTabList(const QString &filePath) const {
+    const QString path = resolveLocalPath(filePath);
+    if (path.isEmpty())
+        return makeTabListError(tr("Choose a tab list or reading-list file to import."));
+
+    const QFileInfo info(path);
+    if (!info.exists() || !info.isFile())
+        return makeTabListError(tr("The selected tab list file does not exist."));
+
+    QFile file(info.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return makeTabListError(tr("Could not open the selected tab list file."));
+
+    const QString suffix = info.suffix().toLower();
+    const QByteArray raw = file.read(suffix == QStringLiteral("html") || suffix == QStringLiteral("htm")
+        ? kMaxHtmlBytes : kMaxJsonBytes);
+    const QByteArray trimmedStart = raw.trimmed();
+    if (trimmedStart.isEmpty())
+        return makeTabListError(tr("The selected tab list file is empty."));
+
+    TabListAccumulator acc;
+    QString sourceType;
+
+    const bool looksHtml = (suffix == QStringLiteral("html") || suffix == QStringLiteral("htm"))
+        || trimmedStart.startsWith("<!DOCTYPE NETSCAPE-Bookmark-file")
+        || trimmedStart.startsWith("<!doctype netscape-bookmark-file")
+        || trimmedStart.startsWith("<DL")
+        || trimmedStart.startsWith("<dl")
+        || trimmedStart.startsWith("<HTML")
+        || trimmedStart.startsWith("<html");
+
+    if (looksHtml) {
+        sourceType = QStringLiteral("netscape-html");
+        ImportAccumulator htmlAcc;
+        parseNetscapeHtml(QString::fromUtf8(raw), htmlAcc);
+        acc.skippedCount += htmlAcc.skippedUnsafe;
+        for (const QVariant &entry : htmlAcc.bookmarks) {
+            const QVariantMap map = entry.toMap();
+            acc.addTab(map.value(QStringLiteral("url")).toString(), map.value(QStringLiteral("title")).toString());
+        }
+    } else if (trimmedStart.startsWith('{') || trimmedStart.startsWith('[')) {
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+        if (parseError.error != QJsonParseError::NoError)
+            return makeTabListError(tr("Could not parse the JSON tab list file."));
+
+        if (doc.isArray()) {
+            sourceType = QStringLiteral("json-tabs");
+            parseTabArray(doc.array(), acc);
+        } else if (doc.isObject()) {
+            const QJsonObject obj = doc.object();
+            if (obj.value(QStringLiteral("windows")).isArray()) {
+                sourceType = QStringLiteral("firefox-session");
+                const QJsonArray windows = obj.value(QStringLiteral("windows")).toArray();
+                for (const QJsonValue &winVal : windows) {
+                    if (!winVal.isObject())
+                        continue;
+                    const QJsonArray tabs = winVal.toObject().value(QStringLiteral("tabs")).toArray();
+                    for (const QJsonValue &tabVal : tabs) {
+                        if (!tabVal.isObject())
+                            continue;
+                        const QJsonArray entries = tabVal.toObject().value(QStringLiteral("entries")).toArray();
+                        if (entries.isEmpty())
+                            continue;
+                        const QJsonObject lastEntry = entries.last().toObject();
+                        acc.addTab(
+                            lastEntry.value(QStringLiteral("url")).toString(lastEntry.value(QStringLiteral("uri")).toString()),
+                            lastEntry.value(QStringLiteral("title")).toString());
+                    }
+                }
+            } else if (obj.value(QStringLiteral("tabs")).isArray()) {
+                sourceType = QStringLiteral("json-tabs");
+                parseTabArray(obj.value(QStringLiteral("tabs")).toArray(), acc);
+            } else {
+                return makeTabListError(tr("Unrecognized JSON tab list format."));
+            }
+        } else {
+            return makeTabListError(tr("Unrecognized JSON tab list format."));
+        }
+    } else {
+        sourceType = QStringLiteral("onetab-text");
+        parsePlainTextTabList(QString::fromUtf8(raw), acc);
+    }
+
+    return QVariantMap{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("sourceType"), sourceType},
+        {QStringLiteral("tabs"), acc.tabs},
+        {QStringLiteral("skippedCount"), acc.skippedCount},
         {QStringLiteral("error"), QString()},
     };
 }
