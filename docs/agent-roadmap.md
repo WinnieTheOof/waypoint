@@ -38,21 +38,23 @@ Pick tasks in priority order, match the model tier to task complexity per [../AG
 - **Issue #17 Phase 1 (Contract & ACL Harness)** (`e8febc8`, merged `30e7a95`) — [team-memory-contract.md](team-memory-contract.md), reference server, ACL fixtures, `team_memory_tests`, and `team_memory_contract_tests` registered in CTest/CI.
 - **Direct HTTP API Provider Adapters** (`feat/wave2-integration`) — Opt-in OpenAI-compatible (including local loopback Ollama/LM Studio), Anthropic Messages, and Gemini REST adapters with `0600` key storage, header-only auth, error redaction, and loopback mock server tests.
 - **Confirmed Local Command (stdio) MCP, Site Storage Clearing & Remote Filter Subscriptions** (`feat/wave2-integration`) — Opt-in stdio MCP servers with explicit confirmation and sanitized env, `Local Storage`/`IndexedDB`/`Service Worker`/`Session Storage` clearing, and safe HTTPS/loopback manual EasyList subscriptions.
-- **Address Bar Polish, Private-Window Library Isolation, Sidebar Customization & Built-in Help** (`feat/wave2-integration`) — Non-floating address placeholder + unfocused URL start-position reset, private-window `Workspace` read/write isolation, per-profile hidden sidebar toggles, and offline `waypoint://help`.
+- **Address Bar Polish, Private-Window Library Isolation, Sidebar Customization & Built-in Help** (`2fe5a69`) — Non-floating address placeholder + unfocused URL start-position reset, private-window `Workspace` read/write isolation, per-profile hidden sidebar toggles, and offline `waypoint://help`.
+- **In-Browser Agentic Speedups** (`feat/wave3-integration`) — Permission-checked batched `next_actions` (up to 4 steps/turn), warm multi-turn HTTP API Operate sessions + Anthropic prompt caching, snapshot delta compression on reused warm turns, pre-warmed CLI Operate handshakes, zero redundant `save_item` worker re-inspections, adaptive 60 ms in-page settle, and cached `getBoundingClientRect()` in `page-agent.js`.
+- **Native macOS Menu Bar, Drag-to-Split & Move Tab to New Window** (`feat/wave3-integration`) — Native AppKit `NSMenu` bar (`src/mac/menubar.{h,mm}`), drag-to-split drop target, and context-menu tab-to-new-window launcher.
+- **Tab/Reading-List Import & Extension Surface Metadata** (`feat/wave3-integration`) — OneTab/Firefox/JSON/HTML tab list importer and MV2/MV3 popup/side-panel/options/commands metadata with path-traversal guards.
 
 ### P2 — Next Architecture & Feature Wave
 
-1. **macOS Native Menus & Remaining §2–§4 Integration** (shared) — *Tier: Neon Medium*
-   - Wire native macOS menu bar and shortcut display (`⌘L/T/W/⇧T/F/,/Q`, `Control-Tab`) and complete remaining [macos-roadmap.md](macos-roadmap.md) §2–§4 items.
+1. **First Read-Only OAuth Account Connector Framework** (shared) — *Tier: Codex / Neon Medium*
+   - Implement a backend-neutral PKCE loopback OAuth connector framework (read-only Calendar/Mail contract, owner-only `0600` token storage, explicit revocation and disconnect cleanup, and mock OAuth/API server tests).
 
-2. **Issue #17: Team Memory from Meetings — Phase 2 (Authenticated Policy & UI)** (shared) — *Tier: Neon High / Carbon*
-   - Verify production identity and server policy integration before enabling live publication or UI wiring.
+2. **Issue #17: Team Memory from Meetings — Phase 2 (Private Draft Review & Retrieval UI)** (shared) — *Tier: Neon Medium*
+   - Wire `TeamMemoryClient` into a private draft-review pane (`TeamMemoryPane.qml` / `MeetingsPane.qml`), keeping live automatic publication strictly OFF by default and team-shared items visibly audience-labeled and isolated from local profile memory.
 
 3. **Remaining Single-Device Parity Items** (shared, pick independently):
-   - Window-to-window tab moves and drag-to-split — *Tier: Neon Medium*.
-   - First read-only online account connector (OAuth calendar/mail read + revocation tests) — *Tier: Neon Medium*.
-   - Password/passkey credential workflow and tab/cookie import — *Tier: Neon Medium*.
-   - Chrome Web Store one-click install and extension popup/side-panel chrome — *Tier: Neon Medium*.
+   - Password/passkey credential workflow and cookie/password import — *Tier: Neon Medium*.
+   - Chrome Web Store one-click install and embedded extension popup/side-panel views — *Tier: Neon Medium*.
+   - ScreenCaptureKit system-audio capture and Developer ID signing/notarized DMG (#14) — *Tier: Owner / Hardware-gated*.
 
 ### P3 — Owner & Hardware-Gated Verification (Do Not Fabricate)
 
