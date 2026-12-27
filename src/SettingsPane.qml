@@ -17,6 +17,8 @@ ScrollView {
     property var previewData: null
     property string importNotice: ""
     property string importError: ""
+    property string tabListNotice: ""
+    property string tabListError: ""
     property var defaultBrowserState: ({ supported: false, isDefault: false, current: "", error: "" })
     property string defaultBrowserMessage: ""
 
@@ -168,6 +170,59 @@ ScrollView {
             .arg(bookmarks.length)
             .arg(history.length)
         importNotice = summary
+        statusChanged(summary)
+    }
+
+    function runTabListPreview() {
+        tabListNotice = ""
+        tabListError = ""
+        if (!importModel)
+            return
+        const result = importModel.previewTabList(tabListPathField.text)
+        if (!result.ok) {
+            tabListError = result.error || qsTr("Could not preview the selected tab list.")
+            return
+        }
+        tabListNotice = qsTr("Found %1 tabs (%2 skipped).")
+            .arg(result.tabCount || 0)
+            .arg(result.skippedCount || 0)
+    }
+
+    function runTabListImport(mode) {
+        tabListNotice = ""
+        tabListError = ""
+        if (!importModel)
+            return
+        if (mode === "bookmark" && privateWindow)
+            return
+        const result = importModel.importTabList(tabListPathField.text)
+        if (!result.ok) {
+            tabListError = result.error || qsTr("Could not import the selected tab list.")
+            return
+        }
+        const tabs = result.tabs || []
+        if (mode === "bookmark") {
+            const bookmarks = tabs.map(function(entry) {
+                return { url: entry.url, title: entry.title, folder: "" }
+            })
+            importRequested(bookmarks, [])
+            const summary = qsTr("Bookmarked %1 tabs.").arg(bookmarks.length)
+            tabListNotice = summary
+            statusChanged(summary)
+            return
+        }
+        let opened = 0
+        for (let i = 0; i < tabs.length; ++i) {
+            const url = tabs[i].url
+            if (!url)
+                continue
+            if (shell && typeof shell.openTab === "function") {
+                shell.openTab(url, i === 0)
+                opened += 1
+            }
+        }
+        const summary = qsTr("Opened %1 tabs.").arg(opened)
+        tabListNotice = summary
         statusChanged(summary)
     }
 
@@ -797,6 +852,67 @@ ScrollView {
                         opacity: 0.8
                         wrapMode: Text.Wrap
                     }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 1
+                    color: pane.edgeColor
+                    opacity: 0.6
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Import tab list or reading list")
+                    font.weight: Font.DemiBold
+                }
+
+                TextField {
+                    id: tabListPathField
+                    objectName: "tabListPathField"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Path to OneTab .txt, Firefox session .json, generic .json, or Safari/Netscape .html")
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button {
+                        objectName: "previewTabListButton"
+                        text: qsTr("Preview")
+                        enabled: tabListPathField.text.trim().length > 0
+                        onClicked: pane.runTabListPreview()
+                    }
+                    Button {
+                        objectName: "bookmarkTabListButton"
+                        text: qsTr("Bookmark tabs")
+                        enabled: !pane.privateWindow && tabListPathField.text.trim().length > 0
+                        onClicked: pane.runTabListImport("bookmark")
+                    }
+                    Button {
+                        objectName: "openTabListButton"
+                        text: qsTr("Open tabs")
+                        enabled: tabListPathField.text.trim().length > 0
+                        onClicked: pane.runTabListImport("open")
+                    }
+                }
+
+                Label {
+                    objectName: "tabListNoticeLabel"
+                    Layout.fillWidth: true
+                    visible: pane.tabListNotice.length > 0
+                    text: pane.tabListNotice
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+
+                Label {
+                    objectName: "tabListErrorLabel"
+                    Layout.fillWidth: true
+                    visible: pane.tabListError.length > 0
+                    text: pane.tabListError
+                    textFormat: Text.PlainText
+                    color: pane.accentColor
+                    wrapMode: Text.Wrap
                 }
             }
         }
