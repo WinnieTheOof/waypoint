@@ -39,21 +39,19 @@ Pick tasks in priority order, match the model tier to task complexity per [../AG
 - **Direct HTTP API Provider Adapters** (`feat/wave2-integration`) — Opt-in OpenAI-compatible (including local loopback Ollama/LM Studio), Anthropic Messages, and Gemini REST adapters with `0600` key storage, header-only auth, error redaction, and loopback mock server tests.
 - **Confirmed Local Command (stdio) MCP, Site Storage Clearing & Remote Filter Subscriptions** (`feat/wave2-integration`) — Opt-in stdio MCP servers with explicit confirmation and sanitized env, `Local Storage`/`IndexedDB`/`Service Worker`/`Session Storage` clearing, and safe HTTPS/loopback manual EasyList subscriptions.
 - **Address Bar Polish, Private-Window Library Isolation, Sidebar Customization & Built-in Help** (`2fe5a69`) — Non-floating address placeholder + unfocused URL start-position reset, private-window `Workspace` read/write isolation, per-profile hidden sidebar toggles, and offline `waypoint://help`.
-- **In-Browser Agentic Speedups** (`feat/wave3-integration`) — Permission-checked batched `next_actions` (up to 4 steps/turn), warm multi-turn HTTP API Operate sessions + Anthropic prompt caching, snapshot delta compression on reused warm turns, pre-warmed CLI Operate handshakes, zero redundant `save_item` worker re-inspections, adaptive 60 ms in-page settle, and cached `getBoundingClientRect()` in `page-agent.js`.
-- **Native macOS Menu Bar, Drag-to-Split & Move Tab to New Window** (`feat/wave3-integration`) — Native AppKit `NSMenu` bar (`src/mac/menubar.{h,mm}`), drag-to-split drop target, and context-menu tab-to-new-window launcher.
-- **Tab/Reading-List Import & Extension Surface Metadata** (`feat/wave3-integration`) — OneTab/Firefox/JSON/HTML tab list importer and MV2/MV3 popup/side-panel/options/commands metadata with path-traversal guards.
+- **In-Browser Agentic Speedups** (`58f0836`) — Permission-checked batched `next_actions` (up to 4 steps/turn), warm multi-turn HTTP API Operate sessions + Anthropic prompt caching, snapshot delta compression on reused warm turns, pre-warmed CLI Operate handshakes, zero redundant `save_item` worker re-inspections, adaptive 60 ms in-page settle, and cached `getBoundingClientRect()` in `page-agent.js`.
+- **Native macOS Menu Bar, Drag-to-Split & Move Tab to New Window** (`58f0836`) — Native AppKit `NSMenu` bar (`src/mac/menubar.{h,mm}`), drag-to-split drop target, and context-menu tab-to-new-window launcher.
+- **Tab/Reading-List Import & Extension Surface Metadata** (`58f0836`) — OneTab/Firefox/JSON/HTML tab list importer and MV2/MV3 popup/side-panel/options/commands metadata with path-traversal guards.
+- **Read-Only OAuth 2.0 PKCE Account Connector Framework** (`feat/wave4-integration`) — [connected-accounts.md](connected-accounts.md), `src/oauthconnector.{h,cpp}` with `0600` token storage, revision deduplication, disconnect/revocation cleanup, and `oauth_connector_tests` in CTest/CI.
+- **Issue #17 Phase 2: Team Memory Private Draft Review & Retrieval UI** (`feat/wave4-integration`) — `TeamMemoryController`, `TeamMemoryPane.qml` (`waypoint://team-memory`), "Draft team insight…" from `MeetingsPane.qml`, strict separation from local profile memory, and auto-publish strictly off.
 
 ### P2 — Next Architecture & Feature Wave
 
-1. **First Read-Only OAuth Account Connector Framework** (shared) — *Tier: Codex / Neon Medium*
-   - Implement a backend-neutral PKCE loopback OAuth connector framework (read-only Calendar/Mail contract, owner-only `0600` token storage, explicit revocation and disconnect cleanup, and mock OAuth/API server tests).
-
-2. **Issue #17: Team Memory from Meetings — Phase 2 (Private Draft Review & Retrieval UI)** (shared) — *Tier: Neon Medium*
-   - Wire `TeamMemoryClient` into a private draft-review pane (`TeamMemoryPane.qml` / `MeetingsPane.qml`), keeping live automatic publication strictly OFF by default and team-shared items visibly audience-labeled and isolated from local profile memory.
-
-3. **Remaining Single-Device Parity Items** (shared, pick independently):
+1. **Remaining Single-Device Parity Items** (shared, pick independently):
+   - Wire `OAuthConnector` UI and register live Google/Microsoft read-only client IDs with test accounts — *Tier: Neon Medium*.
    - Password/passkey credential workflow and cookie/password import — *Tier: Neon Medium*.
    - Chrome Web Store one-click install and embedded extension popup/side-panel views — *Tier: Neon Medium*.
+   - Issue #17 Phase 3: connect `TeamMemoryController` to a real hosted authenticated team service — *Tier: Neon High / Carbon*.
    - ScreenCaptureKit system-audio capture and Developer ID signing/notarized DMG (#14) — *Tier: Owner / Hardware-gated*.
 
 ### P3 — Owner & Hardware-Gated Verification (Do Not Fabricate)
