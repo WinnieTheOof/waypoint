@@ -133,3 +133,8 @@ if(PYTHON3_EXECUTABLE)
   add_test(NAME team_memory_contract_tests
     COMMAND ${PYTHON3_EXECUTABLE} -B -m unittest discover -s ${CMAKE_SOURCE_DIR}/tests -p team_memory_contract_tests.py -v)
 endif()
+
+add_executable(oauth_connector_tests tests/oauth_connector_tests.cpp src/oauthconnector.cpp)
+target_include_directories(oauth_connector_tests PRIVATE src)
+target_link_libraries(oauth_connector_tests PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME oauth_connector_tests COMMAND oauth_connector_tests)
