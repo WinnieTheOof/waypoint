@@ -271,6 +271,36 @@ ColumnLayout {
             onClicked: shell.useMeetingTranscript(pane.selectedId, pane.record.title, pane.transcriptText)
         }
         ToolButton {
+            objectName: "draftTeamInsight"
+            visible: !shell.privateWindow && pane.record?.state === "transcribed"
+                && ((pane.record?.keyPoints && pane.record.keyPoints.length > 0) || Boolean(pane.record?.summary))
+            text: qsTr("Draft team insight…")
+            onClicked: {
+                const points = pane.record?.keyPoints || []
+                let proposed = points.length > 0 ? String(points[0] || "") : ""
+                if (!proposed && pane.record?.summary) {
+                    const lines = String(pane.record.summary).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+                    proposed = lines.length > 0 ? lines[0] : ""
+                }
+                const parsedMs = pane.record?.date ? Date.parse(pane.record.date) : NaN
+                const ts = !isNaN(parsedMs) ? Math.floor(parsedMs / 1000) : Math.floor(Date.now() / 1000)
+                if (typeof teamMemory !== "undefined" && teamMemory) {
+                    teamMemory.prepareMeetingDraft(
+                        pane.selectedId,
+                        pane.record?.title || "",
+                        ts,
+                        proposed,
+                        "project_update",
+                        "",
+                        "",
+                        0.9,
+                        false
+                    )
+                }
+                shell.navigate("waypoint://team-memory")
+            }
+        }
+        ToolButton {
             text: "⋯"
             Accessible.name: qsTr("Meeting options")
             enabled: pane.idle

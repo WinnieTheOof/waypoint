@@ -111,6 +111,15 @@ ApplicationWindow {
         memoryPane.open(seed)
     }
 
+    function openTeamMemory() {
+        if (privateWindow)
+            return
+        libraryMode = "team-memory"
+        selectedReport = null
+        librarySection.currentIndex = librarySection.indexOfValue("team-memory")
+        libraryVisible = true
+    }
+
     function openSkills(draft = null) {
         if (privateWindow)
             return
@@ -1399,6 +1408,10 @@ ApplicationWindow {
             openMemory()
             return
         }
+        if (address === "waypoint://team-memory") {
+            openTeamMemory()
+            return
+        }
         if (address === "waypoint://settings/usage") {
             openUsage()
             return
@@ -2281,6 +2294,7 @@ ApplicationWindow {
                                 { label: qsTr("Chats"), key: "chats" },
                                 { label: qsTr("Site permissions"), key: "permissions" },
                                 { label: qsTr("Memory"), key: "memory" },
+                                { label: qsTr("Team memory"), key: "team-memory" },
                                 { label: qsTr("Token usage"), key: "usage" }
                             ])
                             textRole: "label"
@@ -2335,6 +2349,14 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         visible: !win.privateWindow && win.libraryMode === "memory"
                         scopes: win.knowledgeScopes
+                        shell: win
+                    }
+                    TeamMemoryPane {
+                        id: teamMemoryPane
+                        objectName: "teamMemoryPane"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !win.privateWindow && win.libraryMode === "team-memory"
                         shell: win
                     }
                     SkillsPane {
