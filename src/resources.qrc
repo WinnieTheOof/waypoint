@@ -41,6 +41,7 @@
         <file alias="UsagePane.qml">UsagePane.qml</file>
         <file alias="ChatsPane.qml">ChatsPane.qml</file>
         <file alias="MemoryPane.qml">MemoryPane.qml</file>
+        <file alias="TeamMemoryPane.qml">TeamMemoryPane.qml</file>
         <file alias="SkillsPane.qml">SkillsPane.qml</file>
         <file alias="DownloadsPane.qml">DownloadsPane.qml</file>
         <file alias="page-agent.js">../chromium/page-agent.js</file>

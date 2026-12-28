@@ -39,6 +39,7 @@
 #include "taskscratchpad.h"
 #include "meetings.h"
 #include "meetingcalendar.h"
+#include "teammemory.h"
 #include "theme.h"
 #include "externallinks.h"
 #include "translator.h"
@@ -196,6 +197,7 @@ int main(int argc, char *argv[]) {
     MeetingCalendar meetingCalendar(profileDirectory + "/calendar.ini", !privateWindow);
     routines.watchCalendar(meetingCalendar);
     WorkspaceContext workspaceContext(profileDirectory, privateWindow, workspace, meetings, libraryProjects);
+    TeamMemoryController teamMemory(profileDirectory, privateWindow);
     ProfileOnboarding profileOnboarding(workspace, &agentProviders, &modelPrefs, privateWindow);
     WindowLauncher windowLauncher;
     if (!privateWindow)
@@ -209,6 +211,7 @@ int main(int argc, char *argv[]) {
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&browserSettings] { browserSettings.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&mcpClient] { mcpClient.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("settings"), [&extensionRegistry] { extensionRegistry.reset(); });
+        siteDataManager.registerResetHandler(QStringLiteral("settings"), [&teamMemory] { teamMemory.disconnectAndClear(); });
         siteDataManager.registerResetHandler(QStringLiteral("privacy"), [&contentBlocker] { contentBlocker.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&modelPrefs] { modelPrefs.reset(); });
         siteDataManager.registerResetHandler(QStringLiteral("models"), [&agentProviders] { agentProviders.reset(); });
@@ -247,6 +250,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("meetingCalendar", &meetingCalendar);
     engine.rootContext()->setContextProperty("calendarPicker", calendarPicker.get());
     engine.rootContext()->setContextProperty("workspaceContext", &workspaceContext);
+    engine.rootContext()->setContextProperty("teamMemory", &teamMemory);
     engine.rootContext()->setContextProperty("profileOnboarding", &profileOnboarding);
     engine.rootContext()->setContextProperty("windowLauncher", &windowLauncher);
     engine.rootContext()->setContextProperty("privateSession", privateWindow);
